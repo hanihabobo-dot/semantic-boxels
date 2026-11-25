@@ -251,6 +251,21 @@ def parse_pipeline_args(argv=None):
              "pddl/domain_pddlstream_look.pddl; `on` is the same) or centred "
              "(the object-centred look, pddl/domain_pddlstream_look_centred."
              "pddl); needs --m8 on.")
+    # Plan A of the arm "Boxels + LW1's planning model" (tracks/lw1boxels,
+    # Hani R10, R28): the boxel look planned with LW1's planning model
+    # (Bonet and Geffner, AAAI 2014), written by hand as PDDL; no LW1 code
+    # runs.  off, the default, is arm R: its domain file, its init and its
+    # executor are what they were.  literals: real knowledge literals K_at and
+    # Kn_at, the arm's default form (Hani R46, R48).  fluents: the same model
+    # with arm R's two fluents (Hani R47).
+    parser.add_argument(
+        '--lw1', choices=['off', 'literals', 'fluents'], default='off',
+        help="Plan A: plan the boxel look with LW1's planning model, written "
+             "by hand as PDDL (look_none, and LW1's two rules as plan steps "
+             "that are not executed): literals (real knowledge literals, "
+             "pddl/domain_pddlstream_look_lw1_literals.pddl) or fluents (arm "
+             "R's two fluents, pddl/domain_pddlstream_look_lw1_fluents.pddl); "
+             "needs --look boxel.  off (the default) is arm R, unchanged.")
     # Path 9, the arm camera only (tracks/look/ARM_ONLY_DESIGN.md): every
     # image comes from the arm camera, the first one at the start
     # configuration, which is q_home.  fixed keeps the overview camera.

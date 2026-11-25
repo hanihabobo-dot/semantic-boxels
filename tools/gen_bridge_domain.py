@@ -3,13 +3,17 @@ pddl/domain_pddlstream.pddl plus M8's declared delta (m8_domain.EDITS,
 OBSERVE_ACTION).  The live file is never written.  With --look, write the
 boxel look's domain (look_domain.GENERATED_FILE) instead: M8's domain with the
 look delta (path 9); with --look-centred, the object-centred look's
-(look_domain.CENTRED_FILE).
+(look_domain.CENTRED_FILE).  With --lw1 FORM, write the domain of that form of
+LW1's planning model on the boxel look (look_domain.LW1_FILES; Plan A of the
+arm "Boxels + LW1's planning model"); arm R's files are not written by it.
 
   python tools/gen_bridge_domain.py                 write M8's file
   python tools/gen_bridge_domain.py --check         exit 1 if it is missing or stale
   python tools/gen_bridge_domain.py --look          write the boxel look's file
   python tools/gen_bridge_domain.py --look --check  exit 1 if it is missing or stale
   python tools/gen_bridge_domain.py --look-centred [--check]   the same for the centred look
+  python tools/gen_bridge_domain.py --lw1 literals [--check]   LW1's model, real knowledge literals
+  python tools/gen_bridge_domain.py --lw1 fluents [--check]    LW1's model, arm R's two fluents
 """
 import os
 import sys
@@ -21,10 +25,26 @@ from planning import look_domain  # noqa: E402
 from planning import m8_domain  # noqa: E402
 
 
+def _lw1_form(argv):
+    """The form named after --lw1, or None without the flag."""
+    if '--lw1' not in argv:
+        return None
+    i = argv.index('--lw1')
+    form = argv[i + 1] if i + 1 < len(argv) else None
+    if form not in look_domain.LW1_FORMS:
+        sys.exit(f"--lw1 takes one of {', '.join(look_domain.LW1_FORMS)}, not {form!r}")
+    return form
+
+
 def main():
     argv = sys.argv[1:]
+    lw1 = _lw1_form(argv)
     mode = 'centred' if '--look-centred' in argv else 'boxel' if '--look' in argv else None
-    if mode is None:
+    if lw1 is not None:
+        text = look_domain.generate_lw1(look_domain.read(look_domain.LIVE_FILE), lw1)
+        path, sha = look_domain.LW1_FILES[lw1], look_domain.sha
+        rd = look_domain.read
+    elif mode is None:
         text = m8_domain.generate(m8_domain.read(m8_domain.LIVE_FILE))
         path, sha = m8_domain.GENERATED_FILE, m8_domain.sha
         rd = m8_domain.read

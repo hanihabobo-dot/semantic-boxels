@@ -231,7 +231,13 @@ def make_execute_fn(their_env, cfg: EpisodeConfig):
                 camera_proj = ()
             # B4 / M8: the domain the planner loads (the generated one
             # with M8 on), the same path for main() and G10's runtime pin.
-            if look_domain.mode_of(cfg.switches.get('look', 'off')) != 'off':
+            if look_domain.lw1_form_of(cfg.switches.get('lw1', 'off')) != 'off':
+                # Plan A (--lw1): the generated file of that form of LW1's
+                # planning model on the boxel look; never arm R's file.
+                domain_file = look_domain.lw1_domain_file(
+                    cfg.switches.get('lw1'), cfg.switches.get('look', 'off'),
+                    cfg.switches.get('m8', 'on') == 'on')
+            elif look_domain.mode_of(cfg.switches.get('look', 'off')) != 'off':
                 domain_file = look_domain.domain_file(
                     cfg.switches.get('look'),
                     cfg.switches.get('m8', 'on') == 'on')         # path 9

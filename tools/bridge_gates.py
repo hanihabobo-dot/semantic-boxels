@@ -592,6 +592,19 @@ def run_domain(report):
                        if have_l == want_l else
                        f'{rel(path)} is missing or not the regenerated live '
                        f'domain plus the {mode} look delta')
+        # Plan A (the arm "Boxels + LW1's planning model"): one generated
+        # file per form of LW1's model, each the boxel look's text plus that
+        # form's delta, regenerated.  Arm R's rows above are not touched.
+        for form, path in getattr(look, 'LW1_FILES', {}).items():
+            want_l = look.generate_lw1(look.read(look.LIVE_FILE), form)
+            have_l = look.read(path) if os.path.isfile(path) else None
+            report.add('G10', 'PASS' if have_l == want_l else 'FAIL',
+                       f'{rel(path)} {look.sha(want_l)[:16]} = '
+                       f'regenerated (live + M8 delta + boxel look delta + LW1 '
+                       f'{form} delta); a --lw1 {form} run must load this one'
+                       if have_l == want_l else
+                       f'{rel(path)} is missing or not the regenerated boxel '
+                       f'look domain plus the LW1 {form} delta')
 
 
 def ledger_domain(report, rows):
@@ -605,6 +618,17 @@ def ledger_domain(report, rows):
     bad = []
     for r in doms:
         on = bool((r.get('switches') or {}).get('M8'))
+        if (r.get('switches') or {}).get('lw1'):        # Plan A: LW1's planning model
+            # The row's switches name the form; the run must have loaded that
+            # form's regenerated file.  A run of arm R has no such key and is
+            # judged below exactly as before.
+            look = _look_domain()
+            form = look.lw1_form_of(r['switches']['lw1'])
+            want = look.sha(look.generate_lw1(live, form))
+            if r.get('sha') != want:
+                bad.append(f"lw1 {form}: loaded {r.get('file')} "
+                           f"{str(r.get('sha'))[:16]} != {want[:16]}")
+            continue
         # path 9.  A run writes the look switch always, 'off' too; a row from
         # before that rule has no key.  Both are a run without a look, so the
         # value is tested, not the key's presence.

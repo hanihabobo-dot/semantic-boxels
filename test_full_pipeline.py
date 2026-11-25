@@ -629,6 +629,12 @@ def modes_from_args(st):
     st.setup.look_on = st.setup.look_mode != 'off'
     if st.setup.look_on and not pose_belief.SWITCHES['M8']:
         raise ValueError(f"--look {st.setup.look_mode} needs --m8 on")
+    # Plan A (--lw1): the form of LW1's planning model the boxel look is
+    # planned with (look_domain.LW1_FORMS).  off, the default, is arm R: no
+    # line below then differs from what it was.
+    st.setup.lw1_form = look_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # off, literals, fluents
+    if st.setup.lw1_form != 'off' and st.setup.look_mode != 'boxel':
+        raise ValueError(f"--lw1 {st.setup.lw1_form} needs --look boxel")
     # Path 9, the arm camera only (arm_eye): --eye arm needs a look, and its
     # start configuration is q_home: --eye-start-joints, else the caller's
     # home joints (find_dice: DEFAULT_ARM_POS), else TAMPURA's home joints
@@ -650,6 +656,10 @@ def modes_from_args(st):
         elif st.setup.home_joints is None:
             st.setup.home_joints = list(arm_eye.TAMPURA_HOME_JOINTS)
         st.setup.eye_start = list(st.setup.home_joints)
+    if st.setup.domain_file is None and st.setup.lw1_form != 'off':
+        # Plan A: the form's own generated file, never arm R's.
+        st.setup.domain_file = look_domain.lw1_domain_file(
+            st.setup.lw1_form, st.setup.look_mode, True)
     if st.setup.domain_file is None and st.setup.look_on:
         st.setup.domain_file = look_domain.domain_file(st.setup.look_mode, True)
     elif st.setup.domain_file is None and pose_belief.SWITCHES['M8']:
@@ -676,8 +686,18 @@ def check_domain_matches_switches(st):
             (_dom == m8_domain.GENERATED_FILE) != pose_belief.SWITCHES['M8']:
         raise ValueError(f"domain {os.path.basename(_dom)} does not match "
                          f"M8 {'on' if pose_belief.SWITCHES['M8'] else 'off'}")
+    # Plan A: an LW1 file is the boxel look's file of one form of LW1's
+    # planning model; the file and --lw1 must name the same form (arm R: off
+    # on both sides).
+    _dom_lw1 = {os.path.abspath(f): m
+                for m, f in look_domain.LW1_FILES.items()}.get(_dom, 'off')
+    if _dom_lw1 != st.setup.lw1_form:
+        raise ValueError(f"domain {os.path.basename(_dom)} does not match "
+                         f"--lw1 {st.setup.lw1_form}")
     _dom_look = {os.path.abspath(f): m
                  for m, f in look_domain.GENERATED_FILES.items()}.get(_dom, 'off')
+    if _dom_lw1 != 'off':
+        _dom_look = 'boxel'              # an LW1 form is a form of the boxel look
     if _dom_look != st.setup.look_mode:
         raise ValueError(f"domain {os.path.basename(_dom)} does not match "
                          f"--look {st.setup.look_mode}")
@@ -3295,6 +3315,8 @@ if __name__ == "__main__":
     # (empty: the default start, sensing/arm_eye.py).
     run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
     run_config["eye_start_joints"] = getattr(args, 'eye_start_joints', '')
+    if look_domain.lw1_form_of(getattr(args, 'lw1', 'off')) != 'off':     # Plan A
+        run_config["lw1"] = look_domain.lw1_form_of(args.lw1)
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.
