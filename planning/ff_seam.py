@@ -745,6 +745,12 @@ TASK_SEARCH_VALUES = ('off', 'ff', 'ff-30s', 'fd-unit', 'ff+fd')
 # the binary path C's arms run too.
 FF_BINARY = '/root/lw1-work/ff/FF-v2.3/ff'
 
+# That build's SHA-256 (brief section 2).  The seam does not call a binary at
+# the build's path whose hash differs (review A, R4); a stand-in program that
+# a test puts at another path is not compared.
+FF_BUILD = FF_BINARY
+FF_SHA256 = '3ecb914f06c908de97add43c14d6585a7a2d4709a3de202bf9d9205fdcf47e83'
+
 # A call's own folder holds these three.  FF is started in that folder with
 # the bare names: it builds its file paths in buffers of 256 characters
 # (F/main.c:533-534; brief section 8).
@@ -807,11 +813,11 @@ def stand_ins_to_bind(value, current_sas, current_solve, library_sas, library_so
     asked before every plan() with the two names as plan_streams holds them
     now and the library's own two functions:
     - both are the library's own: returns the two new stand-ins, to be bound;
-    - both are this module's stand-ins for `value`: returns None (bound
-      already; plan() runs once per replan) and counts the plan() call for
-      the record;
+    - both are this module's stand-ins for `value` and the same run folder:
+      returns None (bound already; plan() runs once per replan) and counts
+      the plan() call for the record;
     - anything else (a missing name, a foreign object, the stand-ins of
-      another value): FFSeamError with the cause.
+      another value, another run folder): FFSeamError with the cause.
     `run_dir` is the run's folder (None: the working directory)."""
     if value == 'off' or value not in TASK_SEARCH_VALUES:
         raise FFSeamError("--task-search %r binds nothing; the values that bind are %s"
@@ -819,6 +825,13 @@ def stand_ins_to_bind(value, current_sas, current_solve, library_sas, library_so
     seams = [getattr(current, 'ff_seam', None) for current in (current_sas, current_solve)]
     if seams[0] is not None or seams[1] is not None:
         if seams[0] is seams[1] and seams[0].value == value:
+            asked = None if run_dir is None else os.path.abspath(str(run_dir))
+            if asked != seams[0].run_dir:
+                # a second episode in one process would write into the first
+                # one's record (review A, R6)
+                raise FFSeamError("plan_streams is bound already for --task-search %s with the run "
+                                  "folder %s, and this plan() call asks for the run folder %s: one "
+                                  "episode per process" % (value, seams[0].run_dir, asked))
             seams[0].next_plan_call()
             return None
         raise FFSeamError("plan_streams is bound already (sas_from_instantiated: %s; "
@@ -870,10 +883,13 @@ class _PeakWatch(object):
     VmHWM, so a thread reads it every PEAK_READ_S while FF runs, through a
     file opened while FF is a child of this process (so never another
     process with a reused PID).  The value is a lower bound that misses at
-    most the growth of FF's last PEAK_READ_S; None when no read came."""
+    most the growth of FF's last PEAK_READ_S; None when no read came.
+    `reads` counts the reads that found the value: a call shorter than
+    PEAK_READ_S has one, taken right after the exec (review A, R3)."""
 
     def __init__(self, pid):
         self.kib = None
+        self.reads = 0
         self.ended = threading.Event()
         try:
             self.status = open('/proc/%d/status' % pid)
@@ -892,6 +908,7 @@ class _PeakWatch(object):
             found = None
         if found:
             self.kib = int(found.group(1))
+            self.reads += 1
         return found is not None
 
     def watch(self):
@@ -906,17 +923,23 @@ class _PeakWatch(object):
         return self.kib
 
 
-def run_ff_process(folder, cpu_limit=None, binary=None):
+def run_ff_process(folder, cpu_limit=None, binary=None, info=None):
     """FF started directly, not through a shell, in the call's folder with
     the two bare file names and LW1's two arguments, nothing else
     (L/src/classical_planner.cc:144; design 4c, 5); its stdout and stderr go
     to FF_OUTPUT there, not to the console.  It stays in the episode's process
     group (no session of its own), so the harness's cap takes it
     (tools/slip_eval.py:315-322); it gets Linux's parent-death signal, so it
-    does not outlive the thread that started it; on a raise while it runs it
-    is ended by its own PID.  `cpu_limit` (whole seconds or None): the kernel
+    does not outlive the thread that started it; on a raise while it runs,
+    from Popen's return on, it is ended by its own PID.  A raise inside Popen
+    itself, after the fork, leaves no Popen object to end: the parent-death
+    signal ends FF then, with the thread that started it (the verifier's
+    check of review A2).  `cpu_limit` (whole seconds or None): the kernel
     ends FF with SIGXCPU at that much CPU time.  Returns (text, exit code, CPU
-    seconds, FF's peak memory in KiB or None, see _PeakWatch)."""
+    seconds, FF's peak memory in KiB or None, see _PeakWatch).  `info`, a
+    dict or None, receives the user and the system CPU seconds apart (their
+    sum includes the exec's teardown of the forked copy of this process,
+    review A, R2) and the number of peak reads (`peak_reads`, R3)."""
     import ctypes
     import resource
     prctl = ctypes.CDLL('libc.so.6', use_errno=True).prctl
@@ -924,7 +947,10 @@ def run_ff_process(folder, cpu_limit=None, binary=None):
     kill = int(signal.SIGKILL)
 
     def in_child():
-        # Runs in the child between fork and exec: system calls only.
+        # Runs in the child between fork and exec: one ctypes call and two
+        # setrlimit calls, in Python.  Python's documentation warns that
+        # preexec_fn is not safe in a process with threads; the parent-death
+        # signal can be set only here (review B, BR9).
         prctl(PR_SET_PDEATHSIG, kill, 0, 0, 0)
         if os.getppid() != parent:          # the parent ended before the line above
             os._exit(1)
@@ -936,18 +962,23 @@ def run_ff_process(folder, cpu_limit=None, binary=None):
         process = subprocess.Popen([binary or FF_BINARY, '-o', DOMAIN_FILE, '-f', PROBLEM_FILE],
                                    cwd=folder, stdin=subprocess.DEVNULL, stdout=output,
                                    stderr=subprocess.STDOUT, preexec_fn=in_child)
-        peak = _PeakWatch(process.pid)
+        peak = None
         try:
+            peak = _PeakWatch(process.pid)  # inside the try: its thread start can raise (review A2)
             status, usage = _wait(process.pid)
         except BaseException:
             process.kill()                  # SIGKILL to FF's own PID (brief section 4)
             process.wait()
-            peak.stop()
+            if peak is not None:
+                peak.stop()
             raise
         peak_kib = peak.stop()
         process.returncode = os.waitstatus_to_exitcode(status)
     with open(os.path.join(folder, FF_OUTPUT), 'rb') as f:
         text = f.read().decode('utf-8', errors='replace')
+    if info is not None:
+        info.update(cpu_user_s=round(usage.ru_utime, 3), cpu_sys_s=round(usage.ru_stime, 3),
+                    peak_reads=peak.reads)
     return text, process.returncode, round(usage.ru_utime + usage.ru_stime, 3), peak_kib
 
 
@@ -1007,7 +1038,10 @@ class _Seam(object):
         does, no plan being (None, INF) (downward.py:488-489); a plan is a list
         of pairs ('a<i>', ()), the names :328 looks up, and its cost is not
         read there (:324 drops it, :330 computes arm R's own).  One line goes
-        to the run's CALLS_FILE as the call ends, whatever the end."""
+        to the run's CALLS_FILE as the search call ends, whatever the end;
+        the three checks before it (an unknown keyword, a wrong holder, a
+        finite max_cost) raise before the call is counted and write none
+        (review B, BR11)."""
         unknown = sorted(set(keywords) - set(SOLVE_KEYWORDS))
         if unknown:
             raise TypeError("solve_from_task() got unexpected keyword arguments: %s"
@@ -1170,16 +1204,23 @@ class _Seam(object):
             row['call_folder_deleted'] = self.remove(folder)
 
     def launch(self, folder, cpu_limit, row):
-        """FF's hash once per process, the line of the episode's log before
-        the seam waits on FF (brief section 4), then FF itself."""
+        """FF's hash once per process, compared with the build's (brief
+        section 2), the line of the episode's log before the seam waits on FF
+        (brief section 4), then FF itself."""
         if self.ff_sha256 is None:
             with open(FF_BINARY, 'rb') as f:
                 self.ff_sha256 = hashlib.sha256(f.read()).hexdigest()
         row['ff_sha256'] = self.ff_sha256
+        if FF_BINARY == FF_BUILD and self.ff_sha256 != FF_SHA256:
+            raise FFSeamError("FF at %s has the SHA-256 %s, not the build's %s (brief section 2): "
+                              "not called" % (FF_BINARY, self.ff_sha256, FF_SHA256))
         _log.info("Plan B: FF search call %d (plan() call %d, attempt %d) started %s in %s",
                   self.search_call, self.plan_call, self.attempt,
                   time.strftime('%H:%M:%S'), folder)
-        return run_ff_process(folder, cpu_limit)
+        info = {}
+        result = run_ff_process(folder, cpu_limit, info=info)
+        row.update(info)
+        return result
 
     @staticmethod
     def plan_fields(plan, check):
@@ -1247,11 +1288,14 @@ class _Seam(object):
     def record(self, row):
         """One line per search call in the run's CALLS_FILE, appended as the
         call ends (brief step 2): a run ended by its hard stop writes no
-        bridge_episode.json (tampura_bridge/run_bridge_on_finddice.py:370-376)."""
+        bridge_episode.json (tampura_bridge/run_bridge_on_finddice.py:378-384).
+        The lines are the evidence of checks c and d and of step 5's numbers,
+        so a line that cannot be written stops the run, as a first-files copy
+        that fails does (review A, R11)."""
         path = os.path.join(self.out_dir(), CALLS_FILE)
         try:
             with open(path, 'a', encoding='utf-8') as f:
                 f.write(json.dumps(row, sort_keys=True, default=str) + '\n')
         except OSError as error:
-            _log.warning("Plan B: the line of search call %s was not written to %s: %s",
-                         row.get('search_call'), path, error)
+            raise FFSeamError("the line of search call %s was not written to %s: %s"
+                              % (row.get('search_call'), path, error))

@@ -160,6 +160,13 @@ BIG = textwrap.dedent('''
     time.sleep(0.5)
 ''') + GOAL_FALSE_TEXT
 
+SMALL = textwrap.dedent('''
+    block = bytearray(16 * 1024 * 1024)
+    for i in range(0, len(block), 4096):
+        block[i] = 1
+    time.sleep(0.5)
+''') + GOAL_FALSE_TEXT
+
 
 # --- FF on arm R's look domain ------------------------------------------------
 
@@ -178,10 +185,13 @@ def test_ff_plans_the_look_toy_through_the_two_stand_ins(look, library, run_dir,
     assert row['deduction_steps'] == 0 and row['ehc_failed'] is False
     assert row['ff_sha256'] == FF_SHA256
     assert row['cpu_s'] >= 0 and row['wall_s'] > 0
-    # FF's own peak (None when FF ended before the first read), never this process's
-    import resource
-    assert row['peak_kib'] is None or 0 < row['peak_kib'] < resource.getrusage(
-        resource.RUSAGE_SELF).ru_maxrss
+    assert row['cpu_user_s'] >= 0 and row['cpu_sys_s'] >= 0                  # review A, R2
+    assert abs(row['cpu_user_s'] + row['cpu_sys_s'] - row['cpu_s']) <= 0.002
+    # FF's own peak (None when FF ended before the first read), never the
+    # forked copy of this process, which holds about 100 MiB (review A1: FF's
+    # own peak on this toy is under 2 MiB)
+    assert row['peak_kib'] is None or 0 < row['peak_kib'] < 16 * 1024
+    assert row['peak_reads'] >= (0 if row['peak_kib'] is None else 1)        # review A, R3
     assert row['ff']['total_s'] >= 0 and row['ff']['facts'] > 0
     assert row['counts']['ff_operators'] == row['counts']['actions_written'] > 0
     assert row['main_thread'] is True and row['cpu_limit_s'] is None
@@ -220,15 +230,28 @@ def test_ff_30s_gives_ff_30_cpu_seconds_and_plans_the_toy(look, library, run_dir
     assert row['value'] == 'ff-30s' and row['cpu_limit_s'] == 30 and row['outcome'] == 'plan'
 
 
+def test_ff_30s_sets_the_childs_cpu_limit_to_30_seconds(look, library, run_dir, tmp_path, monkeypatch):
+    """The limit the kernel enforces, read in the child (review A, R8): 30 s
+    soft and 35 s hard (in_child in planning/ff_seam.py)."""
+    out = tmp_path / 'seen.json'
+    monkeypatch.setenv('FAKE_FF_OUT', str(out))
+    monkeypatch.setattr(ff_seam, 'FF_BINARY', fake_ff(tmp_path / 'bin', ARGV))
+    sas, solve = pair('ff-30s', library, run_dir)
+    assert solve(sas(look.inst), debug=False, max_cost=INF) == (None, INF)
+    assert json.loads(out.read_text())['cpu'] == [30, 35]
+    (row,) = rows(run_dir)
+    assert row['cpu_limit_s'] == 30 and row['outcome'] == 'goal_false'
+
+
 def test_the_episode_log_names_the_call_and_its_folder_before_ff_starts(look, library, run_dir,
                                                                           monkeypatch, caplog):
     caplog.set_level('INFO', logger='planning.ff_seam')
     real_run = ff_seam.run_ff_process
     said_before = []
 
-    def run(folder, cpu_limit=None, binary=None):
+    def run(folder, cpu_limit=None, binary=None, info=None):
         said_before.append([r.getMessage() for r in caplog.records])
-        return real_run(folder, cpu_limit, binary)
+        return real_run(folder, cpu_limit, binary, info)
 
     monkeypatch.setattr(ff_seam, 'run_ff_process', run)
     sas, solve = pair('ff', library, run_dir)
@@ -293,6 +316,26 @@ def test_the_peak_memory_recorded_is_ffs_own_not_this_processs(look, library, ru
     (row,) = rows(run_dir)
     own = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     assert 200 * 1024 <= row['peak_kib'] < 200 * 1024 + 64 * 1024, (row['peak_kib'], own)
+    assert row['peak_reads'] >= 1
+
+
+def test_the_peak_memory_is_not_the_forked_copy_of_a_larger_process(look, library, run_dir, tmp_path,
+                                                                    monkeypatch):
+    """The other way round (review A1, the verifier's design): this process
+    holds 96 MiB, the stand-in 16 MiB.  wait4's ru_maxrss counts the forked
+    copy of this process, so it holds at least the 96 MiB; FF's own VmHWM is
+    the stand-in's block and its interpreter, under 64 MiB.  With the test
+    above it shows the reading follows the child's own growth and is not
+    wait4's."""
+    held = bytearray(96 * 1024 * 1024)
+    for i in range(0, len(held), 4096):
+        held[i] = 1
+    monkeypatch.setattr(ff_seam, 'FF_BINARY', fake_ff(tmp_path / 'bin', SMALL))
+    sas, solve = pair('ff', library, run_dir)
+    solve(sas(look.inst), debug=False, max_cost=INF)
+    (row,) = rows(run_dir)
+    assert 16 * 1024 <= row['peak_kib'] < 64 * 1024, row['peak_kib']
+    assert held[4096] == 1                                 # held until FF has ended
 
 
 def test_at_its_cpu_limit_ff_is_ended_by_the_kernel_and_the_call_is_no_plan(look, library, run_dir,
@@ -334,6 +377,83 @@ def test_a_raise_while_ff_runs_ends_ff_by_its_pid_and_its_folder_goes(look, libr
     (row,) = rows(run_dir)
     assert row['outcome'] == outcome and row['call_folder_deleted'] is True
     assert call_folders(tmp_path) == []
+
+
+@pytest.mark.parametrize('error, outcome', [(RuntimeError("can't start new thread"), 'error'),
+                                            (KeyboardInterrupt(), 'interrupted')])
+def test_a_raise_while_the_peak_watch_starts_ends_ff_by_its_pid(look, library, run_dir, tmp_path,
+                                                                monkeypatch, error, outcome):
+    """The watcher is built inside the try (review A2): a raise in it ends
+    FF by its PID.  FF is ended before the stand-in can write its PID, so the
+    PID is taken from the Popen (the verifier's note)."""
+    monkeypatch.setenv('FAKE_FF_OUT', str(tmp_path / 'pid.json'))
+    monkeypatch.setattr(ff_seam, 'FF_BINARY', fake_ff(tmp_path / 'bin', SLEEP))
+    started = []
+
+    class Recorded(subprocess.Popen):
+        def __init__(self, *args, **keywords):
+            super().__init__(*args, **keywords)
+            started.append(self.pid)
+
+    def failing_watch(pid):
+        raise error
+
+    monkeypatch.setattr(ff_seam.subprocess, 'Popen', Recorded)
+    monkeypatch.setattr(ff_seam, '_PeakWatch', failing_watch)
+    sas, solve = pair('ff', library, run_dir)
+    with pytest.raises(type(error)):
+        solve(sas(look.inst), debug=False, max_cost=INF)
+    assert len(started) == 1 and not alive(started[0])
+    (row,) = rows(run_dir)
+    assert row['outcome'] == outcome and row['call_folder_deleted'] is True
+    assert call_folders(tmp_path) == []
+
+
+def test_an_ff_at_the_builds_path_with_another_hash_is_not_called(look, library, run_dir, tmp_path,
+                                                                  monkeypatch):
+    """Brief section 2 (review A, R4): the hash is compared with the
+    build's before FF is started."""
+    monkeypatch.setattr(ff_seam, 'FF_SHA256', '0' * 64)
+    started = []
+    monkeypatch.setattr(ff_seam, 'run_ff_process', lambda *args, **keywords: started.append(args))
+    sas, solve = pair('ff', library, run_dir)
+    with pytest.raises(ff_seam.FFSeamError, match="^FF at %s has the SHA-256 %s, not the build's %s "
+                       % (re.escape(ff_seam.FF_BINARY), FF_SHA256, '0' * 64)):
+        solve(sas(look.inst), debug=False, max_cost=INF)
+    assert started == []
+    (row,) = rows(run_dir)
+    assert row['outcome'] == 'stop' and row['ff_sha256'] == FF_SHA256
+    assert 'returncode' not in row and row['call_folder_deleted'] is True
+    assert call_folders(tmp_path) == []
+
+
+ADD_DELETE_TEXT = """(define (domain adddel)
+  (:requirements :strips :negative-preconditions :conditional-effects)
+  (:predicates (c1) (c2) (p) (done))
+  (:action a :parameters () :precondition (and) :effect (and (when (c1) (p)) (when (c2) (not (p)))))
+  (:action b :parameters () :precondition (not (p)) :effect (done))
+  (:action drop1 :parameters () :precondition (done) :effect (not (c1)))
+  (:action drop2 :parameters () :precondition (done) :effect (not (c2)))
+)
+"""
+
+
+def test_a_plan_the_check_refuses_ends_the_call_with_its_cause_and_its_folder_goes(
+        library, run_dir, tmp_path, monkeypatch):
+    """Step 3's first toy (BUILD_REPORT.md, "Step 3", case 1): FF's state
+    after `a` holds p and NOT-p, so FF plans a, b; Fast Downward's rule keeps
+    p, so the check refuses the plan (review B, BR12)."""
+    real = Real(ADD_DELETE_TEXT, [('c1',), ('c2',), ('p',)], ('done',), tmp_path, monkeypatch)
+    sas, solve = pair('ff', library, run_dir)
+    with pytest.raises(ff_seam.PlanRefused) as refused:
+        solve(sas(real.inst), debug=False, max_cost=INF)
+    assert str(refused.value) == ("step 1, %s (b): its precondition does not hold: (not (p)) "
+                                  "(this task has 1 add and delete pairs of one atom: brief section 8)"
+                                  % real.step('b'))
+    (row,) = rows(run_dir)
+    assert row['outcome'] == 'plan refused' and row['ff_called'] is True and row['returncode'] == 0
+    assert row['counts']['add_delete_pairs'] == 1
+    assert row['call_folder_deleted'] is True and call_folders(tmp_path) == []
 
 
 PARENT = textwrap.dedent('''
@@ -452,9 +572,9 @@ def test_ff_plus_fd_runs_ff_first_then_the_librarys_two_functions_on_the_same_ta
     order = []
     real_run = ff_seam.run_ff_process
 
-    def run(folder, cpu_limit=None, binary=None):
+    def run(folder, cpu_limit=None, binary=None, info=None):
         order.append('ff')
-        return real_run(folder, cpu_limit, binary)
+        return real_run(folder, cpu_limit, binary, info)
 
     def library_sas(instantiated):
         order.append(('translate', instantiated is look.inst))

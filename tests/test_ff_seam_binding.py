@@ -163,6 +163,23 @@ def test_a_second_bind_of_the_same_value_goes_on(names, tmp_path):
 
 
 @needs_library
+def test_another_run_folder_for_the_same_value_stops_with_a_cause(names, tmp_path):
+    """A second episode in one process would append to the first one's
+    record and copy no first files (review A, R6)."""
+    names.bind('ff', str(tmp_path))
+    first = bound_pair(names)
+    other = tmp_path / 'other'
+    with pytest.raises(ff_seam.FFSeamError) as stop:
+        names.bind('ff', str(other))
+    assert str(stop.value) == (
+        "plan_streams is bound already for --task-search ff with the run folder %s, and this "
+        "plan() call asks for the run folder %s: one episode per process"
+        % (os.path.abspath(str(tmp_path)), os.path.abspath(str(other))))
+    now = bound_pair(names)
+    assert now[0] is first[0] and now[1] is first[1] and first[0].ff_seam.plan_call == 1
+
+
+@needs_library
 def test_another_value_in_the_same_process_stops_with_a_cause(names, tmp_path):
     names.bind('ff', str(tmp_path))
     first = bound_pair(names)
@@ -493,6 +510,18 @@ def test_fd_unit_without_a_plan_cannot_tell_no_plan_from_a_stop(tmp_path):
     assert row['outcome'] == 'no plan or stopped' and row['plan_length'] is None
 
 
+def test_a_line_of_the_record_that_cannot_be_written_stops_the_run(tmp_path):
+    """The lines are the evidence of checks c and d (review A, R11): a run
+    folder that is a file takes no line, and the call raises."""
+    not_a_folder = tmp_path / 'run'
+    not_a_folder.write_text('a file, not a folder')
+    sas, solve = pair_for('ff', not_a_folder)
+    with pytest.raises(ff_seam.FFSeamError) as stop:
+        solve(sas(goal_false_task()), debug=False, max_cost=INF)
+    assert str(stop.value).startswith('the line of search call 1 was not written to %s: '
+                                      % os.path.join(str(not_a_folder), ff_seam.CALLS_FILE))
+
+
 # --- 'ff+fd' (check f): the second engine, read from its own text --------------
 
 @pytest.mark.parametrize('text, plan, answer', [
@@ -502,8 +531,12 @@ def test_fd_unit_without_a_plan_cannot_tell_no_plan_from_a_stop(tmp_path):
     ('Completely explored state space -- no solution!\n', None, {'answer': 'no plan'}),
     ('Search stopped without finding a solution.\n', None, {'answer': 'unknown'}),
 ])
-def test_ff_plus_fd_runs_the_librarys_two_functions_after_ff_and_reads_their_text(
+def test_ff_plus_fd_runs_the_librarys_two_functions_and_reads_their_text(
         tmp_path, capsys, text, plan, answer):
+    """FF is not started here (the goal is decided false against the init);
+    the order with a real FF, FF first, is
+    tests/test_ff_seam_calls.py::test_ff_plus_fd_runs_ff_first_then_the_librarys_two_functions_on_the_same_task
+    (review A, R8)."""
     calls = []
     made = FakeSAS()
 
@@ -616,11 +649,23 @@ def test_the_bridge_argv_carries_the_value_only_when_it_is_on():
     assert pipeline_args.parse_pipeline_args(on).task_search == 'ff'
 
 
-def test_planner_setup_hands_the_value_and_the_run_folder_to_the_planner():
+def test_planner_setup_hands_the_value_and_the_run_folder_to_the_planner_only_when_on():
+    """With off the planner gets neither attribute (plan() reads both with
+    defaults): the clean-up's recorder writes every planner attribute into
+    first_plan.json, so arm R's record keeps its keys (review B1)."""
     src = (ROOT / 'planning' / 'planner_setup.py').read_text(encoding='utf-8')
-    assert src.count("st.setup.planner.task_search = getattr(args, 'task_search', 'off')") == 1
-    assert src.count("st.setup.planner.task_search_dir = str(st.opts.run_logger.run_dir) "
-                     "if st.opts.run_logger else None") == 1
+    tree = ast.parse(src)
+    ifs = [node for node in ast.walk(tree) if isinstance(node, ast.If)
+           and ast.unparse(node.test) == "getattr(args, 'task_search', 'off') != 'off'"]
+    assert len(ifs) == 1 and not ifs[0].orelse
+    assert [ast.unparse(s) for s in ifs[0].body] == [
+        "st.setup.planner.task_search = getattr(args, 'task_search', 'off')",
+        "st.setup.planner.task_search_dir = str(st.opts.run_logger.run_dir) if st.opts.run_logger else None"]
+    # no other assignment of the two attributes in the file
+    targets = [ast.unparse(t) for node in ast.walk(tree) if isinstance(node, ast.Assign)
+               for t in node.targets]
+    assert targets.count('st.setup.planner.task_search') == 1
+    assert targets.count('st.setup.planner.task_search_dir') == 1
     # the ledger's domain event names it only when it is on, as look at the next line
     assert src.count("**({'task_search': args.task_search} if getattr(args, 'task_search', "
                      "'off') != 'off' else {}),") == 1

@@ -84,8 +84,9 @@ def build_planner(st, env, slip_fixes, args):
     st.setup.planner.sense_gate = getattr(args, 'sense_gate', 'off')
     st.setup.planner.corridor_test = getattr(args, 'corridor_test', 'cell+object')
     # Plan B (tracks/lw1boxels/planB): the optimistic search's engine, and the run's folder for its files.
-    st.setup.planner.task_search = getattr(args, 'task_search', 'off')
-    st.setup.planner.task_search_dir = str(st.opts.run_logger.run_dir) if st.opts.run_logger else None
+    if getattr(args, 'task_search', 'off') != 'off':
+        st.setup.planner.task_search = getattr(args, 'task_search', 'off')
+        st.setup.planner.task_search_dir = str(st.opts.run_logger.run_dir) if st.opts.run_logger else None
     _ssr = getattr(args, 'search_sample_ratio', None)
     if _ssr is not None:
         st.setup.planner.search_sample_ratio = _ssr
