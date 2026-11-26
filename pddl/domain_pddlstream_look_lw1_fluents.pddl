@@ -164,7 +164,11 @@
   ;; does nothing for it and closes it 'ok' (Hani R37).  The values of the
   ;; variable are the candidate regions (look_for), the hand (holding) and
   ;; every other place (the second universal): the same rule over all of them
-  ;; (Hani R43).  Both universals repeat the action's own precondition
+  ;; (Hani R43).  For a place that is no candidate the second universal tests
+  ;; "not known there" (no obj_at_boxel), which is weaker than LW1's "known
+  ;; false": the step can fire where such a place carries no note.  That is
+  ;; form 2's listed deviation (DEVIATIONS_FROM_LW1.md row 37; step 0 of the
+  ;; build, finding 4).  Both universals repeat the action's own precondition
   ;; (look_for ?o ?h): the rule is the same, and Fast Downward then grounds
   ;; the rule's axiom for the candidate pairs only (step 0 of the build,
   ;; finding 7).  Do not take it out.

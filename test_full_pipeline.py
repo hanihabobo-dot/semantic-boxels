@@ -118,6 +118,7 @@ from world import world_counts       # TB-22: the run's drop and collision recor
 from planning import m8_domain
 from sensing import observe_views
 from planning import look_domain
+from planning import lw1_domain       # Plan A: the LW1 forms of the boxel look (--lw1)
 from sensing import look_views
 from sensing.look_action import handle_look_action
 from sensing import arm_eye
@@ -630,11 +631,16 @@ def modes_from_args(st):
     if st.setup.look_on and not pose_belief.SWITCHES['M8']:
         raise ValueError(f"--look {st.setup.look_mode} needs --m8 on")
     # Plan A (--lw1): the form of LW1's planning model the boxel look is
-    # planned with (look_domain.LW1_FORMS).  off, the default, is arm R: no
+    # planned with (lw1_domain.LW1_FORMS).  off, the default, is arm R: no
     # line below then differs from what it was.
-    st.setup.lw1_form = look_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # off, literals, fluents
+    st.setup.lw1_form = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # off, literals, fluents
     if st.setup.lw1_form != 'off' and st.setup.look_mode != 'boxel':
         raise ValueError(f"--lw1 {st.setup.lw1_form} needs --look boxel")
+    # Plan A, a build that is not finished (build brief 7.2, 7.10): an
+    # episode with a form on would run with parts missing, so it is refused.
+    if st.setup.lw1_form in lw1_domain.LW1_REFUSED:
+        raise ValueError(f"--lw1 {st.setup.lw1_form} is refused: "
+                         f"{lw1_domain.LW1_REFUSED[st.setup.lw1_form]}")
     # Path 9, the arm camera only (arm_eye): --eye arm needs a look, and its
     # start configuration is q_home: --eye-start-joints, else the caller's
     # home joints (find_dice: DEFAULT_ARM_POS), else TAMPURA's home joints
@@ -658,7 +664,7 @@ def modes_from_args(st):
         st.setup.eye_start = list(st.setup.home_joints)
     if st.setup.domain_file is None and st.setup.lw1_form != 'off':
         # Plan A: the form's own generated file, never arm R's.
-        st.setup.domain_file = look_domain.lw1_domain_file(
+        st.setup.domain_file = lw1_domain.lw1_domain_file(
             st.setup.lw1_form, st.setup.look_mode, True)
     if st.setup.domain_file is None and st.setup.look_on:
         st.setup.domain_file = look_domain.domain_file(st.setup.look_mode, True)
@@ -690,7 +696,7 @@ def check_domain_matches_switches(st):
     # planning model; the file and --lw1 must name the same form (arm R: off
     # on both sides).
     _dom_lw1 = {os.path.abspath(f): m
-                for m, f in look_domain.LW1_FILES.items()}.get(_dom, 'off')
+                for m, f in lw1_domain.LW1_FILES.items()}.get(_dom, 'off')
     if _dom_lw1 != st.setup.lw1_form:
         raise ValueError(f"domain {os.path.basename(_dom)} does not match "
                          f"--lw1 {st.setup.lw1_form}")
@@ -3315,8 +3321,8 @@ if __name__ == "__main__":
     # (empty: the default start, sensing/arm_eye.py).
     run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
     run_config["eye_start_joints"] = getattr(args, 'eye_start_joints', '')
-    if look_domain.lw1_form_of(getattr(args, 'lw1', 'off')) != 'off':     # Plan A
-        run_config["lw1"] = look_domain.lw1_form_of(args.lw1)
+    if lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off')) != 'off':     # Plan A
+        run_config["lw1"] = lw1_domain.lw1_form_of(args.lw1)
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.

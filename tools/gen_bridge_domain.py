@@ -4,7 +4,7 @@ OBSERVE_ACTION).  The live file is never written.  With --look, write the
 boxel look's domain (look_domain.GENERATED_FILE) instead: M8's domain with the
 look delta (path 9); with --look-centred, the object-centred look's
 (look_domain.CENTRED_FILE).  With --lw1 FORM, write the domain of that form of
-LW1's planning model on the boxel look (look_domain.LW1_FILES; Plan A of the
+LW1's planning model on the boxel look (lw1_domain.LW1_FILES; Plan A of the
 arm "Boxels + LW1's planning model"); arm R's files are not written by it.
 
   python tools/gen_bridge_domain.py                 write M8's file
@@ -22,6 +22,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 from planning import look_domain  # noqa: E402
+from planning import lw1_domain  # noqa: E402
 from planning import m8_domain  # noqa: E402
 
 
@@ -31,8 +32,8 @@ def _lw1_form(argv):
         return None
     i = argv.index('--lw1')
     form = argv[i + 1] if i + 1 < len(argv) else None
-    if form not in look_domain.LW1_FORMS:
-        sys.exit(f"--lw1 takes one of {', '.join(look_domain.LW1_FORMS)}, not {form!r}")
+    if form not in lw1_domain.LW1_FORMS:
+        sys.exit(f"--lw1 takes one of {', '.join(lw1_domain.LW1_FORMS)}, not {form!r}")
     return form
 
 
@@ -41,8 +42,8 @@ def main():
     lw1 = _lw1_form(argv)
     mode = 'centred' if '--look-centred' in argv else 'boxel' if '--look' in argv else None
     if lw1 is not None:
-        text = look_domain.generate_lw1(look_domain.read(look_domain.LIVE_FILE), lw1)
-        path, sha = look_domain.LW1_FILES[lw1], look_domain.sha
+        text = lw1_domain.generate_lw1(look_domain.read(look_domain.LIVE_FILE), lw1)
+        path, sha = lw1_domain.LW1_FILES[lw1], look_domain.sha
         rd = look_domain.read
     elif mode is None:
         text = m8_domain.generate(m8_domain.read(m8_domain.LIVE_FILE))

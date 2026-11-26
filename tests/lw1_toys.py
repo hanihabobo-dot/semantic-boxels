@@ -17,7 +17,7 @@ probes and are not ported.
 What differs from step 0, on purpose:
 
   * The domain text of a case is the GENERATED FILE of the form
-    (look_domain.LW1_FILES), the file the arm loads.  A mutant is made from
+    (lw1_domain.LW1_FILES), the file the arm loads.  A mutant is made from
     that file with its comments stripped (tests/test_lw1_domain.py shows the
     stripped text is step 0's), by the same exact replacements as in step 0.
   * The solve call.  Step 0 ran PDDLStream's defaults and a second setting
@@ -42,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from planning import look_domain  # noqa: E402
+from planning import lw1_domain  # noqa: E402
 
 PDDLSTREAM = Path(os.environ.get('PDDLSTREAM_PATH', str(ROOT.parent / 'pddlstream_lib')))
 needs_solver = pytest.mark.skipif(not (PDDLSTREAM / 'downward' / 'builds').is_dir(),
@@ -112,7 +113,7 @@ def domain_text(form, variant='ok'):
     """The domain text of a case: 'ok' is the form's generated file, 'R' arm
     R's own generated file, anything else one of step 0's mutants."""
     if variant == 'ok':
-        return look_domain.read(look_domain.LW1_FILES[form])
+        return look_domain.read(lw1_domain.LW1_FILES[form])
     if variant == 'R':                               # arm R's text, nothing of LW1 in it
         return R_TEXT
     return mutant(form, variant)
@@ -122,7 +123,7 @@ def mutant(form, which):
     """Step 0's mutants: each takes one part out, to show that a case can
     fail.  Made from the generated file without its comments."""
     f1 = form == 'literals'
-    t = strip_comments(look_domain.read(look_domain.LW1_FILES[form]))
+    t = strip_comments(look_domain.read(lw1_domain.LW1_FILES[form]))
     if which == 'no_holding_line':
         return swap(t, "      (look_for ?o ?h)\n      (not (holding ?o))\n",
                     "      (look_for ?o ?h)\n")

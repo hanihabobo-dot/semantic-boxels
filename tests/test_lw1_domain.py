@@ -1,5 +1,5 @@
 """Plan A, the arm "Boxels + LW1's planning model": the generated domain
-files of the LW1 forms (look_domain.generate_lw1, the switch --lw1).
+files of the LW1 forms (lw1_domain.generate_lw1, the switch --lw1).
 
 Three things are pinned here.
 
@@ -12,7 +12,7 @@ Three things are pinned here.
    copies are pinned by their hash, so nobody edits the reference.
 2. ARM R IS UNTOUCHED.  Its generated file has the hash it had on the base
    commit, the names look_domain exports for it are what they were, and with
-   --lw1 off look_domain.domain_file answers as before.
+   look_domain.domain_file is arm R's function of the base commit (no --lw1\n   parameter: the LW1 forms have their own lw1_domain.lw1_domain_file).
 3. The new files are current, tight (every declared predicate used, every used
    one declared) and carry comments that are true for them.
 
@@ -20,6 +20,7 @@ No planner runs here; the toy problems are in tests/test_lw1_toys_*.py.
 """
 import difflib
 import hashlib
+import inspect
 import sys
 from pathlib import Path
 
@@ -29,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from planning import look_domain  # noqa: E402
+from planning import lw1_domain  # noqa: E402
 from planning import m8_domain  # noqa: E402
 
 STEP0 = Path(__file__).resolve().parent / 'lw1_step0'
@@ -48,8 +50,8 @@ R_STREAM_SHA = '9f767855831731a45628532eec985abe17cab21efe71a38706782d3a5545f10b
 LIVE = look_domain.read(look_domain.LIVE_FILE)
 STREAM_TEXT = (ROOT / 'pddl' / 'stream.pddl').read_text(encoding='utf-8')
 R_TEXT = look_domain.read(look_domain.GENERATED_FILE)
-TEXT = {form: look_domain.read(look_domain.LW1_FILES[form]) for form in look_domain.LW1_FORMS}
-FORMS = list(look_domain.LW1_FORMS)
+TEXT = {form: look_domain.read(lw1_domain.LW1_FILES[form]) for form in lw1_domain.LW1_FORMS}
+FORMS = list(lw1_domain.LW1_FORMS)
 R_ACTIONS = {'look', 'move', 'pick', 'place', 'place_hiding', 'stack'}
 LW1_ACTIONS = R_ACTIONS | {'look_none', 'deduce_at_by_elimination', 'deduce_not_elsewhere'}
 GONE_WORDS = ('sense', 'observe', 'view_clear', 'blocks_view', 'marginally_blocked',
@@ -83,7 +85,7 @@ def test_the_step_0_copy_is_the_text_the_trunk_holds(form):
 @pytest.mark.parametrize('form', FORMS)
 def test_the_generated_text_is_the_text_step_0_planned_with(form, capsys):
     want = code_lines(STEP0_FILE[form].read_text(encoding='utf-8'))
-    have = code_lines(look_domain.generate_lw1(LIVE, form))
+    have = code_lines(lw1_domain.generate_lw1(LIVE, form))
     diff = list(difflib.unified_diff(want, have, 'step 0', 'generated', lineterm='', n=1))
     with capsys.disabled():
         print(f"\n  [lw1 text proof] form {form}: {len(have)} code lines generated, "
@@ -107,7 +109,7 @@ def test_arm_R_file_has_the_hash_of_the_base_commit():
 def test_arm_R_names_and_choices_are_what_they_were():
     assert look_domain.MODES == ('boxel', 'centred')
     assert set(look_domain.GENERATED_FILES) == {'boxel', 'centred'}
-    assert not set(look_domain.LW1_FILES.values()) & set(look_domain.GENERATED_FILES.values())
+    assert not set(lw1_domain.LW1_FILES.values()) & set(look_domain.GENERATED_FILES.values())
     assert [look_domain.mode_of(v) for v in (None, False, 'off', True, 'on', 'boxel', 'centred')] == \
         ['off', 'off', 'off', 'boxel', 'boxel', 'boxel', 'centred']
     for bad in ('literals', 'fluents', 'lw1'):
@@ -115,13 +117,16 @@ def test_arm_R_names_and_choices_are_what_they_were():
             look_domain.mode_of(bad)                 # no LW1 form is a --look value
 
 
-def test_with_lw1_off_the_domain_file_is_arm_R_choice():
-    for lw1 in ('off', None, False):
-        assert look_domain.domain_file('boxel', True, lw1=lw1) == look_domain.GENERATED_FILE
-        assert look_domain.domain_file('centred', True, lw1=lw1) == look_domain.CENTRED_FILE
-        assert look_domain.domain_file('off', True, lw1=lw1) == m8_domain.domain_file(True)
-        assert look_domain.domain_file('off', False, lw1=lw1) == m8_domain.domain_file(False)
+def test_arm_R_domain_file_is_the_base_commit_function():
+    """Review of steps 1 and 2, remark R1, and brief 7.2: look_domain.domain_file
+    has its base signature again and knows nothing of LW1; look_domain names
+    nothing of the LW1 forms (they are in lw1_domain)."""
+    assert list(inspect.signature(look_domain.domain_file).parameters) == ['look', 'm8_on']
     assert look_domain.domain_file('boxel', True) == look_domain.GENERATED_FILE
+    assert look_domain.domain_file('centred', True) == look_domain.CENTRED_FILE
+    assert look_domain.domain_file('off', True) == m8_domain.domain_file(True)
+    assert look_domain.domain_file('off', False) == m8_domain.domain_file(False)
+    assert not [n for n in vars(look_domain) if 'lw1' in n.lower()]
 
 
 def test_the_lw1_delta_leaves_every_other_line_of_arm_R_text():
@@ -137,61 +142,61 @@ def test_the_lw1_delta_leaves_every_other_line_of_arm_R_text():
 
 @pytest.mark.parametrize('form', FORMS)
 def test_generated_file_is_current(form):
-    assert TEXT[form] == look_domain.generate_lw1(LIVE, form)
+    assert TEXT[form] == lw1_domain.generate_lw1(LIVE, form)
 
 
 def test_lw1_form_of():
-    assert [look_domain.lw1_form_of(v) for v in (None, False, 'off', 'literals', 'fluents')] == \
+    assert [lw1_domain.lw1_form_of(v) for v in (None, False, 'off', 'literals', 'fluents')] == \
         ['off', 'off', 'off', 'literals', 'fluents']
     for bad in (True, 'on', 'boxel', 'f1', 'derived'):
         with pytest.raises(ValueError):
-            look_domain.lw1_form_of(bad)
+            lw1_domain.lw1_form_of(bad)
 
 
 @pytest.mark.parametrize('form', FORMS)
 def test_domain_file_chooses_the_form_and_needs_the_boxel_look(form):
-    path = look_domain.LW1_FILES[form]
-    assert look_domain.domain_file('boxel', True, lw1=form) == path
-    assert look_domain.domain_file('on', True, lw1=form) == path
-    assert look_domain.lw1_domain_file(form) == path
+    path = lw1_domain.LW1_FILES[form]
+    assert lw1_domain.lw1_domain_file(form, 'boxel', True) == path
+    assert lw1_domain.lw1_domain_file(form, 'on', True) == path
+    assert lw1_domain.lw1_domain_file(form) == path
     for look in ('off', 'centred'):
         with pytest.raises(ValueError):
-            look_domain.domain_file(look, True, lw1=form)
+            lw1_domain.lw1_domain_file(form, look, True)
     with pytest.raises(ValueError):
-        look_domain.domain_file('boxel', False, lw1=form)
+        lw1_domain.lw1_domain_file(form, 'boxel', False)
     with pytest.raises(ValueError):
-        look_domain.lw1_domain_file('off')
+        lw1_domain.lw1_domain_file('off')
     with pytest.raises(ValueError):
-        look_domain.generate_lw1(LIVE, 'off')
+        lw1_domain.generate_lw1(LIVE, 'off')
 
 
 @pytest.mark.parametrize('form', FORMS)
 def test_a_stale_file_is_refused(form, monkeypatch, tmp_path):
     stale = tmp_path / 'stale.pddl'
     stale.write_text(TEXT[form] + '\n; edited by hand\n', encoding='utf-8')
-    monkeypatch.setitem(look_domain.LW1_FILES, form, str(stale))
+    monkeypatch.setitem(lw1_domain.LW1_FILES, form, str(stale))
     with pytest.raises(RuntimeError, match='--lw1 ' + form):
-        look_domain.lw1_domain_file(form)
-    monkeypatch.setitem(look_domain.LW1_FILES, form, str(tmp_path / 'missing.pddl'))
+        lw1_domain.lw1_domain_file(form)
+    monkeypatch.setitem(lw1_domain.LW1_FILES, form, str(tmp_path / 'missing.pddl'))
     with pytest.raises(RuntimeError):
-        look_domain.lw1_domain_file(form)
+        lw1_domain.lw1_domain_file(form)
 
 
 @pytest.mark.parametrize('form', FORMS)
 def test_generation_refuses_a_moved_anchor(form, monkeypatch):
-    real = look_domain.generate
-    monkeypatch.setattr(look_domain, 'generate', lambda live, mode='boxel': real(live, mode).replace(
+    real = lw1_domain.generate
+    monkeypatch.setattr(lw1_domain, 'generate', lambda live, mode='boxel': real(live, mode).replace(
         "      (look_clear ?q ?h)\n    )\n", "      (look_clear ?q ?h)\n      (handempty)\n    )\n"))
     with pytest.raises(ValueError):
-        look_domain.generate_lw1(LIVE, form)
+        lw1_domain.generate_lw1(LIVE, form)
 
 
 @pytest.mark.parametrize('form', FORMS)
 def test_actions_and_derived_predicates_are_the_expected_set(form):
     assert set(look_domain.action_specs(TEXT[form])) == LW1_ACTIONS
     assert set(look_domain.derived_specs(TEXT[form])) == {'look_blocked', 'look_clear'}
-    assert LW1_ACTIONS - R_ACTIONS == set(look_domain.LW1_LOOK_ACTIONS
-                                          + look_domain.LW1_DEDUCTION_ACTIONS)
+    assert LW1_ACTIONS - R_ACTIONS == set(lw1_domain.LW1_LOOK_ACTIONS
+                                          + lw1_domain.LW1_DEDUCTION_ACTIONS)
 
 
 @pytest.mark.parametrize('form', FORMS)
