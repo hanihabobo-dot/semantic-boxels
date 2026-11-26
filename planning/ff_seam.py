@@ -242,12 +242,22 @@ def _conjunction_text(formula, names):
     return '(and%s)' % ''.join(' ' + _text(part, names) for part in parts)
 
 
+# FF's two limits that count at parse time, before FF drops anything: one
+# predicate per declared atom and at most one more per atom used negated
+# (F/ff.h:212; F/inst_pre.c:286-288, :1934-1941), one operator per written
+# action (F/ff.h:221; F/inst_pre.c:470-472).  The writer's counts stand beside
+# them in the record (brief section 8); FF itself stops at a limit.
+FF_MAX_PREDICATES = 10000
+FF_MAX_OPERATORS = 20000
+
 # What write_ff_task returns.  domain_text and problem_text are the two files'
-# contents (None when goal_false: the goal is false whatever the plan, so
-# there is no plan and FF is not called).  atom_names maps every declared atom
-# (predicate, arguments) to its 'f<i>'; written_actions holds the indices i of
-# the actions written as 'a<i>'; counts is for the run's record.
-FFTask = namedtuple('FFTask', ['domain_text', 'problem_text', 'goal_false',
+# contents.  Both are None when FF is not to be called: goal_false (the goal
+# is false whatever the plan, so there is no plan) or goal_true (the goal
+# holds in every state, so at the start: the empty plan).  atom_names maps
+# every declared atom (predicate, arguments) to its 'f<i>'; written_actions
+# holds the indices i of the actions written as 'a<i>'; counts is for the
+# run's record.
+FFTask = namedtuple('FFTask', ['domain_text', 'problem_text', 'goal_false', 'goal_true',
                                'atom_names', 'written_actions', 'counts'])
 
 
@@ -268,7 +278,10 @@ def write_ff_task(instantiated):
       literals of a conjunction, the disjuncts of a written-out atom, the
       effects.
     - A goal literal that no written effect changes is decided against the
-      init: true, it is left out; false, there is no plan (design 3).
+      init: true, it is left out; false, there is no plan (design 3).  When
+      nothing of the goal is left, it holds at the start: the answer is the
+      empty plan and no file is written (brief section 8; FF's own answer to
+      such a goal is "simplified to TRUE").
 
     Reads `instantiated`, changes nothing."""
     rules = _Rules(instantiated)
@@ -281,6 +294,7 @@ def write_ff_task(instantiated):
 
     actions = []            # (index, precondition, {condition: set of (atom, negated)})
     changed = set()         # the atoms some written effect adds or deletes
+    given = set()           # the atoms some written effect adds
     for index, action in enumerate(instantiated.actions):
         precondition = out.conjunction(action.precondition)
         if precondition == _FALSE:
@@ -313,6 +327,7 @@ def write_ff_task(instantiated):
                     if not negated)
         counts['add_delete_pairs'] += len(added & set(
             atom for literals in groups.values() for atom, negated in literals if negated))
+        given.update(added)
         actions.append((index, precondition, groups))
 
     goal_parts = []
@@ -329,8 +344,6 @@ def write_ff_task(instantiated):
     goal = _join('and', goal_parts)
     written = [index for index, _, _ in actions]
     counts['actions_written'] = len(written)
-    if goal == _FALSE:
-        return FFTask(None, None, True, {}, written, counts)
 
     declared, used_negated = set(), set()
     _collect(goal, declared, used_negated, counts)
@@ -347,6 +360,24 @@ def write_ff_task(instantiated):
     # FF keeps a second predicate NOT-p for every atom used negated
     # (F/inst_pre.c:1941), so its count is atoms plus these (design 8.3).
     counts['atoms_used_negated'] = len(used_negated)
+    # Declared atoms that are false at the start and that no written effect
+    # adds: never true.  The library's exploration keeps more fluent atoms
+    # than can be reached (REDUCE_CONDITIONS, translate/pddl_to_prolog.py:11),
+    # so actions on such atoms are written; FF makes them constants itself
+    # (F/inst_pre.c:1325-1326, :1499-1517).  They cost only the two limits.
+    counts['atoms_never_true'] = len([atom for atom in ordered
+                                      if atom not in init and atom not in given])
+    counts['ff_predicates'] = len(ordered) + len(used_negated)
+    counts['ff_predicates_limit'] = FF_MAX_PREDICATES
+    counts['ff_operators'] = len(written)
+    counts['ff_operators_limit'] = FF_MAX_OPERATORS
+    if goal == _FALSE:
+        return FFTask(None, None, True, False, {}, written, counts)
+    if goal == _TRUE:
+        # Every goal literal is decided true against the init, or is a derived
+        # atom that holds in every state: the goal holds at the start.  FF is
+        # not called, so the stop below is met only when FF has to search.
+        return FFTask(None, None, False, True, {}, written, counts)
     if not in_init:
         # FF's grammar wants one literal in (:init (literal_name_plus,
         # F/scan-fct_pddl.y:520-531); an empty one is a syntax error.
@@ -386,7 +417,7 @@ def write_ff_task(instantiated):
                   '  (:goal %s)' % _conjunction_text(goal, names),
                   ')'])
     problem_text = '\n'.join(lines) + '\n'
-    return FFTask(domain_text, problem_text, False, names, written, counts)
+    return FFTask(domain_text, problem_text, False, False, names, written, counts)
 
 
 # ---------------------------------------------------------------------------

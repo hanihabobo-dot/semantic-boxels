@@ -833,11 +833,68 @@ def test_a_goal_literal_no_action_changes_is_decided_against_the_init():
         assert written.domain_text is None and written.problem_text is None
 
 
-def test_a_goal_every_literal_of_which_is_decided_true_is_the_empty_conjunction():
-    """FF answers it itself: the captured FF_GOAL_TRUE is FF on (:goal (and))."""
-    written = ff_seam.write_ff_task(goal_task([A('fixed')], [A('fixed')]))
-    assert written.goal_false is False
-    assert written.problem_text.splitlines()[-2] == '  (:goal (and))'
+def test_a_goal_every_literal_of_which_is_decided_true_is_the_empty_plan_without_ff():
+    """Brief section 8.  The goal holds at the start, so the answer is the
+    empty plan and no file is written; it is the answer FF itself gives to
+    (:goal (and)) (the captured FF_GOAL_TRUE), without the call."""
+    for goal, extra in (([A('fixed')], [A('fixed')]), ([N('fixed')], []),
+                        ([A('fixed'), N('other')], [A('fixed')]), ([], [])):
+        inst = goal_task(goal, extra)
+        written = ff_seam.write_ff_task(inst)
+        assert written.goal_true is True and written.goal_false is False
+        assert written.domain_text is None and written.problem_text is None
+        assert written.counts['goal_literals_decided_true'] == len(goal)
+        assert ff_seam.check_plan(inst, []).steps == []        # and the check agrees
+    # a goal with something left for FF is neither
+    written = ff_seam.write_ff_task(goal_task([A('g'), A('fixed')], [A('fixed')]))
+    assert written.goal_true is False and written.goal_false is False
+    # a derived goal atom that holds in every state (a rule with an empty body)
+    inst = goal_task([A('always')])
+    inst.axioms.append(Rule([], A('always')))
+    inst.task.axioms.append(Derived('always'))
+    assert ff_seam.write_ff_task(inst).goal_true is True
+    assert ff_seam.check_plan(inst, []).steps == []
+
+
+def test_a_goal_that_is_wholly_true_never_meets_the_stop_for_an_empty_init():
+    """The corner the addendum closes: nothing declared is in the init (here
+    no written action at all), and the goal holds at the start.  Before, the
+    writer stopped; the true answer is the empty plan."""
+    s = A('s')
+    inst = task(actions=[], init=[s], goal=[s])
+    written = ff_seam.write_ff_task(inst)
+    assert written.goal_true is True and written.counts['atoms_in_init'] == 0
+    assert ff_seam.check_plan(inst, []).steps == []
+    # with a goal FF would have to search for, the stop stays
+    inst = task(actions=[Act(pre=[N('s')], add=[([], A('g'))])], init=[], goal=[A('g')])
+    with pytest.raises(ff_seam.WriterStop, match='init'):
+        ff_seam.write_ff_task(inst)
+
+
+def test_the_counts_for_the_record_never_true_atoms_and_ffs_two_parse_time_limits():
+    """Brief section 8: the declared atoms that are false in the init and that
+    no written effect adds, and the writer's counts beside MAX_PREDICATES
+    (one per declared atom plus one per atom used negated) and MAX_OPERATORS."""
+    s, g, never, late = A('s'), A('g'), A('never'), A('late')
+    inst = task(actions=[Act(pre=[s, never], add=[([], g)]),           # can never apply
+                         Act(pre=[s, N('late')], add=[([], g)], dele=[([], s)]),
+                         Act(pre=[s], add=[([never], late)])],        # its effect never fires
+                init=[s], goal=[g])
+    counts = ff_seam.write_ff_task(inst).counts
+    assert counts['atoms'] == 4 and counts['atoms_in_init'] == 1
+    assert counts['atoms_never_true'] == 1                   # (never); (late) and (g) are added
+    assert counts['atoms_used_negated'] == 1                 # (late)
+    assert counts['ff_predicates'] == 5 and counts['ff_predicates_limit'] == 10000
+    assert counts['ff_operators'] == 3 == counts['actions_written']
+    assert counts['ff_operators_limit'] == 20000
+    assert (ff_seam.FF_MAX_PREDICATES, ff_seam.FF_MAX_OPERATORS) == (10000, 20000)   # F/ff.h:212, :221
+    for make in (plan_task, forms_task):
+        assert ff_seam.write_ff_task(make()).counts['atoms_never_true'] == 0
+    counts = ff_seam.write_ff_task(forms_task()).counts
+    assert (counts['ff_predicates'], counts['ff_operators']) == (7 + 3, 3)
+    # the counts are whole also where FF is not called
+    counts = ff_seam.write_ff_task(goal_task([A('fixed')], [A('fixed')])).counts
+    assert counts['ff_operators'] == 1 and counts['ff_predicates'] == 2
 
 
 def test_a_derived_goal_atom_is_written_out():
@@ -1389,6 +1446,7 @@ def test_real_a_place_without_a_note_leaves_the_elimination_written_and_never_ap
         for a, neg in want)
     assert '    (%s)\n' % written.atom_names[kn_p3] in written.domain_text        # declared
     assert '    (%s)\n' % written.atom_names[kn_p3] not in written.problem_text   # not in the init
+    assert written.counts['atoms_never_true'] == 1          # the record counts it (brief section 8)
     with pytest.raises(ff_seam.PlanRefused, match=r'step 1, .*new-axiom@'):
         ff_seam.check_plan(real.inst, [real.step('look_none', 'p1'),
                                        real.step('deduce_at_by_elimination', 'p2')])
@@ -1409,7 +1467,7 @@ def test_real_the_universal_is_written_as_a_conjunction_of_positive_literals(tmp
     assert field(action_block(written, index), ':precondition') == '(and %s)' % ' '.join(
         '(not (%s))' % written.atom_names[a] if neg else '(%s)' % written.atom_names[a]
         for a, neg in want)
-    assert written.counts['disjunctions'] == 0
+    assert written.counts['disjunctions'] == 0 and written.counts['atoms_never_true'] == 0
     # the view of p2 is hidden while x stands: the look there needs x gone,
     # written as one negative literal (in_view written out through hidden)
     look_p2 = action_block(written, real.index['(look %s)' % real.pddl('p2')])
