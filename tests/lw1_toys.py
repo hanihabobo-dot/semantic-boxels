@@ -102,7 +102,10 @@ F2_EXCLUSIVE = """  (:action deduce_not_elsewhere
     :effect (and
       (forall (?r)
         (when (and (look_for ?o ?r) (not (= ?r ?h)))
-          (and (obj_at_boxel_KIF ?o ?r) (not (obj_at_boxel ?o ?r)))))
+          (obj_at_boxel_KIF ?o ?r)))
+      (forall (?s)
+        (when (and (look_for ?o ?s) (not (= ?s ?h)))
+          (not (obj_at_boxel ?o ?s))))
       (increase (total-cost) 1)
     )
   )
@@ -383,7 +386,7 @@ def cases(form):
 
 
 def extra_cases(form):
-    """The cases the brief adds to step 0's (step 2)."""
+    """The cases the brief adds to step 0's (step 2, and for form 2 point 7.11)."""
     c = {}
     # A pose look of a registered body after a pick and a place of the body
     # that blocks it.  `body` stands at its own boxel with an unknown pose;
@@ -413,6 +416,20 @@ def extra_cases(form):
     c['blocker_placed_would_block_again'] = case(
         'ok', blocker + [('blocks_look_at', 'other', 'cell2', 'qv', 'body')],
         goal(('obj_pose_known', 'body')), 'only:other,cell2', None)
+    if form == 'fluents':
+        # Brief 7.11: the delete of form 2's exclusive rule (its second
+        # universal).  "target at region2" holds at the start, the target is
+        # known at region; the goal asks for region2 to be known not to hold
+        # it.  Only the delete can reach that goal.
+        at_two = (base(form) + boxels(form, 'region2') + [('look_for', 'target', 'region2')]
+                      + at(form, 'target', 'region') + [('obj_at_boxel', 'target', 'region2')])
+        c['r2_delete_fires'] = case('ok', at_two, goal(g_nat(form, 'target', 'region2')), False,
+                                    ['deduce_not_elsewhere'])
+        # The same, with the goal also asking for the object's own region:
+        # (not (= ?s ?h)) keeps the delete off it.
+        c['r2_keeps_own_region'] = case('ok', at_two,
+                                        goal(g_at(form, 'target', 'region'), g_nat(form, 'target', 'region2')),
+                                        False, ['deduce_not_elsewhere'])
     return c
 
 

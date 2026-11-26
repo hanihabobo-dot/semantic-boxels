@@ -194,6 +194,15 @@
   ;; region.  With two fluents "known not there" is the Know-If fact without
   ;; obj_at_boxel, so the step also deletes obj_at_boxel there; LW1's rule
   ;; deletes nothing (a listed deviation of this form).  Not executed.
+  ;; The two facts it writes at another candidate stand in TWO universals with
+  ;; one literal each and two different variable names, on purpose: never one
+  ;; universal with both literals, never the same name in both, never a name
+  ;; and the same name with a digit (?r and ?r1).  With any of these
+  ;; PDDLStream raises ValueError after it found a plan that holds the step
+  ;; (build/step2_fault/FAULT_REPORT.md, A.4 and C1): a fault of the planner
+  ;; library, not of LW1 and not of the model.  The rule is the same, both its
+  ;; conditions being static facts (DEVIATIONS_FROM_LW1.md row 38).  Do not
+  ;; merge them.
   (:action deduce_not_elsewhere
     :parameters (?o ?h)
     :precondition (and
@@ -203,7 +212,10 @@
     :effect (and
       (forall (?r)
         (when (and (look_for ?o ?r) (not (= ?r ?h)))
-          (and (obj_at_boxel_KIF ?o ?r) (not (obj_at_boxel ?o ?r)))))
+          (obj_at_boxel_KIF ?o ?r)))
+      (forall (?s)
+        (when (and (look_for ?o ?s) (not (= ?s ?h)))
+          (not (obj_at_boxel ?o ?s))))
       (increase (total-cost) 1)
     )
   )

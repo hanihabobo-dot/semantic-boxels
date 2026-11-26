@@ -1,20 +1,27 @@
 """Plan A, the arm "Boxels + LW1's planning model": the generated domain
 files of the LW1 forms (lw1_domain.generate_lw1, the switch --lw1).
 
-Three things are pinned here.
+Four things are pinned here.
 
 1. THE NEW TEXTS ARE THE TEXTS THE PLANNER WAS RUN WITH.  tests/lw1_step0/
    holds copies of the two domain texts of step 0 of the build (the trunk's
    tracks/lw1boxels/build/step0/domain_f1.pddl and domain_f2.pddl, run 3: 128
    planner runs on toy problems).  With comments and blank lines stripped the
    same way from both sides, the generated file of form `literals` equals
-   domain_f1.pddl and the one of form `fluents` equals domain_f2.pddl.  The
+   domain_f1.pddl.  The one of form `fluents` equals domain_f2.pddl with ONE
+   replacement, form 2's exclusive rule written as two universals (build
+   brief 7.11, Hani 2026-11-26), and equals the text the step 2 fault
+   investigation planned with (tests/lw1_step2/f2_two_foralls_r_s.pddl).  The
    copies are pinned by their hash, so nobody edits the reference.
 2. ARM R IS UNTOUCHED.  Its generated file has the hash it had on the base
-   commit, the names look_domain exports for it are what they were, and with
-   look_domain.domain_file is arm R's function of the base commit (no --lw1\n   parameter: the LW1 forms have their own lw1_domain.lw1_domain_file).
+   commit, the names look_domain exports for it are what they were, and
+   look_domain.domain_file is arm R's function of the base commit (no --lw1
+   parameter: the LW1 forms have their own lw1_domain.lw1_domain_file).
 3. The new files are current, tight (every declared predicate used, every used
    one declared) and carry comments that are true for them.
+4. THE GUARD (brief 7.11): the effects Fast Downward's invariant finder renames
+   in place are, in every generated text, exactly pick's clear(?x1), which arm
+   R shares.  Needs the library's parser.
 
 No planner runs here; the toy problems are in tests/test_lw1_toys_*.py.
 """
@@ -40,6 +47,26 @@ STEP0_SHA = {
     'literals': '11d971613ce48f9f14a0de37b8da7f0987981eb71e348a3a3a80812484b4addf',
     'fluents': 'b84ac3b8b798817be2530b2b316fdeb79d08caaca1f6523e07a50cc99f1c5605',
 }
+# Brief 7.11: the form 2 text the step 2 fault investigation planned with (a
+# byte copy of the trunk's tracks/lw1boxels/build/step2_fault/texts/
+# f2_two_foralls_r_s.pddl), its sha256 with LF line ends, and the one
+# replacement that leads from step 0's form 2 text to it: the old three lines
+# of deduce_not_elsewhere's effect (tests/lw1_step0/domain_f2.pddl:171-173) by
+# the new six, with their leading blanks and line breaks.
+STEP2_FILE = Path(__file__).resolve().parent / 'lw1_step2' / 'f2_two_foralls_r_s.pddl'
+STEP2_SHA = '7ea82af88d32940ac2e27111f2639c10bfeb2897976c4eba1c790c0858eea2cb'
+F2_RULE_OLD = ("      (forall (?r)\n"
+               "        (when (and (look_for ?o ?r) (not (= ?r ?h)))\n"
+               "          (and (obj_at_boxel_KIF ?o ?r) (not (obj_at_boxel ?o ?r)))))\n")
+F2_RULE_NEW = ("      (forall (?r)\n"
+               "        (when (and (look_for ?o ?r) (not (= ?r ?h)))\n"
+               "          (obj_at_boxel_KIF ?o ?r)))\n"
+               "      (forall (?s)\n"
+               "        (when (and (look_for ?o ?s) (not (= ?s ?h)))\n"
+               "          (not (obj_at_boxel ?o ?s))))\n")
+# The one effect Fast Downward's invariant finder renames in place in arm R's
+# text, which every form shares: pick's clear(?x1) (step 2 fault report, B).
+KNOWN_RENAMED = {('pick', 'Atom clear(?x1)')}
 # Arm R's generated look domain on the base commit of the build (3bcfac2, git
 # blob 782c53b): look_domain.sha of the text as look_domain.read gives it.  A
 # change of arm R's text on purpose changes this pin on purpose; the LW1 modes
@@ -82,15 +109,48 @@ def test_the_step_0_copy_is_the_text_the_trunk_holds(form):
     assert hashlib.sha256(text.encode('utf-8')).hexdigest() == STEP0_SHA[form]
 
 
+def test_the_step_2_reference_is_the_text_the_trunk_holds():
+    """Brief 7.11: a copy with another hash fails before any comparison."""
+    text = STEP2_FILE.read_bytes().decode('utf-8').replace('\r\n', '\n')
+    assert hashlib.sha256(text.encode('utf-8')).hexdigest() == STEP2_SHA
+
+
+def step_0_text(form):
+    """Step 0's text of the form, and for form 2 with the one replacement of
+    brief 7.11 (the old three-line effect by the new six lines), which must
+    occur exactly once."""
+    text = STEP0_FILE[form].read_text(encoding='utf-8').replace('\r\n', '\n')
+    if form == 'fluents':
+        n = text.count(F2_RULE_OLD)
+        assert n == 1, f"the old three lines occur {n} times in step 0's text"
+        text = text.replace(F2_RULE_OLD, F2_RULE_NEW)
+    return text
+
+
 @pytest.mark.parametrize('form', FORMS)
 def test_the_generated_text_is_the_text_step_0_planned_with(form, capsys):
-    want = code_lines(STEP0_FILE[form].read_text(encoding='utf-8'))
+    want = code_lines(step_0_text(form))
     have = code_lines(lw1_domain.generate_lw1(LIVE, form))
     diff = list(difflib.unified_diff(want, have, 'step 0', 'generated', lineterm='', n=1))
     with capsys.disabled():
         print(f"\n  [lw1 text proof] form {form}: {len(have)} code lines generated, "
               f"{len(want)} in the step 0 text, {len(diff)} diff lines")
     assert have == want, '\n'.join(diff[:60])
+
+
+def test_form_2_is_the_text_the_fault_investigation_planned_with(capsys):
+    """Brief 7.11, acceptance: the generated form 2 file without comments and
+    blank lines (lw1_toys.strip_comments) equals f2_two_foralls_r_s.pddl
+    stripped the same way."""
+    import lw1_toys
+    have = lw1_toys.strip_comments(TEXT['fluents'])
+    want = lw1_toys.strip_comments(STEP2_FILE.read_bytes().decode('utf-8').replace('\r\n', '\n'))
+    with capsys.disabled():
+        print(f"\n  [lw1 acceptance] form fluents: {len(have.splitlines())} code lines "
+              f"generated, {len(want.splitlines())} in f2_two_foralls_r_s.pddl, "
+              f"equal: {have == want}")
+    assert have == want
+    assert TEXT['fluents'].count(F2_RULE_NEW) == 1 and F2_RULE_OLD not in TEXT['fluents']
 
 
 def test_the_strip_drops_comments_and_blank_lines_only():
@@ -269,3 +329,48 @@ def test_the_comments_are_true_for_the_file(form):
     for dash in ('—', '–'):                         # none in the lines the LW1 delta adds
         added = [line for line in text.splitlines() if line not in R_TEXT.splitlines()]
         assert not [line for line in added if dash in line]
+
+
+# --- 4. the guard: what the invariant finder renames in place ------------------
+
+def renamed_in_place(text):
+    """The universal effects whose variable Fast Downward's invariant finder
+    renames in the action's own effect object, as (action, literal before)
+    pairs.  The method of the trunk's step2_fault/shape_scan.py: the library's
+    parser, the planner's normalisation, one BalanceChecker; no planner run."""
+    import lw1_toys
+    if str(lw1_toys.PDDLSTREAM) not in sys.path:
+        sys.path.insert(0, str(lw1_toys.PDDLSTREAM))
+    from pddlstream.algorithms import downward as d
+    import pddl
+    import normalize
+    import invariant_finder
+    domain = d.parse_sequential_domain(text)
+    task = pddl.Task(domain.name, 'guard', pddl.Requirements([]), domain.types, list(domain.constants),
+                     domain.predicates, domain.functions, [], pddl.Truth(),
+                     domain.actions, domain.axioms, True)
+    normalize.normalize(task)
+    before = [(a.name, e, [p.name for p in e.parameters], str(e.literal))
+              for a in task.actions for e in a.effects if e.parameters]
+    invariant_finder.BalanceChecker(task, None)
+    return {(name, lit) for name, e, names, lit in before if [p.name for p in e.parameters] != names}
+
+
+def _guard_texts():
+    import lw1_toys
+    return lw1_toys, {'arm R': R_TEXT, **{f'lw1 {f}': TEXT[f] for f in FORMS},
+                      'step 0 form 2 (old wording)': STEP0_FILE['fluents'].read_text(encoding='utf-8')}
+
+
+def test_the_invariant_finder_renames_only_picks_clear(capsys):
+    lw1_toys, texts = _guard_texts()
+    if not (lw1_toys.PDDLSTREAM / 'downward' / 'builds').is_dir():
+        pytest.skip("FastDownward is not built")
+    found = {name: renamed_in_place(text) for name, text in texts.items()}
+    with capsys.disabled():
+        for name, hits in found.items():
+            print(f"\n  [lw1 guard] {name}: renamed in place {sorted(hits)}")
+    for name in ['arm R'] + [f'lw1 {f}' for f in FORMS]:
+        assert found[name] == KNOWN_RENAMED, f"{name}: {sorted(found[name] - KNOWN_RENAMED)} renamed in place"
+    # the check can fail: step 0's form 2 wording, the one of the fault
+    assert {a for a, _ in found['step 0 form 2 (old wording)']} == {'pick', 'deduce_not_elsewhere'}

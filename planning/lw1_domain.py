@@ -35,6 +35,10 @@ from planning.look_domain import (FILE_COMMENT, HEADER, LIVE_FILE, REPO, _CUT_TO
 # domain_f2.pddl).  tests/test_lw1_domain.py compares the generated files with
 # copies of those two, comments and blank lines aside.  A changed code line
 # here is a text nobody planned with: the comments may change, the code not.
+# One exception, on Hani's word of 2026-11-26 (build brief 7.11): form 2's
+# exclusive rule is step 0's rule reworded as two universals (the step 2
+# fault), the text the fault investigation planned with
+# (tests/lw1_step2/f2_two_foralls_r_s.pddl, pinned by hash).
 #
 # MODEL and IMPLEMENTATION are kept apart (Hani R50).  The model below has two
 # look outcomes (seen there, not seen) and LW1's two rules for a variable.
@@ -62,8 +66,7 @@ LW1_REFUSED = {
     'literals': "steps 3 (the init translation and closure) and 4 (the executor's "
                 "look_none and deduction steps) of the build are not finished",
     'fluents': "steps 3 (the init translation and closure) and 4 (the executor's "
-               "look_none and deduction steps) of the build are not finished, and "
-               "form 2's exclusive rule is not yet reworded (build brief 7.11)",
+               "look_none and deduction steps) of the build are not finished",
 }
 
 
@@ -202,6 +205,15 @@ _LW1_F2_ACTIONS = """  ;; ======================================================
   ;; region.  With two fluents "known not there" is the Know-If fact without
   ;; obj_at_boxel, so the step also deletes obj_at_boxel there; LW1's rule
   ;; deletes nothing (a listed deviation of this form).  Not executed.
+  ;; The two facts it writes at another candidate stand in TWO universals with
+  ;; one literal each and two different variable names, on purpose: never one
+  ;; universal with both literals, never the same name in both, never a name
+  ;; and the same name with a digit (?r and ?r1).  With any of these
+  ;; PDDLStream raises ValueError after it found a plan that holds the step
+  ;; (build/step2_fault/FAULT_REPORT.md, A.4 and C1): a fault of the planner
+  ;; library, not of LW1 and not of the model.  The rule is the same, both its
+  ;; conditions being static facts (DEVIATIONS_FROM_LW1.md row 38).  Do not
+  ;; merge them.
   (:action deduce_not_elsewhere
     :parameters (?o ?h)
     :precondition (and
@@ -211,7 +223,10 @@ _LW1_F2_ACTIONS = """  ;; ======================================================
     :effect (and
       (forall (?r)
         (when (and (look_for ?o ?r) (not (= ?r ?h)))
-          (and (obj_at_boxel_KIF ?o ?r) (not (obj_at_boxel ?o ?r)))))
+          (obj_at_boxel_KIF ?o ?r)))
+      (forall (?s)
+        (when (and (look_for ?o ?s) (not (= ?s ?h)))
+          (not (obj_at_boxel ?o ?s))))
       (increase (total-cost) 1)
     )
   )
