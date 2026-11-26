@@ -412,7 +412,8 @@ def test_a_raise_while_the_peak_watch_starts_ends_ff_by_its_pid(look, library, r
 def test_an_ff_at_the_builds_path_with_another_hash_is_not_called(look, library, run_dir, tmp_path,
                                                                   monkeypatch):
     """Brief section 2 (review A, R4): the hash is compared with the
-    build's before FF is started."""
+    build's before FF is started, and before the call makes its folder,
+    copies the first files or counts FF as called (round 2, N2)."""
     monkeypatch.setattr(ff_seam, 'FF_SHA256', '0' * 64)
     started = []
     monkeypatch.setattr(ff_seam, 'run_ff_process', lambda *args, **keywords: started.append(args))
@@ -423,7 +424,8 @@ def test_an_ff_at_the_builds_path_with_another_hash_is_not_called(look, library,
     assert started == []
     (row,) = rows(run_dir)
     assert row['outcome'] == 'stop' and row['ff_sha256'] == FF_SHA256
-    assert 'returncode' not in row and row['call_folder_deleted'] is True
+    assert 'returncode' not in row and 'ff_called' not in row and 'call_folder' not in row
+    assert not (run_dir / ff_seam.FIRST_DOMAIN).exists() and not (run_dir / ff_seam.FIRST_PROBLEM).exists()
     assert call_folders(tmp_path) == []
 
 

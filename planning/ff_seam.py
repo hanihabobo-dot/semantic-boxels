@@ -947,10 +947,12 @@ def run_ff_process(folder, cpu_limit=None, binary=None, info=None):
     kill = int(signal.SIGKILL)
 
     def in_child():
-        # Runs in the child between fork and exec: one ctypes call and two
-        # setrlimit calls, in Python.  Python's documentation warns that
-        # preexec_fn is not safe in a process with threads; the parent-death
-        # signal can be set only here (review B, BR9).
+        # Runs in the child between fork and exec, in Python: one ctypes call
+        # (prctl), getppid, os._exit if the parent has ended already, and one
+        # or two setrlimit calls (the second only with a CPU limit).  Python's
+        # documentation warns that preexec_fn is not safe in a process with
+        # threads; the parent-death signal can be set only here (review B,
+        # BR9; review A, round 2, N3).
         prctl(PR_SET_PDEATHSIG, kill, 0, 0, 0)
         if os.getppid() != parent:          # the parent ended before the line above
             os._exit(1)
@@ -1041,7 +1043,9 @@ class _Seam(object):
         to the run's CALLS_FILE as the search call ends, whatever the end;
         the three checks before it (an unknown keyword, a wrong holder, a
         finite max_cost) raise before the call is counted and write none
-        (review B, BR11)."""
+        (review B, BR11).  A line that cannot be written stops the run, unless
+        the call ends with an exception of its own, which then goes on and the
+        failure is logged (review A, R11 and round 2, N1)."""
         unknown = sorted(set(keywords) - set(SOLVE_KEYWORDS))
         if unknown:
             raise TypeError("solve_from_task() got unexpected keyword arguments: %s"
@@ -1062,6 +1066,7 @@ class _Seam(object):
                'start': time.strftime('%Y-%m-%d %H:%M:%S'), 'pid': os.getpid(),
                'main_thread': threading.current_thread() is threading.main_thread()}
         started = time.monotonic()
+        own_raise = None
         try:
             if self.value == 'fd-unit':
                 return self.solve_fd_unit(held, keywords, row)
@@ -1069,10 +1074,18 @@ class _Seam(object):
         except BaseException as error:
             row.setdefault('outcome', 'error' if isinstance(error, Exception) else 'interrupted')
             row.setdefault('cause', '%s: %s' % (type(error).__name__, error))
+            own_raise = type(error).__name__
             raise
         finally:
             row['wall_s'] = round(time.monotonic() - started, 3)
-            self.record(row)
+            try:
+                self.record(row)
+            except FFSeamError as unwritten:
+                if own_raise is None:
+                    raise
+                # the call's own exception goes on, and the record's failure
+                # is logged, not put in its place (review A, round 2, N1)
+                _log.warning("Plan B: %s; the call's own %s goes on", unwritten, own_raise)
 
     def solve_fd_unit(self, held, keywords, row):
         """'fd-unit', the middle row of design 8.1 a as amended: the library's
@@ -1156,6 +1169,7 @@ class _Seam(object):
             row['ff_called'] = False
             row.update(self.plan_fields([], check))
             return [], 0.0
+        self.check_ff(row)
         # One new folder per call under the working directory, beside
         # PDDLStream's temp/ and never inside it (brief section 4).
         folder = tempfile.mkdtemp(prefix='ff_call_%04d_' % self.search_call, dir=os.getcwd())
@@ -1203,10 +1217,10 @@ class _Seam(object):
         finally:
             row['call_folder_deleted'] = self.remove(folder)
 
-    def launch(self, folder, cpu_limit, row):
+    def check_ff(self, row):
         """FF's hash once per process, compared with the build's (brief
-        section 2), the line of the episode's log before the seam waits on FF
-        (brief section 4), then FF itself."""
+        section 2), before the call makes its folder, copies the first files
+        or counts FF as called (review A, round 2, N2)."""
         if self.ff_sha256 is None:
             with open(FF_BINARY, 'rb') as f:
                 self.ff_sha256 = hashlib.sha256(f.read()).hexdigest()
@@ -1214,6 +1228,10 @@ class _Seam(object):
         if FF_BINARY == FF_BUILD and self.ff_sha256 != FF_SHA256:
             raise FFSeamError("FF at %s has the SHA-256 %s, not the build's %s (brief section 2): "
                               "not called" % (FF_BINARY, self.ff_sha256, FF_SHA256))
+
+    def launch(self, folder, cpu_limit, row):
+        """The line of the episode's log before the seam waits on FF (brief
+        section 4), then FF itself."""
         _log.info("Plan B: FF search call %d (plan() call %d, attempt %d) started %s in %s",
                   self.search_call, self.plan_call, self.attempt,
                   time.strftime('%H:%M:%S'), folder)

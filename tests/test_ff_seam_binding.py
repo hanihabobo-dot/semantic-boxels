@@ -15,6 +15,7 @@ attributes the seam reads, as in tests/test_ff_seam.py.
 import ast
 import inspect
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -520,6 +521,26 @@ def test_a_line_of_the_record_that_cannot_be_written_stops_the_run(tmp_path):
         solve(sas(goal_false_task()), debug=False, max_cost=INF)
     assert str(stop.value).startswith('the line of search call 1 was not written to %s: '
                                       % os.path.join(str(not_a_folder), ff_seam.CALLS_FILE))
+
+
+@pytest.mark.parametrize('own', [KeyboardInterrupt, RuntimeError])
+def test_a_line_that_cannot_be_written_does_not_replace_the_calls_own_exception(tmp_path, caplog, own):
+    """Review A, round 2, N1: a call that ends with an exception of its own
+    keeps it when its line cannot be written; the failure is logged."""
+    not_a_folder = tmp_path / 'run'
+    not_a_folder.write_text('a file, not a folder')
+
+    def library_solve(sas_task, **keywords):
+        raise own('the call itself')
+
+    sas, solve = pair_for('fd-unit', not_a_folder, lambda instantiated: FakeSAS(), library_solve)
+    with caplog.at_level(logging.WARNING, logger='planning.ff_seam'):
+        with pytest.raises(own, match='the call itself'):
+            solve(sas(object()), debug=False, max_cost=INF)
+    (record,) = [r for r in caplog.records if r.name == 'planning.ff_seam']
+    message = record.getMessage()
+    assert 'the line of search call 1 was not written to' in message
+    assert message.endswith("the call's own %s goes on" % own.__name__)
 
 
 # --- 'ff+fd' (check f): the second engine, read from its own text --------------
