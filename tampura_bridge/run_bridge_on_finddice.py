@@ -220,6 +220,12 @@ def main():
     # 'object' is the arm of an A/B, never set by the bridge itself.
     ap.add_argument('--corridor-test', choices=('cell+object', 'object'),
                     default='cell+object')
+    # Plan B (tracks/lw1boxels/planB): what runs the optimistic search
+    # (pipeline_args.py --task-search, same choices and default); passed
+    # through only when not off, so an off run's switches (and its record)
+    # are those of before.
+    ap.add_argument('--task-search', choices=('off', 'ff', 'ff-30s', 'fd-unit', 'ff+fd'),
+                    default='off')
     # BF#68 (run tampura -Draw): what the GUI shows besides the scene, a comma
     # list of policy.DRAW_KINDS.  Nothing here reaches the executing world or
     # the result of a camera render (cameras only reads it); it is ignored
@@ -355,6 +361,8 @@ def main():
                   'look': a.look})
     cfg.switches['eye'] = a.eye                           # path 9, the arm camera only
     cfg.switches['lw1'] = a.lw1                           # Plan A, LW1's planning model; 'off' is written too
+    if a.task_search != 'off':                            # Plan B, FF in the optimistic search
+        cfg.switches['task_search'] = a.task_search
     cfg.driver = {'events': events, 'seed': config['global_seed'],
                   'rng_untouched': rng_untouched,
                   'pythonhashseed': os.environ.get('PYTHONHASHSEED')}

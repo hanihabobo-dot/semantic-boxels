@@ -19,9 +19,29 @@ All three only read `instantiated`: plan_streams.py:367 hands the same object
 to recover_axioms_plans.  This module imports nothing from pddlstream and
 nothing from Fast Downward's translator (static gate G11(i),
 tools/bridge_gates.py:452-469): the task and its parts are read by attribute.
+
+Step 2 of the build adds the FF call and the two stand-ins for the names of
+plan_streams.py that go to Fast Downward, sas_from_instantiated (:318) and
+solve_from_task (:324), one pair per value of the switch --task-search
+(TASK_SEARCH_VALUES; stand_ins_to_bind).  The lines that bind them, and every
+line that touches pddlstream, are in planning/pddlstream_planner.py
+(_bind_task_search), which hands in the library's two functions and INF.
 """
 
+import contextlib
+import hashlib
+import io
+import json
+import logging
+import math
+import os
 import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
 from collections import namedtuple
 
 
@@ -710,3 +730,528 @@ def _pick_support(k, printed, action, rules, state, derived, made_true, lifted_o
         by_elimination = by_elimination or only
     return {'step': k, 'action': printed, 'location': location,
             'only_by_elimination': by_elimination}
+
+
+# ---------------------------------------------------------------------------
+# step 2: the FF call and the two stand-ins (design 2, 4c, 5; brief step 2)
+# ---------------------------------------------------------------------------
+
+# The values of the switch --task-search (brief step 2, THE SWITCH).  'off'
+# never reaches this module: planning/pddlstream_planner.py binds nothing and
+# imports nothing for it.
+TASK_SEARCH_VALUES = ('off', 'ff', 'ff-30s', 'fd-unit', 'ff+fd')
+
+# FF v2.3 as LW1 runs it, our build (design header; deviation B2): read only,
+# the binary path C's arms run too.
+FF_BINARY = '/root/lw1-work/ff/FF-v2.3/ff'
+
+# A call's own folder holds these three.  FF is started in that folder with
+# the bare names: it builds its file paths in buffers of 256 characters
+# (F/main.c:533-534; brief section 8).
+DOMAIN_FILE = 'domain.pddl'
+PROBLEM_FILE = 'problem.pddl'
+FF_OUTPUT = 'ff_output.txt'
+
+# What the run's folder receives: the first search call's two files (the
+# evidence for check c) and one line per search call, appended as the call
+# ends, so a run ended at its hard stop keeps the lines of the calls before.
+FIRST_DOMAIN = 'ff_first_domain.pddl'
+FIRST_PROBLEM = 'ff_first_problem.pddl'
+CALLS_FILE = 'ff_calls.jsonl'
+
+# "Keep everything", for debugging only: with this environment variable set
+# to 1 no call folder is deleted.  Never set in the build's episodes.
+KEEP_ENV = 'PLANB_KEEP_FF_FILES'
+
+# PDDLStream's own limit per search when none is passed (DEFAULT_MAX_TIME,
+# pddlstream/algorithms/downward.py:182); the value 'ff-30s' gives it to FF
+# (design 4c, 8.5).
+LIBRARY_MAX_PLANNER_TIME = 30
+
+# The keywords of the library's solve_from_task (search.py:19) and of the
+# run_search it hands the rest to (downward.py:413-414).
+SOLVE_KEYWORDS = ('temp_dir', 'clean', 'debug', 'hierarchy',
+                  'planner', 'max_planner_time', 'max_cost')
+
+# Fast Downward's own lines that tell its two ends without a plan apart
+# (check f): both come back to the caller as (None, INF).
+FD_TIME_LIMIT = 'Time limit reached. Abort search.'               # P/downward/src/search/search_engine.cc:93
+FD_EXHAUSTED = 'Completely explored state space -- no solution!'  # P/downward/src/search/search_engines/eager_search.cc:115
+_FD_PLAN_COST = re.compile(r'Plan cost: (\d+)')                  # P/downward/src/search/plan_manager.cc:69
+
+PR_SET_PDEATHSIG = 1                                              # linux/prctl.h
+
+# The record's name for each stop of the seam in a search call (each ends
+# the episode as a failure with its cause, design 5).
+_STOP_OUTCOMES = {FFCrash: 'crash', WriterStop: 'writer stop', PlanRefused: 'plan refused'}
+
+_log = logging.getLogger(__name__)
+
+
+class TaskHolder(object):
+    """What the stand-in for plan_streams.py:318 returns in place of a SAS
+    task: the grounded task, and in 'fd-unit' the SAS task the library's own
+    translation made of it.  :320 sets `metric` on the holder and nothing
+    reads it there (in 'fd-unit' and 'ff+fd' the SAS task's own metric is set
+    in the stand-in for :324)."""
+
+    def __init__(self, instantiated, sas_task=None):
+        self.instantiated = instantiated
+        self.sas_task = sas_task
+        self.metric = None
+
+
+def stand_ins_to_bind(value, current_sas, current_solve, library_sas, library_solve,
+                      inf, run_dir=None):
+    """The binding's rule, once per process (brief step 2, THE BINDING),
+    asked before every plan() with the two names as plan_streams holds them
+    now and the library's own two functions:
+    - both are the library's own: returns the two new stand-ins, to be bound;
+    - both are this module's stand-ins for `value`: returns None (bound
+      already; plan() runs once per replan) and counts the plan() call for
+      the record;
+    - anything else (a missing name, a foreign object, the stand-ins of
+      another value): FFSeamError with the cause.
+    `run_dir` is the run's folder (None: the working directory)."""
+    if value == 'off' or value not in TASK_SEARCH_VALUES:
+        raise FFSeamError("--task-search %r binds nothing; the values that bind are %s"
+                          % (value, ', '.join(TASK_SEARCH_VALUES[1:])))
+    seams = [getattr(current, 'ff_seam', None) for current in (current_sas, current_solve)]
+    if seams[0] is not None or seams[1] is not None:
+        if seams[0] is seams[1] and seams[0].value == value:
+            seams[0].next_plan_call()
+            return None
+        raise FFSeamError("plan_streams is bound already (sas_from_instantiated: %s; "
+                          "solve_from_task: %s) and this process asks for --task-search %s: "
+                          "one value per process"
+                          % (_described(current_sas), _described(current_solve), value))
+    for name, current, own in (('sas_from_instantiated', current_sas, library_sas),
+                               ('solve_from_task', current_solve, library_solve)):
+        if current is None:
+            raise FFSeamError("plan_streams has no name %s to bind (moved by the migrated code "
+                              "or a library update?): not bound" % name)
+        if current is not own:
+            raise FFSeamError("plan_streams.%s is %s, not the library's own function: not bound"
+                              % (name, _described(current)))
+    seam = _Seam(value, library_sas, library_solve, inf, run_dir)
+    seam.next_plan_call()
+    return seam.stand_ins()
+
+
+def bound_value(function):
+    """The --task-search value whose stand-in `function` is, or None."""
+    seam = getattr(function, 'ff_seam', None)
+    return None if seam is None else seam.value
+
+
+def _described(obj):
+    seam = getattr(obj, 'ff_seam', None)
+    if seam is not None:
+        return "the seam's stand-in for --task-search %s" % seam.value
+    return '%r of module %s' % (obj, getattr(obj, '__module__', '?'))
+
+
+def _wait(pid):
+    """The kernel's account of FF's end (os.wait4): its status and resource
+    use, which give the CPU seconds of that one child.  (Its ru_maxrss is not
+    FF's peak memory: it counts the copy of this process that the fork made
+    before FF's exec, kernel exec_mmap; see _PeakWatch.)"""
+    _, status, usage = os.wait4(pid, 0)
+    return status, usage
+
+
+# How often FF's peak memory is read while it runs (_PeakWatch).
+PEAK_READ_S = 0.02
+
+
+class _PeakWatch(object):
+    """FF's own peak resident memory: VmHWM of /proc/<pid>/status, which
+    after the exec counts FF's image alone.  A process that has ended has no
+    VmHWM, so a thread reads it every PEAK_READ_S while FF runs, through a
+    file opened while FF is a child of this process (so never another
+    process with a reused PID).  The value is a lower bound that misses at
+    most the growth of FF's last PEAK_READ_S; None when no read came."""
+
+    def __init__(self, pid):
+        self.kib = None
+        self.ended = threading.Event()
+        try:
+            self.status = open('/proc/%d/status' % pid)
+        except OSError:
+            self.status = None
+            return
+        self.read()
+        self.thread = threading.Thread(target=self.watch, name='ff-peak-%d' % pid, daemon=True)
+        self.thread.start()
+
+    def read(self):
+        try:
+            self.status.seek(0)
+            found = re.search(r'^VmHWM:\s+(\d+) kB', self.status.read(), re.M)
+        except OSError:
+            found = None
+        if found:
+            self.kib = int(found.group(1))
+        return found is not None
+
+    def watch(self):
+        while not self.ended.wait(PEAK_READ_S) and self.read():
+            pass
+
+    def stop(self):
+        self.ended.set()
+        if self.status is not None:
+            self.thread.join()
+            self.status.close()
+        return self.kib
+
+
+def run_ff_process(folder, cpu_limit=None, binary=None):
+    """FF started directly, not through a shell, in the call's folder with
+    the two bare file names and LW1's two arguments, nothing else
+    (L/src/classical_planner.cc:144; design 4c, 5); its stdout and stderr go
+    to FF_OUTPUT there, not to the console.  It stays in the episode's process
+    group (no session of its own), so the harness's cap takes it
+    (tools/slip_eval.py:315-322); it gets Linux's parent-death signal, so it
+    does not outlive the thread that started it; on a raise while it runs it
+    is ended by its own PID.  `cpu_limit` (whole seconds or None): the kernel
+    ends FF with SIGXCPU at that much CPU time.  Returns (text, exit code, CPU
+    seconds, FF's peak memory in KiB or None, see _PeakWatch)."""
+    import ctypes
+    import resource
+    prctl = ctypes.CDLL('libc.so.6', use_errno=True).prctl
+    parent = os.getpid()
+    kill = int(signal.SIGKILL)
+
+    def in_child():
+        # Runs in the child between fork and exec: system calls only.
+        prctl(PR_SET_PDEATHSIG, kill, 0, 0, 0)
+        if os.getppid() != parent:          # the parent ended before the line above
+            os._exit(1)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))       # no core file in the call's folder
+        if cpu_limit is not None:
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit + 5))
+
+    with open(os.path.join(folder, FF_OUTPUT), 'wb') as output:
+        process = subprocess.Popen([binary or FF_BINARY, '-o', DOMAIN_FILE, '-f', PROBLEM_FILE],
+                                   cwd=folder, stdin=subprocess.DEVNULL, stdout=output,
+                                   stderr=subprocess.STDOUT, preexec_fn=in_child)
+        peak = _PeakWatch(process.pid)
+        try:
+            status, usage = _wait(process.pid)
+        except BaseException:
+            process.kill()                  # SIGKILL to FF's own PID (brief section 4)
+            process.wait()
+            peak.stop()
+            raise
+        peak_kib = peak.stop()
+        process.returncode = os.waitstatus_to_exitcode(status)
+    with open(os.path.join(folder, FF_OUTPUT), 'rb') as f:
+        text = f.read().decode('utf-8', errors='replace')
+    return text, process.returncode, round(usage.ru_utime + usage.ru_stime, 3), peak_kib
+
+
+class _Seam(object):
+    """One binding of the process: its value, the library's two functions,
+    and the counters of the record."""
+
+    def __init__(self, value, library_sas, library_solve, inf, run_dir):
+        self.value = value
+        self.library_sas = library_sas
+        self.library_solve = library_solve
+        self.inf = inf
+        self.run_dir = None if run_dir is None else os.path.abspath(str(run_dir))
+        self.plan_call = 0          # plan() calls (the binding is asked once per plan())
+        self.attempt = 0            # search calls within the current plan() call
+        self.search_call = 0        # search calls of the process
+        self.first_copied = False
+        self.planner_noted = False
+        self.ff_sha256 = None
+
+    def next_plan_call(self):
+        self.plan_call += 1
+        self.attempt = 0
+
+    def stand_ins(self):
+        def sas_from_instantiated(instantiated_task):
+            """Plan B's stand-in for plan_streams.py:318 (planning/ff_seam.py)."""
+            return self.translate(instantiated_task)
+
+        def solve_from_task(sas_task, **keywords):
+            """Plan B's stand-in for plan_streams.py:324 (planning/ff_seam.py)."""
+            return self.solve(sas_task, keywords)
+
+        sas_from_instantiated.ff_seam = self
+        solve_from_task.ff_seam = self
+        return sas_from_instantiated, solve_from_task
+
+    def out_dir(self):
+        return self.run_dir or os.getcwd()
+
+    # --- :318 ----------------------------------------------------------------
+
+    def translate(self, instantiated):
+        """Runs inside the library's `with Verbose(debug)` (plan_streams.py:317).
+        'fd-unit' runs the library's own translation here, on the same task,
+        so its prints are muted and its time is spent where arm R spends it
+        (brief step 2); the other values only hold the task for :324."""
+        if self.value == 'fd-unit':
+            return TaskHolder(instantiated, self.library_sas(instantiated))
+        return TaskHolder(instantiated)
+
+    # --- :324 ----------------------------------------------------------------
+
+    def solve(self, held, keywords):
+        """Called as solve_from_task(sas_task, debug=debug, **kwargs) and takes
+        the library's keywords.  Returns (plan, cost) as the library's reader
+        does, no plan being (None, INF) (downward.py:488-489); a plan is a list
+        of pairs ('a<i>', ()), the names :328 looks up, and its cost is not
+        read there (:324 drops it, :330 computes arm R's own).  One line goes
+        to the run's CALLS_FILE as the call ends, whatever the end."""
+        unknown = sorted(set(keywords) - set(SOLVE_KEYWORDS))
+        if unknown:
+            raise TypeError("solve_from_task() got unexpected keyword arguments: %s"
+                            % ', '.join(unknown))
+        if not isinstance(held, TaskHolder):
+            raise FFSeamError("the stand-in for plan_streams.py:324 got a %s, not the holder "
+                              "its stand-in for :318 returns" % type(held).__name__)
+        max_cost = keywords.get('max_cost', self.inf)
+        if max_cost is not None and math.isfinite(max_cost):
+            # design 4d; brief section 4: in every value that binds
+            raise FFSeamError("a finite cost bound reached the search (max_cost=%r): under "
+                              "--task-search %s the search reads no costs or cost 1, so a "
+                              "bound in arm R's units would bound nothing" % (max_cost, self.value))
+        self.search_call += 1
+        self.attempt += 1
+        row = {'value': self.value, 'search_call': self.search_call,
+               'plan_call': self.plan_call, 'attempt': self.attempt,
+               'start': time.strftime('%Y-%m-%d %H:%M:%S'), 'pid': os.getpid(),
+               'main_thread': threading.current_thread() is threading.main_thread()}
+        started = time.monotonic()
+        try:
+            if self.value == 'fd-unit':
+                return self.solve_fd_unit(held, keywords, row)
+            return self.solve_ff(held, keywords, row)
+        except BaseException as error:
+            row.setdefault('outcome', 'error' if isinstance(error, Exception) else 'interrupted')
+            row.setdefault('cause', '%s: %s' % (type(error).__name__, error))
+            raise
+        finally:
+            row['wall_s'] = round(time.monotonic() - started, 3)
+            self.record(row)
+
+    def solve_fd_unit(self, held, keywords, row):
+        """'fd-unit', the middle row of design 8.1 a as amended: the library's
+        own search on the SAS task its own translation made in the stand-in
+        for :318, with the metric ASSIGNED False right before the search, so
+        that Fast Downward reads every operator as cost 1 (cost = use_metric ?
+        op_cost : 1, P/downward/src/search/tasks/root_task.cc:210).  The
+        translation returns it True (D/translate.py:496-497) and :320 only
+        repeats that, on the holder.  Only the search reads cost 1; PDDLStream's
+        own cost of a plan stays arm R's (plan_streams.py:309, :330)."""
+        if held.sas_task is None:
+            raise FFSeamError("--task-search fd-unit: the holder carries no SAS task")
+        held.sas_task.metric = False
+        row['engine'] = 'fast downward, cost 1'
+        plan, cost = self.library_solve(held.sas_task, **keywords)
+        # Fast Downward's text is muted here (debug False), so "no plan" and
+        # "stopped at its limit" are not told apart in this value.
+        row['outcome'] = 'plan' if plan is not None else 'no plan or stopped'
+        row['plan_length'] = None if plan is None else len(plan)
+        return plan, cost
+
+    def solve_ff(self, held, keywords, row):
+        """'ff', 'ff-30s' and 'ff+fd': the grounded task written for FF, FF run
+        on it, its text read and its plan checked (design 3 to 5).  In 'ff+fd'
+        the library's two own functions then run on the same task and their
+        answer goes into the record, also after a stop of the seam, which is
+        raised after that; FF's answer is the one returned (check f, brief
+        step 5 f)."""
+        instantiated = held.instantiated
+        if not self.planner_noted:
+            self.planner_noted = True
+            _log.info("Plan B (--task-search %s): FF ignores the search keyword planner=%r; "
+                      "it is called as LW1 calls it (-o, -f, nothing else)",
+                      self.value, keywords.get('planner'))
+        row['engine'] = 'ff'
+        row['cpu_limit_s'] = self.cpu_limit(keywords)
+        stop, result = None, (None, self.inf)
+        try:
+            result = self.run_ff(instantiated, row['cpu_limit_s'], row)
+        except FFSeamError as error:
+            row['outcome'] = _STOP_OUTCOMES.get(type(error), 'stop')
+            row['cause'] = str(error)
+            stop = error
+        if self.value == 'ff+fd':
+            row['fd'] = self.fd_answer(instantiated, keywords)
+        if stop is not None:
+            raise stop
+        return result
+
+    def cpu_limit(self, keywords):
+        """FF's CPU seconds per search: an explicit max_planner_time is
+        honoured with Fast Downward's meaning, CPU time of the search process
+        (design 2, 4c); without one 'ff' and 'ff+fd' set none, as LW1 calls FF
+        (Hani, 22 Nov 14:09), and 'ff-30s' takes PDDLStream's own 30 s (design
+        8.5).  Whole seconds rounded up, as the library hands Fast Downward its
+        limit (convert_value, downward.py:206-209, :425).  The kernel counts
+        all of FF's CPU time (RLIMIT_CPU), Fast Downward only its search loop
+        (search_engine.cc:89)."""
+        if 'max_planner_time' in keywords:
+            seconds = keywords['max_planner_time']
+        elif self.value == 'ff-30s':
+            seconds = LIBRARY_MAX_PLANNER_TIME
+        else:
+            return None
+        if seconds is None or not math.isfinite(seconds):
+            return None
+        return max(1, int(math.ceil(seconds)))
+
+    def run_ff(self, instantiated, cpu_limit, row):
+        written = write_ff_task(instantiated)
+        row['counts'] = dict(written.counts)
+        if written.goal_false:
+            # decided against the init without FF: no plan (design 3)
+            row['outcome'] = 'goal_false'
+            row['ff_called'] = False
+            return None, self.inf
+        if written.goal_true:
+            # the empty plan without FF (brief section 8), checked like any plan
+            check = check_plan(instantiated, [])
+            row['outcome'] = 'goal_true'
+            row['ff_called'] = False
+            row.update(self.plan_fields([], check))
+            return [], 0.0
+        # One new folder per call under the working directory, beside
+        # PDDLStream's temp/ and never inside it (brief section 4).
+        folder = tempfile.mkdtemp(prefix='ff_call_%04d_' % self.search_call, dir=os.getcwd())
+        row['call_folder'] = folder
+        row['ff_called'] = True
+        row['first_files_copied'] = False
+        try:
+            for name, text in ((DOMAIN_FILE, written.domain_text),
+                               (PROBLEM_FILE, written.problem_text)):
+                with open(os.path.join(folder, name), 'w', encoding='ascii', newline='\n') as f:
+                    f.write(text)
+            if not self.first_copied:
+                # the process's first search call with FF files: copied into
+                # the run's folder before FF starts (brief step 2)
+                shutil.copyfile(os.path.join(folder, DOMAIN_FILE),
+                                os.path.join(self.out_dir(), FIRST_DOMAIN))
+                shutil.copyfile(os.path.join(folder, PROBLEM_FILE),
+                                os.path.join(self.out_dir(), FIRST_PROBLEM))
+                self.first_copied = True
+                row['first_files_copied'] = True
+            text, returncode, cpu_s, peak_kib = self.launch(folder, cpu_limit, row)
+            row.update(returncode=returncode, cpu_s=cpu_s, peak_kib=peak_kib)
+            if cpu_limit is not None and (returncode == -signal.SIGXCPU or (
+                    returncode == -signal.SIGKILL and cpu_s >= cpu_limit)):
+                # as Fast Downward at its limit: no plan, PDDLStream samples more
+                row['outcome'] = 'stopped at its cpu limit'
+                row['text_tail'] = _tail(text)
+                return None, self.inf
+            answer = read_ff_output(text, returncode)
+            row.update(outcome=answer.outcome, ff=answer.info, ehc_failed=answer.ehc_failed,
+                       reach_goal_steps=answer.reach_goal_steps)
+            if answer.plan is None:
+                row['text_tail'] = _tail(text)
+                return None, self.inf
+            try:
+                check = check_plan(instantiated, answer.plan)
+            except PlanRefused as refused:
+                pairs = written.counts.get('add_delete_pairs', 0)
+                if pairs:
+                    raise PlanRefused("%s (this task has %d add and delete pairs of one atom: "
+                                      "brief section 8)" % (refused, pairs))
+                raise
+            row.update(self.plan_fields(answer.plan, check))
+            return [(name, ()) for name in answer.plan], float(len(answer.plan))
+        finally:
+            row['call_folder_deleted'] = self.remove(folder)
+
+    def launch(self, folder, cpu_limit, row):
+        """FF's hash once per process, the line of the episode's log before
+        the seam waits on FF (brief section 4), then FF itself."""
+        if self.ff_sha256 is None:
+            with open(FF_BINARY, 'rb') as f:
+                self.ff_sha256 = hashlib.sha256(f.read()).hexdigest()
+        row['ff_sha256'] = self.ff_sha256
+        _log.info("Plan B: FF search call %d (plan() call %d, attempt %d) started %s in %s",
+                  self.search_call, self.plan_call, self.attempt,
+                  time.strftime('%H:%M:%S'), folder)
+        return run_ff_process(folder, cpu_limit)
+
+    @staticmethod
+    def plan_fields(plan, check):
+        """The plan's numbers for the record.  Its length counts every step,
+        deduction steps included (arm R's domain has none)."""
+        return {'plan_length': len(plan), 'plan_length_counts_deduction_steps': True,
+                'deduction_steps': check.deduction_steps, 'picks': check.picks,
+                'picks_only_by_elimination': sum(1 for p in check.picks
+                                                 if p['only_by_elimination'])}
+
+    def fd_answer(self, instantiated, keywords):
+        """Check f's second engine, run after FF (brief step 5 f): the
+        library's own translation on the same task, its prints muted here (it
+        sorts every rule body in place, D/axiom_rules.py:144-145, which is why
+        it comes second), the metric ASSIGNED False as in 'fd-unit', then the
+        library's own search with debug=True inside this redirect of
+        sys.stdout (with debug False its Verbose sends the text to devnull,
+        pddlstream/utils.py:281-289) and with the default temp_dir, since its
+        run_search reads the plan from cwd/temp whatever it is told
+        (downward.py:433-435 against :455, :473-475).  The answer is read from
+        Fast Downward's own text: plan, no plan, stopped at its limit, else
+        unknown (never "no plan").  A raise of the library here is recorded,
+        not passed on: the diagnostic does not end the run."""
+        answer = {}
+        started = time.monotonic()
+        try:
+            with open(os.devnull, 'w') as devnull, contextlib.redirect_stdout(devnull):
+                sas_task = self.library_sas(instantiated)
+            answer['translate_s'] = round(time.monotonic() - started, 3)
+            sas_task.metric = False
+            passed = dict((k, v) for k, v in keywords.items() if k not in ('temp_dir', 'debug'))
+            captured = io.StringIO()
+            searched = time.monotonic()
+            with contextlib.redirect_stdout(captured):
+                plan, _ = self.library_solve(sas_task, debug=True, **passed)
+            answer['search_s'] = round(time.monotonic() - searched, 3)
+        except Exception as error:
+            answer.update(answer='error', cause='%s: %s' % (type(error).__name__, error))
+            return answer
+        text = captured.getvalue()
+        if plan is not None:
+            cost = _FD_PLAN_COST.findall(text)
+            answer.update(answer='plan', plan_length=len(plan),
+                          plan_cost=int(cost[-1]) if cost else None)
+        elif FD_TIME_LIMIT in text:
+            answer['answer'] = 'stopped at its limit'
+        elif FD_EXHAUSTED in text:
+            answer['answer'] = 'no plan'
+        else:
+            answer.update(answer='unknown', text_tail=_tail(text))
+        return answer
+
+    def remove(self, folder):
+        """A call's folder goes on every path the process survives (brief
+        section 4), unless KEEP_ENV is 1.  Returns whether it went."""
+        if os.environ.get(KEEP_ENV) == '1':
+            return False
+        try:
+            shutil.rmtree(folder)
+            return True
+        except OSError as error:
+            _log.warning("Plan B: the FF call folder %s was not deleted: %s", folder, error)
+            return False
+
+    def record(self, row):
+        """One line per search call in the run's CALLS_FILE, appended as the
+        call ends (brief step 2): a run ended by its hard stop writes no
+        bridge_episode.json (tampura_bridge/run_bridge_on_finddice.py:370-376)."""
+        path = os.path.join(self.out_dir(), CALLS_FILE)
+        try:
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(row, sort_keys=True, default=str) + '\n')
+        except OSError as error:
+            _log.warning("Plan B: the line of search call %s was not written to %s: %s",
+                         row.get('search_call'), path, error)

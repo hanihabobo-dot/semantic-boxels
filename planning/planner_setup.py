@@ -60,6 +60,7 @@ def build_planner(st, env, slip_fixes, args):
                                search_effort_weight=st.setup.search_effort_weight,
                                search_initial_complexity=st.setup.search_initial_complexity,
                                slip_fixes=slip_fixes.spec(),                  # BF#59
+                               **({'task_search': args.task_search} if getattr(args, 'task_search', 'off') != 'off' else {}),   # Plan B
                                look=st.setup.look_mode,                       # path 9; 'off' is written too
                                # Plan A: the form of LW1's planning model; 'off' (arm R) is written too.
                                lw1=st.setup.lw1_form))
@@ -82,6 +83,9 @@ def build_planner(st, env, slip_fixes, args):
     # until the A/B settles the default (see run_logger --sense-gate).
     st.setup.planner.sense_gate = getattr(args, 'sense_gate', 'off')
     st.setup.planner.corridor_test = getattr(args, 'corridor_test', 'cell+object')
+    # Plan B (tracks/lw1boxels/planB): the optimistic search's engine, and the run's folder for its files.
+    st.setup.planner.task_search = getattr(args, 'task_search', 'off')
+    st.setup.planner.task_search_dir = str(st.opts.run_logger.run_dir) if st.opts.run_logger else None
     _ssr = getattr(args, 'search_sample_ratio', None)
     if _ssr is not None:
         st.setup.planner.search_sample_ratio = _ssr

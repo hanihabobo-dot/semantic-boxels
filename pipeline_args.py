@@ -25,6 +25,7 @@ meanings are in the help text):
     the page beside our     --gui-page
       own window
     FastDownward's search   --planner
+    Plan B's search         --task-search
     free space              --baseline  --uniform-cell-size  --min-boxel-size
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
                             --telemetry-period  --telemetry-heartbeat
@@ -383,6 +384,16 @@ def parse_pipeline_args(argv=None):
              '900 s cap, so it is opt-in. ff-astar is plain A*(ff) without '
              'preferred operators; dijkstra is blind, cost-optimal, slow.',
     )
+    # Plan B (tracks/lw1boxels/planB): what runs the optimistic search
+    # (planning/ff_seam.py); the bridge passes it only when it is not off.
+    parser.add_argument(
+        '--task-search', choices=['off', 'ff', 'ff-30s', 'fd-unit', 'ff+fd'],
+        default='off',
+        help="Plan B: off (the default) is Fast Downward as before, nothing "
+             "bound; ff is FF v2.3 called as LW1 calls it, without a time "
+             "limit; ff-30s the same with 30 s of CPU per search; fd-unit "
+             "(Fast Downward, cost 1 in the search) and ff+fd (both engines "
+             "on every search call, FF's plan returned) are diagnostics.")
     # Flags of free space.
     parser.add_argument(
         '--baseline',

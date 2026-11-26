@@ -1282,7 +1282,9 @@ def test_the_task_and_its_lists_are_unchanged_after_a_call():
 
 def test_the_module_imports_nothing_of_pddlstream_or_the_translator():
     """Static gate G11(i) (tools/bridge_gates.py:452-469) allows pddlstream
-    imports in two files only; this one must need neither."""
+    imports in two files only; this one must need neither, nor Fast
+    Downward's translator.  Since step 2 (the FF call and the stand-ins) it
+    imports the standard library, and only that."""
     import ast
     tree = ast.parse((ROOT / 'planning' / 'ff_seam.py').read_text(encoding='utf-8'))
     imported = set()
@@ -1291,7 +1293,11 @@ def test_the_module_imports_nothing_of_pddlstream_or_the_translator():
             imported.update(alias.name.split('.')[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             imported.add((node.module or '').split('.')[0])
-    assert imported == {'re', 'collections'}
+    assert not imported & {'pddlstream', 'pddl', 'instantiate', 'translate', 'normalize',
+                           'sas_tasks', 'axiom_rules', 'fact_groups', 'simplify', 'timers'}
+    assert imported == {'collections', 'contextlib', 'ctypes', 'hashlib', 'io', 'json',
+                        'logging', 'math', 'os', 're', 'resource', 'shutil', 'signal',
+                        'subprocess', 'tempfile', 'threading', 'time'}
 
 
 # =============================================================================
