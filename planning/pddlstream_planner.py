@@ -742,6 +742,8 @@ class PDDLStreamPlanner:
         self._facts_stacking(init, on_relations, stackable_objects, held_obj)
 
         self._check_home_pseudo_boxel(init)
+        if getattr(self, 'lw1_knowledge', None) is not None:     # Plan A (--lw1): planning/lw1_init.py
+            init = self.lw1_knowledge.translate(self, init)
 
         if look_on:
             # The look domain declares what it uses and nothing else; an
