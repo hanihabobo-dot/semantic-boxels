@@ -117,6 +117,8 @@ def metrics(run_dir):
         s, e = steps[key], ends.get(key)
         dt = (e['t'] - s['t']) if e else 0.0
         act = s.get('action')
+        if act in ('deduce_at_by_elimination', 'deduce_not_elsewhere'):
+            continue        # Plan A (R37): planned, not executed, not an action (tools/lw1_metrics.py)
         counts[act] += 1
         times[act] += dt
         exec_s += dt
@@ -172,6 +174,8 @@ def metrics(run_dir):
                 row['ended_by'] = r.get('ended_by')
         m['m7_suspend_s'] = ts.get('m7_suspend_s')
         m['m7_suspensions'] = susp
+    if any(r.get('kind') in ('lw1_init', 'lw1_deduction') for r in rows):   # Plan A (--lw1)
+        m.update(_lw1_tool().metrics(rows, steps))
     if 'success' in ts:
         m['outcome'] = ('success' if ts.get('success') else
                         f"failure ({ts.get('exit_reason')})")
@@ -180,6 +184,17 @@ def metrics(run_dir):
     else:
         m['outcome'] = None
     return m
+
+
+def _lw1_tool():
+    """tools/lw1_metrics.py, loaded by its path (this file runs as a script and is
+    loaded by path by other tools)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'lw1_metrics', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lw1_metrics.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _fmt(v):

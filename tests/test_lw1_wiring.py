@@ -2,8 +2,8 @@
 --lw1, on its OFF side above all (review of steps 1 and 2, risk K2, change 6;
 build brief 7.2 and 7.12 "every switch in every record").  No episode.
 
-1. modes_from_args: arm R's flags give lw1 'off' and arm R's file; a form is
-   refused while the build is not finished (brief 7.2 point 1, 7.10).
+1. modes_from_args: arm R's flags give lw1 'off' and arm R's file; each form
+   gives its own file (the refusal of brief 7.2 point 1 came out with step 4).
 2. The records of an off run name no form: the ledger's 'domain' row, the
    bridge's switches and run_config carry the key only when a form is on
    (read from the syntax tree, in the manner of tests/test_eye_wiring.py).
@@ -70,10 +70,15 @@ def test_arm_R_flags_give_lw1_off_and_arm_R_file(tfp, monkeypatch):
         assert s.domain_file == look_domain.GENERATED_FILE
 
 
-@pytest.mark.parametrize('form', sorted(lw1_domain.LW1_REFUSED))
-def test_a_form_is_refused_while_the_build_is_not_finished(tfp, monkeypatch, form):
-    with pytest.raises(ValueError, match=f'--lw1 {form} is refused: steps 3 .* and 4'):
-        _modes(tfp, monkeypatch, ['--look', 'boxel', '--eye', 'arm', '--lw1', form])
+def test_no_form_is_refused_after_step_4():
+    assert lw1_domain.LW1_REFUSED == {}
+
+
+@pytest.mark.parametrize('form', lw1_domain.LW1_FORMS)
+def test_a_form_gives_its_own_file(tfp, monkeypatch, form):
+    s = _modes(tfp, monkeypatch, ['--look', 'boxel', '--eye', 'arm', '--lw1', form])
+    assert s.lw1_form == form
+    assert s.domain_file == lw1_domain.LW1_FILES[form]
 
 
 def test_a_form_without_the_boxel_look_is_refused_first(tfp, monkeypatch):

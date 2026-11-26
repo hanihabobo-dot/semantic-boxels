@@ -1071,7 +1071,7 @@ def run_ledger(report, run_dir, m7='on'):
                f'{len(sense_steps)} senses, each classified on its planned region')
     # G15 for the look (path 9): every look step has its look_reveals row
     # (what the plan named) and its look_result row (what the render did).
-    look_steps = [s for s in steps if s['action'] == 'look']
+    look_steps = [s for s in steps if s['action'] in ('look', 'look_none')]   # look_none: Plan A
     if look_steps:
         have_r = {(r.get('plan'), r.get('step')) for r in rows
                   if r['kind'] == 'look_result'}

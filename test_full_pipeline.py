@@ -120,6 +120,7 @@ from sensing import observe_views
 from planning import look_domain
 from planning import lw1_domain       # Plan A: the LW1 forms of the boxel look (--lw1)
 from planning import lw1_init         # Plan A: the init translation and closure (--lw1)
+from acting import lw1_steps          # Plan A: look_none's rule and the deduction steps (--lw1)
 from sensing import look_views
 from sensing.look_action import handle_look_action
 from sensing import arm_eye
@@ -1685,7 +1686,7 @@ def dispatch_step(st, env, i, action):
     # #P4 B3(d), D7 (vi): any action but a sense or an observe
     # (M8 C2: one render, no motion) may move the arm, so the
     # at-home state holds only until the next one.
-    if action_name not in ('sense', 'observe', 'look'):
+    if action_name not in ('sense', 'observe', 'look', 'look_none') + lw1_steps.DEDUCE:
         st.arm.at_home_ok = False
     # #P1 F17: segment the telemetry stream by dispatched action,
     # so every frame, event and summary is attributable to the
@@ -1713,6 +1714,13 @@ def dispatch_step(st, env, i, action):
     elif action_name == 'look':
         if do_look(st, env, params):
             return True
+
+    elif action_name == 'look_none':      # Plan A (--lw1): look's handler, look_none's rule
+        if lw1_steps.do_look_none(st, env, i, params, do_look):
+            return True
+
+    elif action_name in lw1_steps.DEDUCE:   # Plan A (R37): planned, not executed
+        lw1_steps.deduction_step(st.counts.plan_count, i + 1, action_name, params)
 
     elif action_name == 'pick':
         if do_pick(st, env, params):
@@ -2053,6 +2061,7 @@ def do_look(st, env, params):
             st.setup.planner.streams.GRASP_MAX_SPAN,
             st.setup.planner.streams.GRASP_SQUARE_TOL),
         target_name=st.setup.target_name, mode=st.setup.look_mode)
+    look_result = lw1_steps.judge(look_result, st.setup.registry)   # Plan A: unchanged unless look_none
     ledger_event('look_reveals', config=look_q.name, named=_named)
     ledger_event('look_result', reason=look_result.reason,
                  continue_=look_result.continue_, obj=obj_str,
