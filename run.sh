@@ -15,7 +15,7 @@
 #   ./run.sh boxels --seed 3 --headless
 #   ./run.sh boxels --scene stack --goal stack --occluders 0
 #   ./run.sh boxels --squeeze 1       a pick squeeze in mm
-#   ./run.sh boxels --seed 2          a table seed that builds (one seed in three or four cannot; run says so)
+#   ./run.sh boxels --seed 2          the table seed checked first (every seed builds: the blocks are redrawn)
 #   ./run.sh tampura                  starts the paper's setup with no option (the look from a boxel, the
 #                                     arm camera, interior regions on)
 #   ./run.sh tampura --screenshots    also save the eye PNGs at every snapshot (debugging only)

@@ -24,8 +24,8 @@
 #                              boxel, the arm camera, interior regions on, the targets hidden from the arm
 #                              camera's start view (--hide-from arm), so that the robot has to search
 #   run boxels -Look centred   the object-centred look instead (no boxel model in the look; path 9's reference)
-#   run boxels -Seed 2         a table seed that builds; about one seed in three or four cannot build the scene
-#                              with two hidden targets, and run says so and asks for another -Seed
+#   run boxels -Seed 2         the table seed the scene fix checked first; every seed builds (when the targets
+#                              cannot hide behind the blocks, they are drawn again inside the same seed)
 #   run tampura                starts the paper's setup with no option: the look from a boxel, the arm camera,
 #                              interior regions on (the driver's defaults)
 #   run tampura -Seed 316 -Gen a scene from their own generator, the boxels drawn, the page beside the window
