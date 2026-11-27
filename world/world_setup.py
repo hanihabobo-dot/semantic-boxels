@@ -120,6 +120,9 @@ def build_world(st, env):
     # serialises this same dict later, so the mutation propagates.
     if st.opts.run_config is not None:
         st.opts.run_config["effective_min_boxel_size"] = round(effective_cell, 4)
+        if "hide_from" in st.opts.run_config:   # our own table scene: how often its draw was repeated (world/hide_from.py)
+            st.opts.run_config["hide_from_redraws"] = int(getattr(env, 'hide_from_redraws', 0))
+            st.opts.run_config["hide_from_seen_refused"] = int(getattr(env, 'hide_from_seen_refused', 0))
 
     # Path 9, --eye arm: the arm stands at its start configuration before the
     # settle (scene construction; an adopted world is not moved), and after it

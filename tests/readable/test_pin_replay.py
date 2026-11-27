@@ -132,7 +132,9 @@ KNOWN_LIVE_DIFFERENCES = {}
 #     switch which is off in the paper's setup (LW1's ``lw1: 'off'``) names it
 #     in these two tables, with the value.
 PAPER_RECORDINGS = ('r140', 'r141', 'r204', 'r293', 'rp1o3_look', 'stack0_look')
-ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off'}, 'bridge_episode.json': {}, 'domain_row': {}}
+ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 'hide_from_redraws': 0,
+                                       'hide_from_seen_refused': 0},
+                        'bridge_episode.json': {}, 'domain_row': {}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
 
 needs_golden = pytest.mark.skipif(

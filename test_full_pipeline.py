@@ -727,12 +727,14 @@ def choose_target_and_goal(st, env):
     if st.opts.oracle_phases:
         visible_now, _ = env.oracle_detect_objects()
         st.setup.hidden_targets_set = set(all_targets) - set(visible_now)
-        # --eye arm: the ray check asks only whether a ray reaches a corner,
-        # not whether the object is in the first image.  A target the first
-        # image registered no boxel for (outside the image, or cut by its
-        # edge) is as unknown to the robot as one behind a block: it has to
-        # be searched for.
-        if arm_eye.following(env):
+        # --eye arm on a scene hidden from the arm camera (--hide-from arm):
+        # the ray check asks only whether a ray reaches a corner, not whether
+        # the object is in the first image.  A target the first image
+        # registered no boxel for (outside the image, or cut by its edge) is
+        # as unknown to the robot as one behind a block: it has to be
+        # searched for.
+        if (arm_eye.following(env)
+                and getattr(getattr(env, 'scene_config', None), 'hide_from', 'fixed') != 'fixed'):
             _registered = {b.object_name for b in st.setup.registry.boxels.values()}
             st.setup.hidden_targets_set |= set(all_targets) - _registered
     for tname in st.setup.hidden_targets_set:
