@@ -280,6 +280,13 @@ class Page:
         except Exception:
             pass
         try:
+            rl = sys.modules.get('console.run_logger')
+            if (rl is not None and self.shadow_report is not None
+                    and getattr(rl, '_step_watcher', None) == self.shadow_report.step_over):
+                rl.watch_step_end(None)
+        except Exception:
+            pass
+        try:
             if self._thread is not None:
                 self._httpd.shutdown()
                 self._thread.join(timeout=2.0)

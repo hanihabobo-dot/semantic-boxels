@@ -36,7 +36,7 @@ def page():
     started = gui_page.start(console=None, port=0, token='tok')
     yield started
     gui_page.stop()
-    assert boxel_data._watcher is None
+    assert boxel_data._watcher is None and run_logger._step_watcher is None
     boxel_data.watch(None)
 
 
@@ -146,6 +146,65 @@ def test_a_sense_that_clears_one_shadow_and_shrinks_another_is_one_row_and_one_l
     page.look_at_boxels()
     page.boxel_changed('shadow_of_red_object__01')
     assert len(report.page_rows()) == 2 and len(lines()) == 2
+
+
+def test_a_steps_row_goes_to_the_log_when_the_dispatcher_ends_the_step(page, lines, step):
+    """The line of a step's row is written when the dispatcher ends the step
+    (run_logger tells the report), not when the next image comes, which may be
+    a whole planning call later: its time in the log is the step's.  A shadow
+    written in place during the step, which no watcher tells, is read at the
+    step's end and told under that step."""
+    reg = _registry()
+    page_boxels.show_on_page(page, reg)
+    report = page.shadow_report
+    assert run_logger._step_watcher == report.step_over
+    step(1, 2, 'look')
+    reg.remove_boxel('shadow_of_green_object')
+    assert len(lines()) == 1                      # the step is under way: no line yet
+    run_logger.dispatch_end('look_outcome')
+    assert len(lines()) == 2                      # written here, no image handed over since
+    assert lines()[1] == report.page_rows()[1]['text']
+    assert re.fullmatch(r'change 2 at plan 1 step 2, \d+\.\d s, after look: '
+                        r'shadow_of_green_object: -1 boxel \(3\.00 -> 0 l\)', lines()[1])
+    # written in place and told by nobody: read at the step's end, told under that step
+    step(1, 3, 'sense')
+    part = reg.get_boxel('shadow_of_red_object__01')
+    part.max_corner = np.array([0.30, 0.36, 0.425])
+    assert len(report.page_rows()) == 2
+    run_logger.dispatch_end('sense_outcome')
+    row = report.page_rows()[2]
+    assert (row['plan'], row['step'], row['action'], row['why']) == (1, 3, 'sense', '')
+    assert row['what'] == 'shadow_of_red_object: 1 smaller (6.00 -> 4.00 l)'
+    assert lines()[2:] == [row['text']]
+    # a step that changes no shadow writes nothing
+    step(1, 4, 'move')
+    run_logger.dispatch_end('ok')
+    page.look_at_boxels()
+    assert len(lines()) == 3 and len(report.page_rows()) == 3
+
+
+def test_the_end_of_a_step_is_told_to_nobody_without_a_page_and_never_reaches_the_run(step):
+    """run_logger tells one watcher that a step ends, the step still open.
+    Without a page there is none (one test of None), and a watcher that fails
+    is the watcher's own matter."""
+    assert run_logger._step_watcher is None
+    told = []
+
+    def failing():
+        told.append(run_logger.current_dispatch())
+        raise RuntimeError('a report that fails')
+
+    run_logger.watch_step_end(failing)
+    try:
+        step(3, 1, 'pick')
+        run_logger.dispatch_end('ok')
+        assert told == [{'plan': 3, 'step': 1, 'action': 'pick'}]
+        assert run_logger.current_dispatch() is None
+        run_logger.dispatch_end('ok')             # no step open: nobody is told
+        assert len(told) == 1
+    finally:
+        run_logger.watch_step_end(None)
+    assert run_logger._step_watcher is None
 
 
 def test_a_change_in_the_check_after_an_action_is_told_as_the_checks(page, lines, step):

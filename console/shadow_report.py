@@ -22,9 +22,11 @@ here raises.
 
 The changes of one step with one cause are one row: the difference between
 the shadows before its first change and after its last.  A row is written to
-the log once it is over, which is when a change with another step or cause
-comes, when the page looks and the step is no longer the row's, or when the
-page closes.
+the log once it is over: when the dispatcher ends the row's step (run_logger
+tells the report, step_over), so the line's time in the log is the step's;
+for a row outside a step, when a change with another step or cause comes,
+when the page looks and the step is no longer the row's, or when the page
+closes.
 """
 import logging
 import re
@@ -172,6 +174,19 @@ class ShadowReport:
         except Exception:
             pass
         return False
+
+    def step_over(self):
+        """The dispatcher ends a step (run_logger.watch_step_end, the step
+        still open): the registry read once more, so that a shadow written in
+        place during the step is told under it, and the step's row written to
+        the log now, at the step's own time."""
+        try:
+            now = self._read()
+            if now != self._now:
+                self._change(now)
+            self._close()
+        except Exception:
+            pass
 
     def close(self):
         """The row under way, if any, written to the log (the page closes, the

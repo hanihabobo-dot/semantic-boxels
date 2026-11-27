@@ -243,6 +243,7 @@ _ledger_write_errors = 0
 _dispatch = None
 _provenance = []
 _ledger_t0 = None     # time.perf_counter() at ledger_open (M7's suspension times)
+_step_watcher = None  # told when a dispatched step ends (watch_step_end); None without a page
 
 # The ways a dispatched step may end.  'ok' is the only one that lets the
 # dispatcher go on to the next step of the same plan; every other value is
@@ -353,7 +354,20 @@ def dispatch_end(status: str) -> None:
     if status not in STEP_END_STATUSES:
         status = 'unlabelled'
     ledger_event('step_end', status=status)
+    if _step_watcher is not None:          # the page's shadow report, the step still open
+        try:
+            _step_watcher()
+        except Exception:
+            pass
     _dispatch = None
+
+
+def watch_step_end(fn) -> None:
+    """One function called with nothing each time a dispatched step ends,
+    while its context is still open (None: nobody, as in every run without a
+    page).  Display and logging only: what it does never reaches the run."""
+    global _step_watcher
+    _step_watcher = fn
 
 
 def current_dispatch():
