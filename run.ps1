@@ -19,16 +19,16 @@
 #                              alone in its window on the right two thirds and a page held against it on the left third (the
 #                              console, the camera's three pictures; gui_page.py);  -LoosePage   no split, the page its own window
 #   run boxels -Scene stack -Goal stack -Occluders 0
-#   run tampura -Off           without M8-M10 (the old pipeline);  -Squeeze 1   a pick squeeze in mm
-#   run boxels -Look boxel     one look action from a free-space boxel (path 9); with -Eye arm the default
+#   run boxels -Squeeze 1      a pick squeeze in mm
+#   run boxels                 every run of our table, any -Scene and -Goal: the paper's setup, the look from a
+#                              boxel, the arm camera, interior regions on, the targets hidden from the arm
+#                              camera's start view (--hide-from arm), so that the robot has to search
 #   run boxels -Look centred   the object-centred look instead (no boxel model in the look; path 9's reference)
-#   run boxels -Look off -Eye fixed   sense and observe with the fixed camera (the earlier mode, by name only)
+#   run boxels -Seed 2         a table seed that builds; about one seed in three or four cannot build the scene
+#                              with two hidden targets, and run says so and asks for another -Seed
 #   run tampura                starts the paper's setup with no option: the look from a boxel, the arm camera,
-#                              interior regions on (the driver's defaults);  -Look off -Eye fixed   sense and
-#                              observe with the fixed camera (arm F's switches: interior regions stay on; the
-#                              earlier defaults of run tampura also need -Args '--interior-regions off');
-#                              -Eye fixed alone starts the look with the fixed camera;  -Off needs
-#                              -Look off -Eye fixed (the look needs M8)
+#                              interior regions on (the driver's defaults)
+#   run tampura -Seed 316 -Gen a scene from their own generator, the boxels drawn, the page beside the window
 #   run tampura -Screenshots   also save the eye PNGs at every snapshot (debugging only; off since BF#50)
 #   run tampura -Draw boxels   the GUI also draws the boxels (lines and labels, changing as the registry
 #                              changes), the default of a window run (-Draw none: nothing drawn); adds
@@ -148,13 +148,16 @@ if ($What -eq 'tampura' -and $Gen) {
     }
 }
 
-# run boxels starts the paper's look too when none of -Look, -Eye and -Off is given (Hani,
-# 2026-11-27: "switch and complete purge of fixed camera"): the look from a boxel and the arm
-# camera, passed from here, since the pipeline's own defaults stay sense and observe with the
-# fixed camera until that purge; -Look off -Eye fixed starts the earlier mode by name.
-if ($What -eq 'boxels' -and -not $Look -and -not $Eye -and -not $Off) {
-    $Look = 'boxel'
-    $Eye = 'arm'
+# Every form of run boxels starts the paper's setup (Hani, 2026-11-27: "switch and complete
+# purge of fixed camera", "not just plain run all forms of run"): the look from a boxel and the
+# arm camera unless named otherwise, passed from here since the pipeline's own defaults stay
+# the earlier mode until readable's purge, and with the arm camera the paper's table: interior
+# regions on, the targets hidden from the arm camera's start view (--hide-from arm).
+$paperTable = $false
+if ($What -eq 'boxels' -and -not $Off) {
+    if (-not $Look) { $Look = 'boxel' }
+    if (-not $Eye -and $Look -ne 'off') { $Eye = 'arm' }
+    $paperTable = $Eye -eq 'arm'
 }
 $sw = if ($Off) { ' --m8 off --m9 off --m10 off --pick-aperture-from-pose off' } else { '' }
 if ($Look) { $sw += " --look $Look" }
@@ -179,6 +182,7 @@ if ($Eye -eq 'arm' -or ($What -eq 'tampura' -and -not $Eye)) {
         exit 2
     }
     if ($Eye -eq 'arm') { $sw += ' --eye arm' }
+    if ($paperTable) { $sw += ' --interior-regions on --hide-from arm' }
 } elseif ($What -eq 'tampura') {
     $sw += ' --eye fixed'
 }
@@ -464,6 +468,9 @@ for ($i = 0; $i -lt $seeds.Count; $i++) {
     }
     $r = New-Run $seeds[$i]
     if ($many) { Write-Host "run: seed $($r.Seed), $($i + 1) of $($seeds.Count)" -ForegroundColor Cyan }
+    # A seed whose scene cannot be built ends with exit 1 before the run makes its folder (the
+    # pipeline's pre-flight; it never draws another seed), so the folders are counted here.
+    $runDirs = if ($What -eq 'boxels') { @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'logs') -Directory -Filter 'run_*' -ErrorAction SilentlyContinue).Count } else { -1 }
     $psi = [System.Diagnostics.ProcessStartInfo]::new('wsl.exe')
     foreach ($a in '-e', 'bash', '-lc', $r.Cmd) { $psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
@@ -609,6 +616,10 @@ for ($i = 0; $i -lt $seeds.Count; $i++) {
         foreach ($line in $late) { [Console]::Out.WriteLine("`e[33m$line`e[0m") }
     }
     $code = $p.ExitCode
+    if ($runDirs -ge 0 -and $code -eq 1 -and -not $ended -and
+        @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'logs') -Directory -Filter 'run_*' -ErrorAction SilentlyContinue).Count -eq $runDirs) {
+        Write-Host "run: seed $($r.Seed) cannot build this scene (rejected before the run, see the line above); give another seed with -Seed" -ForegroundColor Yellow
+    }
     $done += [pscustomobject]@{ Seed = $r.Seed; Code = $code; Ended = $ended
                                 Wall = [int]((Get-Date) - $t0).TotalSeconds; Record = $r.Record }
     if ($code -eq 130) { break }

@@ -203,7 +203,7 @@ def test_a_start_configuration_of_the_wrong_length_is_refused(env):
 # ----- 5. the launcher -------------------------------------------------------------
 
 @needs_pwsh
-@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless -Look off', 'boxels -Seed 3 -Headless -Look boxel',
+@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless -Look off', 'boxels -Seed 3 -Headless -Look boxel -Eye fixed',
                                   'boxels -Seed 3 -Headless -Eye fixed', 'tampura -Seed 5'])
 def test_without_the_eye_switch_no_flag_is_added(args):
     assert '--eye' not in _dry(ROOT / 'run.ps1', args)
@@ -212,16 +212,17 @@ def test_without_the_eye_switch_no_flag_is_added(args):
 @needs_pwsh
 @pytest.mark.parametrize('look', ['boxel', 'centred'])
 def test_the_eye_switch_appends_one_flag(look):
-    off = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {look}')
+    # the arm camera brings our table's scene with it: interior regions on, targets hidden from the arm
+    off = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {look} -Eye fixed')
     on = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {look} -Eye arm')
     assert on.count('--eye') == 1
-    assert on.replace(' --eye arm', '', 1) == off
-    assert f"--look {look} --eye arm'" in on
+    assert on.replace(' --eye arm --interior-regions on --hide-from arm', '', 1) == off
+    assert f"--look {look} --eye arm --interior-regions on --hide-from arm'" in on
 
 
 @needs_pwsh
 @pytest.mark.parametrize('args, word', [
-    ('boxels -Seed 3 -Headless -Eye arm', '-Eye arm needs -Look'),
+    ('boxels -Seed 3 -Headless -Look off -Eye arm', '-Eye arm needs -Look'),
     ('tampura -Seed 5 -Look off', '-Look off needs -Eye fixed'),
     ('tampura -Seed 5 -Look off -Eye arm', '-Look off needs -Eye fixed'),
     ('tampura -Seed 5 -Off', '-Off needs -Look off -Eye fixed'),
@@ -424,12 +425,13 @@ def test_with_the_fixed_camera_main_makes_no_unseen_region_and_the_record_names_
     (page,) = _assigns(PIPELINE, "run_config['gui_page']")
     assert ast.unparse(page.value) == ("'on' if getattr(args, 'gui_page', 'off') == 'on' "
                                        "and (not args.no_gui) else 'off'")
+    (hide,) = _assigns(PIPELINE, "run_config['hide_from']")       # world/hide_from.py, beside the camera
     (main_block,) = [node for node in PIPELINE.body if isinstance(node, ast.If)
                      and ast.unparse(node.test) == "__name__ == '__main__'"]
-    # the literal, then the camera, then the page: three statements of the
+    # the literal, then the camera, the scene's hiding eye and the page: statements of the
     # __main__ block itself, one after the other, so none is under an inner if
-    at = [main_block.body.index(n) for n in (literal, record, page)]
-    assert at == [at[0], at[0] + 1, at[0] + 2]
+    at = [main_block.body.index(n) for n in (literal, record, hide, page)]
+    assert at == [at[0], at[0] + 1, at[0] + 2, at[0] + 3]
 
 
 def test_the_arm_cameras_default_start_is_set_under_the_switch_alone():

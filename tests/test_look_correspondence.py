@@ -377,11 +377,11 @@ def test_without_look_the_command_is_the_bases(args):
     # the base's mode, so the equal text would say nothing about the mode.
     mine = _dry(ROOT / 'run.ps1', args)
     # run boxels without -Look, -Eye and -Off starts the paper's look (Hani, 2026-11-27: "switch
-    # and complete purge of fixed camera"): exactly ' --look boxel --eye arm' more than the
+    # and complete purge of fixed camera"): exactly the paper's table more than the
     # base's command, taken out here; with -Off nothing is added.
     if '-Off' not in args:
-        assert mine.count(' --look boxel --eye arm') == 1, mine
-        mine = mine.replace(' --look boxel --eye arm', '')
+        assert mine.count(' --look boxel --eye arm --interior-regions on --hide-from arm') == 1, mine
+        mine = mine.replace(' --look boxel --eye arm --interior-regions on --hide-from arm', '')
     assert '--look' not in mine
     # A window run of boxels also asks for the page beside the window (Hani,
     # 2026-11-22; gui_page.py): one word of its own and one flag, and nothing
@@ -409,9 +409,10 @@ def test_without_look_the_command_is_the_bases(args):
 def test_the_look_switch_appends_one_flag(value):
     # The pipeline command sits inside the lock wrapper's quoted bash -c
     # (TB-17), so the flag is the one thing added, not the string's tail.
-    # -Eye fixed: the base's command (run boxels without -Look, -Eye and -Off starts the paper's look)
-    off = _dry(ROOT / 'run.ps1', 'boxels -Seed 3 -Headless -Eye fixed')
-    on = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {value}')
+    # -Look off -Eye fixed: the base (run boxels without -Look and -Eye starts the paper's look
+    # with the arm camera), so the switch is the one word that differs
+    off = _dry(ROOT / 'run.ps1', 'boxels -Seed 3 -Headless -Look off -Eye fixed')
+    on = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {value} -Eye fixed')
     assert on.count('--look') == 1
-    assert on.replace(f' --look {value}', '', 1) == off
+    assert on.replace(f' --look {value}', ' --look off', 1) == off
     assert f"--n-occluders 2 --look {value}'" in on

@@ -2,7 +2,8 @@
 # run.sh: the pipeline in one word on Linux (bash), the twin of run.ps1.  It
 # starts the same commands as run.ps1 does inside WSL, without Windows or
 # PowerShell, on a plain Linux machine or inside WSL.
-#   ./run.sh                          our own boxels scene (random pairs) in the GUI, the look from a boxel, the arm camera
+#   ./run.sh                          our own boxels scene (random pairs) in the GUI: every run of our table has the
+#                                     look from a boxel, the arm camera, interior regions on, --hide-from arm
 #   ./run.sh tampura                  the bridge episode on TAMPURA's find_dice in the GUI, the boxels drawn
 #   ./run.sh tampura --seed 7         that seed; without --seed every target draws one at random and prints it
 #   ./run.sh tampura --seed 118,102,103 --gen   several seeds (also "[118, 102, 103]" or 118 102 103),
@@ -13,14 +14,10 @@
 #   ./run.sh boxels                   our own random-pairs holding scene, a random seed, in the GUI
 #   ./run.sh boxels --seed 3 --headless
 #   ./run.sh boxels --scene stack --goal stack --occluders 0
-#   ./run.sh tampura --off            without M8-M10;  --squeeze 1   a pick squeeze in mm
-#   ./run.sh boxels --look off --eye fixed   sense and observe with the fixed camera (the earlier mode, by name)
+#   ./run.sh boxels --squeeze 1       a pick squeeze in mm
+#   ./run.sh boxels --seed 2          a table seed that builds (one seed in three or four cannot; run says so)
 #   ./run.sh tampura                  starts the paper's setup with no option (the look from a boxel, the
-#                                     arm camera, interior regions on);  --look off --eye fixed   sense and
-#                                     observe with the fixed camera (arm F's switches: interior regions stay
-#                                     on; the earlier defaults of run tampura also need --args
-#                                     '--interior-regions off');  --eye fixed alone starts the look with the
-#                                     fixed camera;  --off needs --look off --eye fixed (the look needs M8)
+#                                     arm camera, interior regions on)
 #   ./run.sh tampura --screenshots    also save the eye PNGs at every snapshot (debugging only)
 #   ./run.sh tampura --draw boxels    the GUI also draws the boxels, the default of a GUI run (--draw none:
 #                                     nothing drawn);  --draw cameras  draws each view
@@ -164,9 +161,15 @@ if [ "$what" = tampura ] && [ $gen = 1 ]; then
     fi
 fi
 
-# boxels starts the paper's look too when none of --look, --eye and --off is given (Hani, 2026-11-27:
-# "switch and complete purge of fixed camera"); --look off --eye fixed starts the earlier mode by name.
-if [ "$what" = boxels ] && [ -z "$look" ] && [ -z "$eye" ] && [ $off = 0 ]; then look=boxel; eye=arm; fi
+# Every form of run boxels ("not just plain run all forms of run"): the look and the arm camera unless
+# named otherwise, and with the arm camera the paper's table: interior regions on, the targets hidden from
+# the arm camera's start view.
+paper_table=0
+if [ "$what" = boxels ] && [ $off = 0 ]; then
+    [ -z "$look" ] && look=boxel
+    [ -z "$eye" ] && [ "$look" != off ] && eye=arm
+    [ "$eye" = arm ] && paper_table=1
+fi
 sw=''
 [ $off = 1 ] && sw=' --m8 off --m9 off --m10 off --pick-aperture-from-pose off'
 case "$look" in
@@ -200,6 +203,7 @@ elif [ "$eye" = arm ]; then
     fi
     sw+=' --eye arm'
 fi
+[ $paper_table = 1 ] && sw+=' --interior-regions on --hide-from arm'
 if [ -n "$squeeze" ]; then
     [[ "$squeeze" =~ ^[0-9]+([.][0-9]+)?$ ]] || { say "run: --squeeze takes millimetres (1 or 0.5), not '$squeeze'"; exit 2; }
     [[ "$squeeze" =~ ^0+([.]0+)?$ ]] || sw+=" --grip-squeeze-mm $squeeze"

@@ -116,7 +116,7 @@ def test_boxels_flags_in_both_spellings():
 
 def test_unknown_flags_and_args_reach_the_pipeline():
     lines, _ = dry('boxels', '--n-extra-distractors', '1', '--args', '--foo bar')
-    assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --n-extra-distractors 1 --foo bar'")
+    assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm --n-extra-distractors 1 --foo bar'")
 
 
 def test_the_page_beside_the_window_is_run_ps1s_and_its_flag_goes_through():
@@ -126,9 +126,9 @@ def test_the_page_beside_the_window_is_run_ps1s_and_its_flag_goes_through():
     The pipeline's own flag goes through as any flag run.sh does not know."""
     lines, _ = dry('boxels', '--seed', '3')
     assert '--gui-page' not in lines[0] and 'SB_GUI_PAGE_TOKEN' not in lines[0]
-    assert lines[0].endswith("--scene random-pairs --seed 3 --goal holding --n-occluders 2 --look boxel --eye arm'")
+    assert lines[0].endswith("--scene random-pairs --seed 3 --goal holding --n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm'")
     lines, _ = dry('boxels', '--seed', '3', '--gui-page', 'on')
-    assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --gui-page on'")
+    assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm --gui-page on'")
     head = RUN_SH.read_text().split('\n\n')[0]
     assert "One thing is run.ps1's alone" in head and '--gui-page on' in head
     ps1 = (ROOT / 'run.ps1').read_text(encoding='utf-8')
@@ -164,7 +164,7 @@ def test_audio_switches():
 @pytest.mark.parametrize('words, said', [
     (('nonsense',), "unknown target 'nonsense'"),
     (('boxels', '--seed', 'x'), '--seed takes a seed or a list'),
-    (('boxels', '--eye', 'arm'), '--eye arm needs --look'),
+    (('boxels', '--look', 'off', '--eye', 'arm'), '--eye arm needs --look'),
     (('tampura', '--look', 'off'), '--look off needs --eye fixed'),
     (('tampura', '--off'), '--off needs --look off --eye fixed'),
     (('tampura', '--off', '--eye', 'fixed'), '--off needs --look off --eye fixed'),

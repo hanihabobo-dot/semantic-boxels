@@ -89,7 +89,7 @@ def test_a_window_run_of_boxels_asks_for_the_page_and_carries_its_word(out):
     own = _own(cmd)
     assert TOKEN.search(own), own
     assert own.endswith('test_full_pipeline.py --scene random-pairs --seed 3 --goal holding '
-                        '--n-occluders 2 --gui-page on --look boxel --eye arm'), own
+                        '--n-occluders 2 --gui-page on --look boxel --eye arm --interior-regions on --hide-from arm'), own
     assert 'exit=0' in out['boxels']
 
 
@@ -108,7 +108,7 @@ def test_without_the_page_the_command_is_the_one_before(out):
     (plain,) = _commands(out['nopage'])
     assert '--gui-page' not in plain and 'SB_GUI_' not in plain
     assert _own(plain).endswith('test_full_pipeline.py --scene random-pairs --seed 3 --goal holding '
-                                '--n-occluders 2 --look boxel --eye arm')
+                                '--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm')
     (paged,) = _commands(out['boxels'])
     assert len(WINDOW.findall(paged)) <= 1
     assert TOKEN.sub('', WINDOW.sub('', paged)).replace(' --gui-page on', '') == plain
@@ -122,7 +122,7 @@ def test_the_flag_follows_the_runs_own_text_and_the_others_follow_it(out):
     """run kill finds a run by the text up to --n-occluders; the page's flag
     comes right after it and the other switches after that."""
     (cmd,) = _commands(out['flags'])
-    assert _own(cmd).endswith('--n-occluders 2 --gui-page on --look boxel --grip-squeeze-mm 1 '
+    assert _own(cmd).endswith('--n-occluders 2 --gui-page on --look boxel --eye arm --interior-regions on --hide-from arm --grip-squeeze-mm 1 '
                               '--n-extra-distractors 1'), cmd
 
 
