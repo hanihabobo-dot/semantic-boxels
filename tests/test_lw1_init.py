@@ -196,6 +196,64 @@ def test_every_place_known_not_writes_nothing_and_is_logged(form):
     assert "every place known-not: ['die']" in li.log_line(stats)
 
 
+def builder_shape(init):
+    """The init as arm R's builder writes it: no look_for fact for a pair
+    that has a Know-If fact (PDDLStreamPlanner._look_for skips the pair)."""
+    kif = {(f[1], f[2]) for f in init if f[0] == KIF}
+    return [f for f in init if not (f[0] == 'look_for' and (f[1], f[2]) in kif)]
+
+
+NO_NOTE_NONE = {li.FREE: 0, li.OBJECT: 0, 'hidden_region_without_look_for': 0}
+
+
+@pytest.mark.parametrize('form', FORMS)
+def test_every_place_known_not_is_logged_in_the_builder_shape(form):
+    """Review s3456, finding A, case A.  Every region of the die is handed
+    over as known empty, so the builder writes no look_for fact for the die
+    at all.  The case is logged all the same, and nothing is written."""
+    init, k, _ = scene()
+    init = builder_shape(init + [(KIF, 'die', 's2'), (KIF, 'die', 's3')])
+    assert not [f for f in init if f[0] == 'look_for']
+    src = {'s1': li.SEEN_EMPTY, 's2': li.BLOCKED_THREE, 's3': li.SUSPENDED}
+    out, stats = li.translate_and_close(init, form, k, src)
+    at, _ = knowledge(form, out)
+    assert not [p for p in at if p[0] == 'die']
+    assert stats['all_places_known_not'] == ['die']
+    assert stats['closure_known_at_by_elimination'] == 0
+    assert stats['no_note_places'] == NO_NOTE_NONE
+    assert li.log_line(stats, 1, 1).endswith("every place known-not: ['die']")
+
+
+@pytest.mark.parametrize('form', FORMS)
+def test_a_place_with_no_note_is_counted_for_an_object_without_a_candidate(form):
+    """Finding A, case C.  s1 and s2 are parked (blocked three times,
+    suspended); s3 is unknown but no candidate (it fails R's hide test, so it
+    has no look_for) and carries no note.  The die has no candidate at all:
+    s3 is counted all the same, nothing is concluded, and the die is not in
+    the list "every place known not"."""
+    init, k, _ = scene()
+    init = [f for f in init if f[0] != 'look_for'] + [(KIF, 'die', 's2')]
+    src = {'s1': li.BLOCKED_THREE, 's2': li.SUSPENDED}
+    out, stats = li.translate_and_close(init, form, k, src)
+    at, nat = knowledge(form, out)
+    assert not [p for p in at if p[0] == 'die'] and ('die', 's3') not in nat
+    assert stats['no_note_places'] == dict(NO_NOTE_NONE, hidden_region_without_look_for=1)
+    assert stats['all_places_known_not'] == []
+    assert ("places with no note {'free_cell': 0, 'object_boxel': 0, "
+            "'hidden_region_without_look_for': 1}") in li.log_line(stats, 1, 1)
+
+
+@pytest.mark.parametrize('form', FORMS)
+def test_a_held_object_and_a_registered_body_are_not_in_these_counts(form):
+    """The two ranges are the objects that are not held and not known at a
+    place: the held die (no candidate, s2 and s3 without a note) and the cup
+    at its own boxel add nothing."""
+    init, k, src = scene()
+    init = [f for f in init if f[0] != 'look_for' and f != ('handempty',)] + [('holding', 'die')]
+    _, stats = li.translate_and_close(init, form, k, src)
+    assert stats['no_note_places'] == NO_NOTE_NONE and stats['all_places_known_not'] == []
+
+
 @pytest.mark.parametrize('form', FORMS)
 def test_a_place_with_no_note_stops_the_rule_and_is_counted(form):
     init, k, src = scene()
@@ -334,14 +392,51 @@ def test_one_candidate_left_keeps_its_look_through_the_builder(world, form):
         assert ('Place', 'shadow_a') in init and not [f for f in init if f[0] in (AT, KIF)]
 
 
+@pytest.mark.parametrize('form', FORMS)
+def test_every_place_known_not_is_logged_through_the_builder(world, form, capsys):
+    """Finding A through PDDLStreamPlanner._build_init.  The one hidden
+    region is parked after three strikes and handed over as known empty, so
+    R's builder writes the Know-If fact and no look_for for the pair; the log
+    line and the row of the plan call still name the target."""
+    from sensing.belief import BeliefState
+    pl = _lw1_planner(world, form)
+    belief = BeliefState(['shadow_a'], 'blue')
+    belief.mark_unresolved('shadow_a')
+    pl.lw1_knowledge = li.Lw1Knowledge(form, belief, plan=1)
+    init = pl._build_init(['blue'], _home(), known_empty_shadows=['shadow_a'],
+                          moved_occluders={}, observed_clear_regions=None)
+    assert not [f for f in init if f[0] == 'look_for' and f[1] == 'blue']
+    at, nat = knowledge(form, init)
+    assert ('blue', 'shadow_a') in nat and not [p for p in at if p[0] == 'blue']
+    stats = pl.lw1_knowledge.calls[-1]
+    assert stats['all_places_known_not'] == ['blue']
+    assert stats['known_not_sources'][li.BLOCKED_THREE] == 1
+    assert stats['no_note_places'] == NO_NOTE_NONE
+    assert "every place known-not: ['blue']" in capsys.readouterr().out
+
+
+def _by_name(facts):
+    """The facts with every configuration named, sorted: two builds make
+    their own configuration objects and shuffle the list."""
+    return sorted(repr((f[0],) + tuple(getattr(x, 'name', x) for x in f[1:])) for f in facts)
+
+
 def test_without_the_attribute_the_builder_is_arm_R(world):
-    """With --lw1 off the planner has no attribute lw1_knowledge and the
-    builder's init is arm R's (the same facts as a planner that never heard
-    of LW1)."""
+    """With --lw1 off the planner has no attribute lw1_knowledge.  The
+    builder's hook reads the attribute with getattr and tests it against
+    None, so the init of a planner without the attribute and of one with the
+    attribute set to None are the same facts; none of them names LW1's
+    predicates."""
     from test_look_correspondence import _planner
+
+    def build(pl):
+        return pl._build_init(['blue'], _home(), known_empty_shadows=[],
+                              moved_occluders={}, observed_clear_regions=None)
     pl = _planner(world)
     assert not hasattr(pl, 'lw1_knowledge')
-    init = pl._build_init(['blue'], _home(), known_empty_shadows=[],
-                          moved_occluders={}, observed_clear_regions=None)
+    init = build(pl)
+    pl_none = _planner(world)
+    pl_none.lw1_knowledge = None
+    assert _by_name(build(pl_none)) == _by_name(init)
     assert not [f for f in init if f[0] in ('K_at', 'Kn_at', 'Place')]
     assert ('obj_at_boxel', 'die', 'die') in init

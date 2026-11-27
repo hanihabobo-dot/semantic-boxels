@@ -24,10 +24,18 @@ and does two things (design 5.3c; build brief section 4):
    the variable (Hani R43): a held object is never concluded at a place.  A
    Place with no note stops the exhaustive rule (brief 4: nothing is written
    for it).  If every Place is known not to hold an object that is not held,
-   nothing is written and the case is logged (LW1 would stop with a
-   contradiction; in our arm R's own exits decide).  A concluded "known at"
-   never removes a candidate: R's look facts were made before this runs, and
-   this module never touches look_for or reveals.
+   nothing is written and the case is logged.  LW1 would stop with a
+   contradiction there only where its inference finds one
+   (L/src/lw1_solver.cc:139-143): forward chaining cannot
+   (L/src/inference_engine.h:180); the shipped default is unit propagation,
+   and that it finds this case is concluded, not shown by a run (review
+   s3456, question 3).  In our arm R's own exits decide.  The case and the
+   count of places with no note range over every object that is not held and
+   not known at a place, with or without a candidate: R writes no look_for
+   for a pair that has a Know-If fact (pddlstream_planner._look_for), so an
+   object whose every region is known not has no look_for fact at all.  A
+   concluded "known at" never removes a candidate: R's look facts were made
+   before this runs, and this module never touches look_for or reveals.
 
 THE SOURCE OF EVERY "KNOWN NOT THERE" FACT (brief 4, 7.6).  The planner gets
 the regions handed over as known empty in one merged list; the loop sets the
@@ -100,15 +108,20 @@ def sources_from_belief(belief) -> dict:
 
 
 def registry_kinds(registry) -> dict:
-    """{boxel id: hidden_region, object_boxel or free_cell} of the registry."""
+    """{boxel id: hidden_region, object_boxel or free_cell} of the registry.
+    A registry boxel of a type outside these three is left out, so that its
+    Boxel fact is refused by translate_and_close (BoxelNotAPlace); the
+    registry has no such type today (world.boxel_data.BoxelType)."""
     return {b.id: _KINDS[b.boxel_type] for b in registry.boxels.values()
             if b.boxel_type in _KINDS}
 
 
 class BoxelNotAPlace(ValueError):
-    """A Boxel fact for something that is neither a registry boxel nor the
-    home pseudo-boxel (brief 4: "If you find a Boxel that is neither, stop
-    and ask").  The tray is one: open question to Hani, not decided here."""
+    """A Boxel fact for something that is neither a hidden region, an object
+    boxel or a free cell of the registry nor the home pseudo-boxel (brief 4:
+    "If you find a Boxel that is neither, stop and ask").  The tray is one:
+    open question to Hani, not decided here.  A registry boxel of a type
+    outside the three would be one too."""
 
 
 def translate_and_close(init, form, kinds, sources, home=HOME_PSEUDO_BOXEL, tray=None):
@@ -131,8 +144,9 @@ def translate_and_close(init, form, kinds, sources, home=HOME_PSEUDO_BOXEL, tray
             raise BoxelNotAPlace(f"the tray {b!r} is a Boxel: is it a Place? (open question "
                                  f"to Hani; build report, open question 2)")
         if b not in kinds:
-            raise BoxelNotAPlace(f"Boxel {b!r} is neither a registry boxel nor the home "
-                                 f"pseudo-boxel")
+            raise BoxelNotAPlace(f"Boxel {b!r} is neither a registry boxel of one of the "
+                                 f"three kinds ({HIDDEN}, {OBJECT}, {FREE}) nor the home "
+                                 f"pseudo-boxel: not in the registry, or of another type")
         places.append(b)
     place_set = set(places)
 
@@ -164,18 +178,21 @@ def translate_and_close(init, form, kinds, sources, home=HOME_PSEUDO_BOXEL, tray
             s.add(OBSERVED_CLEAR)
         src[(o, b)] = s or {UNATTRIBUTED}
 
-    # a Place with no note, before the closure: per object that has a
-    # candidate region and is not known anywhere (the hidden targets)
+    # a Place with no note, before the closure: per object that is not held
+    # and not known at a place (the hidden targets), with or without a
+    # candidate region.  The objects are those of the Obj facts and the first
+    # arguments of look_for and Know-If facts: an object whose every region
+    # is known not has no look_for fact (review s3456, required change 1).
     no_note = {k: 0 for k in NO_NOTE_KINDS}
     cand = {}
     for o, h in look_for:
         cand.setdefault(o, set()).add(h)
     located = {o for o, _ in known_at}
-    for o in sorted(cand):
-        if o in located:
-            continue
+    objects = {f[1] for f in init if f[0] == 'Obj'} | set(cand) | {o for o, _ in kif}
+    open_objects = sorted(o for o in objects if o not in held and o not in located)
+    for o in open_objects:
         for b in places:
-            if (o, b) in known_at or (o, b) in known_not or b in cand[o]:
+            if (o, b) in known_not or b in cand.get(o, ()):
                 continue
             k = kinds[b]
             no_note['hidden_region_without_look_for' if k == HIDDEN else k] += 1
@@ -210,9 +227,11 @@ def translate_and_close(init, form, kinds, sources, home=HOME_PSEUDO_BOXEL, tray
                 concluded.append({'object': o, 'place': h,
                                   'not_observed': sorted(prem & set(NOT_OBSERVED))})
                 changed = True
-    all_not = sorted(o for o in cand if o not in held
-                     and not any((o, b) in known_at for b in places)
-                     and all((o, b) in known_not for b in places))
+    # every Place known not: the same objects (not held, not known at a place
+    # before the closure), and still not known at one after it
+    all_not = [o for o in open_objects
+               if not any((o, b) in known_at for b in places)
+               and all((o, b) in known_not for b in places)]
 
     # the facts of the form
     if form == 'literals':
