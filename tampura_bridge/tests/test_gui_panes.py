@@ -98,25 +98,38 @@ def test_these_are_the_panes_our_own_window_keeps():
     assert under_the_page == switches(tree)
 
 
-def test_the_bridge_never_starts_the_page_of_our_own_window():
-    """The page belongs to our own window; in their window the panes stay.
-    No file of the bridge names the module gui_page (as a name, in an
-    import of console.gui_page, or in an import from it)."""
+def test_the_bridge_knows_the_page_in_one_file_and_loads_nothing_of_it_unasked():
+    """Until 2026-11-27 the rule here was that the bridge never starts the
+    page of our own window.  A window run of the bridge has the page too
+    since then, when it is asked for (--gui-page on; bridge_page.py), so the
+    rule is: the page only when asked, nothing of it otherwise.  Of the
+    bridge's files bridge_page.py alone names the module gui_page (as a
+    name, in an import of console.gui_page, or in an import from it), and
+    it imports nothing where it is loaded: the page's module is asked for
+    inside its functions, which a run without the flag or without the
+    window leaves before that (test_bridge_page.py)."""
     folder = os.path.join(REPO, 'tampura_bridge')
+    namers = []
     for name in sorted(os.listdir(folder)):
         if not name.endswith('.py'):
             continue
-        named = [n for n in ast.walk(_tree('tampura_bridge', name))
-                 if (isinstance(n, ast.Name) and n.id == 'gui_page')
-                 or (isinstance(n, ast.alias) and 'gui_page' in n.name.split('.'))
-                 or (isinstance(n, ast.ImportFrom) and 'gui_page' in (n.module or '').split('.'))]
-        assert not named, name
+        tree = _tree('tampura_bridge', name)
+        if [n for n in ast.walk(tree)
+                if (isinstance(n, ast.Name) and n.id == 'gui_page')
+                or (isinstance(n, ast.alias) and 'gui_page' in n.name.split('.'))
+                or (isinstance(n, ast.ImportFrom) and 'gui_page' in (n.module or '').split('.'))]:
+            namers.append(name)
+        if name == 'bridge_page.py':
+            assert not [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    assert namers == ['bridge_page.py']
 
 
-def test_the_page_is_started_by_our_own_pipelines_entry_and_nowhere_else():
-    """Nothing but a run of our own pipeline (run boxels) starts the page:
-    over the whole checkout, tests and records aside, gui_page.start is
-    called in test_full_pipeline.py alone."""
+def test_the_page_is_started_by_the_two_entries_and_nowhere_else():
+    """Nothing but a run of our own pipeline (run boxels) and a window run of
+    the bridge that asks for it (run tampura; since 2026-11-27) starts the
+    page: over the whole checkout, tests and records aside, gui_page.start is
+    called in test_full_pipeline.py and in tampura_bridge/bridge_page.py
+    alone."""
     starters = []
     for folder, folders, files in os.walk(REPO):
         folders[:] = [d for d in folders
@@ -129,7 +142,7 @@ def test_the_page_is_started_by_our_own_pipelines_entry_and_nowhere_else():
                 text = f.read()
             if 'gui_page' in text and _calls_in(ast.parse(text), 'gui_page.start'):
                 starters.append(os.path.relpath(os.path.join(folder, name), REPO).replace(os.sep, '/'))
-    assert starters == ['test_full_pipeline.py']
+    assert sorted(starters) == ['tampura_bridge/bridge_page.py', 'test_full_pipeline.py']
 
 
 def test_show_asks_pybullet_for_window_flags_and_nothing_else():
@@ -187,17 +200,26 @@ def test_a_real_client_takes_the_calls(capsys):
 # What a unit test cannot run is the driver's main() (a whole TAMPURA world),
 # so where the call sits is pinned as written.
 def test_the_driver_shows_the_panes_once_under_vis_alone_between_initialize_and_rollout():
+    """Under --vis 1 alone, and since 2026-11-27 only in a run without the
+    page: with the page beside the window (--gui-page on) the panel stays
+    away and the page shows the pictures (bridge_page.window in its place)."""
     tree = _tree('tampura_bridge', 'run_bridge_on_finddice.py')
     (main,) = [n for n in tree.body
                if isinstance(n, ast.FunctionDef) and n.name == 'main']
     (show,) = _calls_in(tree, 'gui_panes.show')
     assert [ast.unparse(a) for a in show.args] == ['env.world.client']
     assert not show.keywords
-    # a statement of its own in the body (no else branch) of an `if a.vis:`
-    # that is a statement of main() itself
+    # the one statement under `if page is None:`, which is a statement of its
+    # own in the body (no else branch) of an `if a.vis:` that is a statement
+    # of main() itself; with the page, the window call and nothing else
     holders = [n for n in main.body
-               if isinstance(n, ast.If) and ast.unparse(n.test) == 'a.vis'
-               and any(isinstance(s, ast.Expr) and s.value is show for s in n.body)]
+               if isinstance(n, ast.If) and ast.unparse(n.test) == 'a.vis' and not n.orelse
+               and any(isinstance(s, ast.If) and ast.unparse(s.test) == 'page is None'
+                       and len(s.body) == 1 and isinstance(s.body[0], ast.Expr)
+                       and s.body[0].value is show
+                       and [ast.unparse(e) for e in s.orelse]
+                       == ['bridge_page.window(env.world.client)']
+                       for s in n.body)]
     assert len(holders) == 1
     (initialize,) = _calls_in(main, 'env.initialize')
     (rollout,) = _calls_in(main, 'policy.rollout')

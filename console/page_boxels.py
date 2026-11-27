@@ -42,9 +42,10 @@ def boxel_for_page(bd: BoxelData) -> tuple:
 def ground_for_page(env) -> Optional[dict]:
     """The table's top as the ground of the page's view and the robot's base
     on the floor: what the scene's furniture is, no object's pose.  None for
-    an env that does not say."""
+    an env that does not say.  An env over another world than our own scene
+    says where its robot stands in PAGE_ROBOT_BASE_XY (the bridge's env)."""
     try:
-        base = getattr(env, '_ROBOT_BASE_XY', None)
+        base = getattr(env, 'PAGE_ROBOT_BASE_XY', None) or getattr(env, '_ROBOT_BASE_XY', None)
         return {'x': [float(v) for v in env.table_x_range],
                 'y': [float(v) for v in env.table_y_range],
                 'z': float(env.table_surface_height),

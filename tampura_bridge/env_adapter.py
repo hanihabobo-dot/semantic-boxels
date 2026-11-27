@@ -25,7 +25,7 @@ from pybullet_utils import bullet_client
 
 from world.boxel_env import BoxelTestEnv
 from world.boxel_types import ObjectInfo
-from tampura_bridge import gate_hooks, task_spec
+from tampura_bridge import bridge_page, gate_hooks, task_spec
 
 
 def _wrap_client(client_id):
@@ -85,6 +85,11 @@ def symbol_names(categories):
 class TampuraWorldEnv(BoxelTestEnv):
     """BoxelTestEnv adopting the executing world of their FindDiceEnv."""
 
+    # Display only, for the page's view of the boxels (page_boxels.py): where
+    # the robot stands in their world, the origin (task_spec.py, TABLE_TOP_Z's
+    # note).  Our own scene's _ROBOT_BASE_XY is not theirs and is left as it is.
+    PAGE_ROBOT_BASE_XY = (0.0, 0.0)
+
     def __init__(self, world, gui: bool = False):
         self._world = world
         super().__init__(
@@ -102,6 +107,11 @@ class TampuraWorldEnv(BoxelTestEnv):
         self.shadow_raycast_client = self.plan_client_id
         self.pick_contact_floor = task_spec.PICK_CONTACT_FLOOR
         self.reach_envelope = task_spec.REACH_ENVELOPE
+        # The page beside their window (bridge_page.py; display only), when
+        # the driver started one and this env has the window: BoxelTestEnv's
+        # two hand-overs then give it copies of the renders made anyway.
+        # None in every other run, and then nothing differs.
+        self._page = bridge_page.page_for(gui)
 
     def _adopt_scene(self):
         from tampura_environments.panda_utils.panda_env_utils import (

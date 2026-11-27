@@ -37,6 +37,7 @@ console_ui.install_early(__name__)
 from tampura.config import config as tconfig    # noqa: E402
 import tampura_environments                      # noqa: E402,F401
 
+from tampura_bridge import bridge_page               # noqa: E402
 from tampura_bridge import g13_runtime              # noqa: E402
 from tampura_bridge import gui_panes                 # noqa: E402
 from tampura_bridge import policy as bridge_policy   # noqa: E402
@@ -221,12 +222,21 @@ def main():
     ap.add_argument('--draw', default='',
                     help='comma list of what the GUI draws: '
                          + ', '.join(bridge_policy.DRAW_KINDS))
+    # The page beside the window (bridge_page.py; run tampura asks for it in
+    # a window run): the console, the camera's three pictures and the boxels
+    # in a browser, and their window without the camera panes.  Display
+    # only, like --draw: no switch of the episode and in no record of it;
+    # nothing happens without --vis 1.
+    ap.add_argument('--gui-page', choices=('off', 'on'), default='off',
+                    help='with --vis 1: serve the page beside the window '
+                         '(console/gui_page.py); display only')
     a = ap.parse_args()
     draw = [d.strip() for d in a.draw.split(',') if d.strip()]
     unknown = [d for d in draw if d not in bridge_policy.DRAW_KINDS]
     if unknown:
         ap.error(f"--draw takes {', '.join(bridge_policy.DRAW_KINDS)} "
                  f"(a comma list), not {', '.join(unknown)}")
+    page = bridge_page.start(a.gui_page == 'on', bool(a.vis))
     arg_dict = {'config': a.config, 'global_seed': a.global_seed,
                 'vis': bool(a.vis), 'save_dir': a.save_dir}
     config = tconfig.load_config(config_file=a.config, arg_dict=arg_dict)
@@ -272,8 +282,13 @@ def main():
         # depth and segmentation mask of the robot's camera) in their
         # window.  Our env fills them in every GUI run already; their window
         # setup hides the side panel they sit in.  Flags of the window only
-        # (gui_panes.py), and nothing is set when headless.
-        gui_panes.show(env.world.client)
+        # (gui_panes.py), and nothing is set when headless.  With the page
+        # beside the window (--gui-page on) the panel stays away and the
+        # page shows the pictures (bridge_page.py).
+        if page is None:
+            gui_panes.show(env.world.client)
+        else:
+            bridge_page.window(env.world.client)
 
     gates = _bridge_gates()
     pinned = gates.SCENE_MAP.get(a.global_seed)
