@@ -249,6 +249,7 @@ class Page:
         self._boxel_wall = 0.0     # when it last did
         self._ground = None        # the table's top and the robot's base
         self._boxel_json = (-1, b'')   # (version, the answer to /boxels made for it)
+        self.shadow_report = None  # the changes of the shadows, told (shadow_report.py; page_boxels hands it over)
         self._served = (0.0, -1)   # (monotonic time, console line number) of the last /state
         self._httpd = _server_class()(('127.0.0.1', int(port)), _handler_class())
         self._httpd.daemon_threads = True
@@ -267,6 +268,11 @@ class Page:
         # A page that is gone follows no registry, and takes its watcher
         # with it (boxel_data is asked for by name only, as run_logger below).
         self._registry = None
+        try:
+            if self.shadow_report is not None:
+                self.shadow_report.close()      # its last line into the run log
+        except Exception:
+            pass
         try:
             bd = sys.modules.get('world.boxel_data')
             if bd is not None and getattr(bd, '_watcher', None) == self.boxel_changed:
@@ -371,6 +377,8 @@ class Page:
             registry = self._registry
             if registry is None:
                 return
+            if self.shadow_report is not None:
+                self.shadow_report.note(boxel_id)       # a shadow's change is told (never raises)
             boxel = registry.boxels.get(boxel_id)
             try:
                 row = None if boxel is None else self._describe(boxel)
@@ -399,6 +407,8 @@ class Page:
             registry = self._registry
             if registry is None:
                 return
+            if self.shadow_report is not None:
+                self.shadow_report.look()               # a shadow written in place; a step that is over
             rows = self._rows_of(registry, self._describe)
             with self._lock:
                 if rows == self._boxels:
@@ -473,6 +483,8 @@ class Page:
             'boxels': [{'id': r[0], 'kind': r[1], 'min': [v / 1e4 for v in r[2]],
                         'max': [v / 1e4 for v in r[3]], 'name': r[4], 'colour': r[5],
                         'occluder': r[6], 'region': r[7]} for r in rows],
+            # the changes of the shadows so far, when a report of them is kept
+            **({} if self.shadow_report is None else {'shadow_changes': self.shadow_report.page_rows()}),
         }).encode('utf-8')
         with self._lock:
             if self._boxel_version == version:
@@ -506,6 +518,8 @@ class Page:
         /state has carried them, LINGER_S at most, and not at all when no
         page has asked in the last two seconds."""
         try:
+            if self.shadow_report is not None:
+                self.shadow_report.close()      # its last line into the run log
             snap = self._console.page_snapshot(1 << 62) if self._console is not None else None
             if not snap:
                 return
@@ -677,6 +691,13 @@ button.key.off { opacity: .45; text-decoration: line-through; }
 #boxnews { color: var(--dim); font-size: 12px; margin-top: 5px; height: 2.8em; overflow: hidden;
            display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 #boxnews b { color: var(--text); font-weight: 600; }
+/* the changes of the shadows as the run reports them: the newest first, two lines of them (the view
+   keeps its room), the rest by scrolling; more lines where there is room for them */
+#shadowlog { color: var(--dim); font-size: 12px; line-height: 1.4; margin-top: 4px; max-height: 2.8em; overflow-y: auto; }
+#shadowlog:empty { display: none; }
+#shadowlog .sh { overflow-wrap: anywhere; }
+#shadowlog b { color: var(--text); font-weight: 600; }
+body.bigbox #shadowlog { max-height: 8.4em; }
 /* the view made large: it takes the room of the pictures and of the lines */
 body.bigbox #cams, body.bigbox #log { display: none; }
 body.bigbox main { grid-template-rows: auto minmax(0, 1fr); }
@@ -692,6 +713,7 @@ body.bigbox main { grid-template-rows: auto minmax(0, 1fr); }
   #boxels { grid-column: 2; grid-row: 1 / span 2; border-left: 1px solid var(--line); }
   body.bigbox #boxels { grid-row: 1 / span 3; border-bottom: 0; }
   #cams { grid-column: 2; grid-row: 3; border-bottom: 0; border-left: 1px solid var(--line); }
+  #shadowlog { max-height: 5.6em; }
 }
 /* held against the simulator's window the page is narrow and no taller than that window */
 @media (max-width: 520px) {
@@ -717,6 +739,7 @@ body.bigbox main { grid-template-rows: auto minmax(0, 1fr); }
   /* and the boxels keep a view worth looking at: more of the height, one line about the last change */
   main { grid-template-rows: auto auto minmax(0, 3fr) minmax(0, 1fr); }
   #boxnews { height: 1.4em; -webkit-line-clamp: 1; }
+  #shadowlog { max-height: 1.4em; }
 }
 </style>
 <style id="art-css"></style>
@@ -756,6 +779,7 @@ body.bigbox main { grid-template-rows: auto minmax(0, 1fr); }
       </div>
     </div>
     <div id="boxnews"></div>
+    <div id="shadowlog" aria-label="the changes of the shadows"></div>
   </section>
   <section id="log" class="mono" aria-label="the console's lines"></section>
 </main>
@@ -833,7 +857,7 @@ function startOver() {
   for (const name of ['rgb', 'depth', 'mask']) $('cam-' + name).src = BLANK;
   empty('camline', "The robot's camera: no picture yet");
   empty('cap-depth', 'depth, near is bright');
-  for (const id of ['log', 'art', 'head', 'info', 'status', 'counts', 'boxnews', 'boxtip']) empty(id);
+  for (const id of ['log', 'art', 'head', 'info', 'status', 'counts', 'boxnews', 'boxtip', 'shadowlog']) empty(id);
   bx.version = -1; bx.meta = null; bx.boxes = new Map(); bx.ghosts = []; bx.ground = null; bx.news = null;
   bx.hover = null; bx.view = null; bx.dirty = true;
   boxKey();
@@ -1103,6 +1127,28 @@ function takeBoxels(d) {
   // with very many boxes the view stands still until the reader turns it (a turn by itself would cost too much)
   if (!bx.chosen) { bx.turning = next.size <= MANY; $('boxturn').classList.toggle('on', bx.turning); }
   boxKey();
+  shadowList(d.shadow_changes || []);
+}
+
+// The changes of the shadow boxels as the run reports them (shadow_report.py, with /boxels): the
+// change's number, when, after which action, how much for each caster.  The newest first; a
+// row's whole line is its title.
+function shadowList(rows) {
+  const box = $('shadowlog'), last = rows.length ? rows[rows.length - 1] : null;
+  const shown = last ? last.n + ' ' + last.text : '';
+  if (box.dataset.shown === shown) return;
+  box.dataset.shown = shown;
+  box.textContent = '';
+  box.title = last ? 'every change of the shadow boxels in this run, the newest first' : '';
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i], line = el('div', 'sh');
+    line.title = r.text;
+    line.appendChild(document.createTextNode('shadow change ' + r.n + ', ' + Number(r.t).toFixed(1) + ' s, ' + r.when + ', after ' + r.after + ': '));
+    line.appendChild(el('b', null, r.what));
+    if (r.why) line.appendChild(document.createTextNode(' (' + r.why + ')'));
+    box.appendChild(line);
+  }
+  box.scrollTop = 0;
 }
 
 // the line over the view: what the boxels are, how many of each, in their colours (the overlay's)

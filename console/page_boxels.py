@@ -58,9 +58,15 @@ def show_on_page(page, registry, env=None) -> None:
     change (boxel_data.watch tells the page the id of a changed boxel; the
     page reads that boxel from the registry it follows).  Called once the
     registry is built, by world_setup.build_registry, only when a page was
-    started.  A page that fails here never reaches the run."""
+    started.  A page that fails here never reaches the run.
+
+    With it the page gets a report of every change of the registry's shadow
+    boxels (shadow_report.py: one line in the run log for each, the last ones
+    under the page's boxels view), under the overlay's own names."""
     try:
         page.follow_boxels(registry, boxel_for_page, ground_for_page(env))
         boxel_data.watch(page.boxel_changed)
+        from console import shadow_report         # here: a run without a page never loads it
+        page.shadow_report = shadow_report.ShadowReport(registry, _label_for_boxel)
     except Exception:
         pass
