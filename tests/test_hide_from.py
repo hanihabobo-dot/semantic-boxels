@@ -28,7 +28,7 @@ from acting import robot_utils  # noqa: E402
 from sensing import arm_eye  # noqa: E402
 from world import hide_from  # noqa: E402
 from world.boxel_env import BoxelTestEnv  # noqa: E402
-from world.world_scenes import SceneConfig, random_pairs_scene  # noqa: E402
+from world.world_scenes import SceneConfig, random_pairs_scene, stack_scene  # noqa: E402
 
 TABLE = Path(__file__).resolve().parent / 'data' / 'hide_from_fixed_scenes.json'
 BACKGROUND = ('plane', 'table', 'robot')
@@ -258,3 +258,81 @@ def test_the_fixed_family_draws_no_block_again():
     cfg, env, err = build(8)
     assert env is None and 'Could not place' in err, err
     assert not hide_from.redraws_blocks(cfg)
+
+
+def build_stack(seed, hide=None):
+    """(config, env or None, error or None) of the stack scene (three cubes,
+    no block, no hidden target)."""
+    cfg = stack_scene(n_objects=3, seed=seed)
+    if hide is not None:
+        cfg.hide_from = hide
+    try:
+        return cfg, BoxelTestEnv(gui=False, scene_config=cfg), None
+    except RuntimeError as e:
+        return cfg, None, str(e)
+
+
+def test_shown_targets_are_drawn_in_view_only_in_arm_scenes_that_hide_nothing():
+    stack = stack_scene(n_objects=3, seed=0)
+    assert not hide_from.seen_in_first_image(stack)          # the fixed family
+    stack.hide_from = 'arm'
+    assert hide_from.seen_in_first_image(stack)
+    pairs = random_pairs_scene(n_occluders=2, extra_distractors=0, seed=0)
+    pairs.hide_from = 'arm'
+    assert int(pairs.n_hidden_targets) >= 1
+    assert not hide_from.seen_in_first_image(pairs)          # a scene that hides targets
+
+
+def test_a_stack_scene_stands_whole_in_the_arm_cameras_first_image():
+    """Seeds 0 to 19 of the stack scene in the arm family: every seed builds,
+    every cube's box (as drawn) lies in the image of the arm camera at its
+    start configuration with the frame margin the checks after an action ask
+    for, and no other cube stands between the camera and one of its corners
+    (the simulator's own rays).  A seed in which no place was refused stands
+    where the plain draw of the fixed family puts it."""
+    for seed in range(20):
+        cfg, env, err = build_stack(seed, hide='arm')
+        assert env is not None, (seed, err)
+        try:
+            pose = hide_from.arm_start_pose(env.plan_robot_id, env.plan_client_id,
+                                            hide_from.start_joints(cfg))
+            eye = [float(v) for v in pose[:3, 3]]
+            cubes = {n: i for n, i in env.objects.items() if n not in BACKGROUND}
+            assert len(cubes) == 3, seed
+            name_of = {i.object_id: n for n, i in cubes.items()}
+            for name, info in cubes.items():
+                half = [float(v) / 2.0 for v in info.size]
+                pos = [float(v) for v in info.position]
+                lo = [pos[k] - half[k] for k in range(3)]
+                hi = [pos[k] + half[k] for k in range(3)]
+                assert arm_eye.box_in_frame(pose, lo, hi), (seed, name)
+                for end in corners(pos, half):
+                    hit = p.rayTest(eye, end, physicsClientId=env.client_id)[0][0]
+                    assert name_of.get(hit, name) == name, (seed, name, name_of.get(hit))
+            refused = int(getattr(env, 'hide_from_seen_refused', 0))
+            now = {n: [float(v) for v in i.position] for n, i in cubes.items()}
+        finally:
+            env.close()
+        if not refused:
+            _, plain, err = build_stack(seed)
+            assert plain is not None, (seed, err)
+            try:
+                for n, i in plain.objects.items():
+                    if n not in BACKGROUND:
+                        assert np.allclose(i.position, now[n], atol=1e-12), (seed, n)
+            finally:
+                plain.close()
+
+
+def test_a_stack_scene_in_the_arm_family_is_the_same_twice():
+    first = None
+    for _ in range(2):
+        cfg, env, err = build_stack(0, hide='arm')
+        assert env is not None, err
+        try:
+            scene = objects_of(cfg, env)
+        finally:
+            env.close()
+        if first is None:
+            first = scene
+    assert first == scene

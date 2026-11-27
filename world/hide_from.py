@@ -45,9 +45,9 @@ def start_joints(scene_config) -> List[float]:
     return [float(q) for q in arm_eye.TAMPURA_HOME_JOINTS]
 
 
-def arm_start_eye(robot_id: int, physics_client: int,
-                  joints: Sequence[float]) -> np.ndarray:
-    """World position of the arm camera with the arm at ``joints``, by
+def arm_start_pose(robot_id: int, physics_client: int,
+                   joints: Sequence[float]) -> np.ndarray:
+    """Pose (4 x 4) of the arm camera with the arm at ``joints``, by
     forward kinematics.  The arm joints are set for the one read and set
     back, so the robot is left as it was: call it on the plan twin, which
     never steps."""
@@ -61,7 +61,7 @@ def arm_start_eye(robot_id: int, physics_client: int,
         for j, angle in zip(arm, joints):
             p.resetJointState(robot_id, j, float(angle),
                               physicsClientId=physics_client)
-        return np.array(robot_utils.wrist_camera_pose(robot_id, physics_client)[:3, 3],
+        return np.array(robot_utils.wrist_camera_pose(robot_id, physics_client),
                         dtype=float)
     finally:
         for j, angle in zip(arm, keep):
@@ -172,3 +172,123 @@ def boxes_apart(tx: float, ty: float, hx: float, hy: float,
     return not any(abs(tx - qx) < q_half + hx + buffer
                    and abs(ty - qy) < q_half + hy + buffer
                    for (qx, qy), q_half in occluder_info)
+
+
+def arm_start_eye(robot_id: int, physics_client: int,
+                  joints: Sequence[float]) -> np.ndarray:
+    """World position of the arm camera with the arm at ``joints``
+    (``arm_start_pose``'s translation)."""
+    return arm_start_pose(robot_id, physics_client, joints)[:3, 3]
+
+
+def seen_in_first_image(scene_config) -> bool:
+    """Whether the targets a scene declares as seen are drawn inside the arm
+    camera's first image (``seen_xy_positions``): in every family but
+    ``fixed``, in a scene that hides no target.
+
+    Such a scene (the stack scene: every cube is to be picked or stacked on)
+    means every target to be known from the start.  Its targets were drawn
+    anywhere on the table within reach; the fixed camera sees the whole table,
+    the arm camera's first image only a part of it, so a cube could stand
+    wholly outside the image, get no box, and leave the goal without a plan.
+    A scene that hides targets is left as it is: a target outside the first
+    image is there one more thing the search finds."""
+    return (getattr(scene_config, 'hide_from', 'fixed') != 'fixed'
+            and int(getattr(scene_config, 'n_hidden_targets', 0)) == 0)
+
+
+# Places tried per seen target in one layout (seen_xy_positions), as many as
+# _random_xy_positions tries per object.
+SEEN_DRAWS = 400
+
+
+def _box_on_table(x: float, y: float, half: Sequence[float],
+                  table_z: float) -> Tuple[np.ndarray, np.ndarray]:
+    """The box of a body with half extents ``half`` standing on the table top
+    at (x, y)."""
+    return (np.array([x - half[0], y - half[1], table_z]),
+            np.array([x + half[0], y + half[1], table_z + 2.0 * half[2]]))
+
+
+def _crosses(a: np.ndarray, b: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> bool:
+    """True when the straight line from ``a`` to ``b`` passes through the box
+    [lo, hi] (slab test)."""
+    d = b - a
+    t0, t1 = 0.0, 1.0
+    for k in range(3):
+        if abs(d[k]) < 1e-12:
+            if a[k] < lo[k] or a[k] > hi[k]:
+                return False
+            continue
+        u0, u1 = sorted(((lo[k] - a[k]) / d[k], (hi[k] - a[k]) / d[k]))
+        t0, t1 = max(t0, u0), min(t1, u1)
+        if t0 > t1:
+            return False
+    return True
+
+
+def _hides(eye: np.ndarray, front, back) -> bool:
+    """True when the box ``front`` stands between the eye and one of the
+    eight corners of the box ``back``."""
+    lo, hi = back
+    return any(_crosses(eye, np.array([x, y, z]), front[0], front[1])
+               for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2]))
+
+
+def seen_xy_positions(env, rng, specs, occluder_info, reserved_xys) -> List[List[float]]:
+    """Places for the targets ``specs`` a scene declares as seen, each seen
+    whole in the arm camera's first image: its box inside the image with twice
+    the frame margin the checks after an action ask for
+    (``arm_eye.FRAME_MARGIN_PX``), and no block and no other of these targets
+    between the camera and one of its corners.
+
+    Each place is drawn by the generator's own rule, one at a time
+    (``_random_xy_positions``: the table window, the reach, the spacing), from
+    the targets' own random stream; a place that is not seen whole is drawn
+    again.  So a scene stays a function of its seed, and a seed whose first
+    places are all seen whole is what the plain draw gives.  A layout in which
+    a target finds no place starts again, up to ``REDRAW_LAYOUTS`` layouts.
+    The number of places refused is kept on the env
+    (``hide_from_seen_refused``)."""
+    from sensing import arm_eye   # here, not at the top: arm_eye imports world
+    cfg = env.scene_config
+    pose = arm_start_pose(env.plan_robot_id, env.plan_client_id, start_joints(cfg))
+    eye = pose[:3, 3]
+    margin_px = 2 * arm_eye.FRAME_MARGIN_PX
+    table_z = float(env.table_surface_height)
+    blocks = [_box_on_table(x, y, [float(v) for v in spec.aabb_half_extents], table_z)
+              for spec, ((x, y), _) in zip(cfg.occluders, occluder_info)]
+    refused = 0
+    for _ in range(REDRAW_LAYOUTS):
+        places: List[List[float]] = []
+        boxes: list = []
+        for spec in specs:
+            half = [float(v) for v in spec.aabb_half_extents]
+            found = None
+            for _ in range(SEEN_DRAWS):
+                try:
+                    (x, y), = env._random_xy_positions(
+                        1, rng, constrain_to_reach=cfg.constrain_to_reach,
+                        reserved_xys=list(reserved_xys) + places)
+                except RuntimeError:
+                    break
+                box = _box_on_table(float(x), float(y), half, table_z)
+                if (arm_eye.box_in_frame(pose, box[0], box[1], margin_px)
+                        and not any(_hides(eye, other, box) for other in blocks + boxes)
+                        and not any(_hides(eye, box, other) for other in boxes)):
+                    found = ([float(x), float(y)], box)
+                    break
+                refused += 1
+            if found is None:
+                break
+            places.append(found[0])
+            boxes.append(found[1])
+        if len(places) == len(specs):
+            env.hide_from_seen_refused = refused
+            if refused:
+                print(f"  [scene] {refused} place(s) outside the arm camera's first image "
+                      f"were drawn again for the targets the scene shows (seed {cfg.seed})")
+            return places
+    raise RuntimeError(
+        f"Could not place {len(specs)} targets inside the arm camera's first image "
+        f"at seed={cfg.seed}.")

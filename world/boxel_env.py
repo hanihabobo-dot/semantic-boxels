@@ -926,7 +926,12 @@ class BoxelTestEnv(WorldPlacement):
                 reserved_xys = reserved_xys + hidden_xys
 
             n_remaining = n_total - len(hidden_xys)
-            if n_remaining > 0:
+            if n_remaining > 0 and hide_from.seen_in_first_image(cfg):
+                # Every family but "fixed", a scene that hides no target: a
+                # target the scene shows stands in the arm camera's first image.
+                visible_xys = hide_from.seen_xy_positions(
+                    self, rng, cfg.targets[len(hidden_xys):], occluder_info, reserved_xys)
+            elif n_remaining > 0:
                 visible_xys = self._random_xy_positions(
                     n_remaining, rng,
                     constrain_to_reach=cfg.constrain_to_reach,
