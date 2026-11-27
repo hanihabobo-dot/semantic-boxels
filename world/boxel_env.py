@@ -1458,8 +1458,14 @@ class BoxelTestEnv(WorldPlacement):
     def close(self):
         """Close both PyBullet connections (GUI + plan client).  An
         adopted executing client (B3(b)) belongs to the caller and stays
-        connected; only the plan twin is closed."""
-        if not getattr(self, "_adopted", False):
+        connected; only the plan twin is closed.  With the page beside the
+        window (gui_page) the window's client is left connected: PyBullet's
+        window teardown (btShutDownExampleBrowser) segfaulted inside this
+        disconnect on Hani's screen at the end of page runs (2026-11-27,
+        after the run was done and recorded), and the process ends right
+        after this (console_ui.finish, os._exit), which takes the window
+        with it."""
+        if not getattr(self, "_adopted", False) and getattr(self, "_page", None) is None:
             try:
                 p.disconnect(self.client_id)
             except Exception:
