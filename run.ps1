@@ -14,7 +14,7 @@
 #   run boxels                 our own random-pairs holding scene, a random seed, in the GUI, the
 #                              same console and planner;  `boxels` alone is the same word
 #   run boxels -Seed 3 -Headless
-#   run boxels -NoPage         PyBullet's own window as it was (its panels and three camera panes) and no page;
+#   run boxels -NoPage         PyBullet's own window as it was (its panels and three camera panes) and no page (run tampura too);
 #                              without it a window run of boxels splits the screen, measured at its start: the simulator
 #                              alone in its window on the right two thirds and a page held against it on the left third (the
 #                              console, the camera's three pictures; gui_page.py);  -LoosePage   no split, the page its own window
@@ -215,12 +215,12 @@ if ($draws.Count -gt 0 -and $What -ne 'tampura') {
     $draws = @()
 }
 if ($draws.Count -gt 0) { $sw += ' --draw ' + ($draws -join ',') }
-# -NoPage and -LoosePage are about the page beside our own window, which only a window run of
-# boxels has.
-if (($NoPage -or $LoosePage) -and ($What -ne 'boxels' -or $Headless)) {
+# -NoPage and -LoosePage are about the page beside the window, which a window run of boxels
+# or tampura has.
+if (($NoPage -or $LoosePage) -and ($What -notin 'boxels', 'tampura' -or $Headless)) {
     $named = (@('-NoPage', '-LoosePage') | Where-Object { ($_ -eq '-NoPage' -and $NoPage) -or ($_ -eq '-LoosePage' -and $LoosePage) }) -join ' and '
-    $why = if ($What -ne 'boxels') { "run $What has none" } else { 'this run has no window' }
-    Write-Host "run: $named ignored: only a window run of boxels has the page beside its window ($why)" -ForegroundColor Yellow
+    $why = if ($What -notin 'boxels', 'tampura') { "run $What has none" } else { 'this run has no window' }
+    Write-Host "run: $named ignored: only a window run of boxels or tampura has the page beside its window ($why)" -ForegroundColor Yellow
 }
 $extra = (@($Args) + @($Rest) | Where-Object { $_ -and $_ -ne '--' }) -join ' '
 if ($extra) { $extra = ' ' + $extra }
@@ -247,9 +247,18 @@ function New-Run([int]$seedNo) {
         if ('cameras' -in $draws) {
             $cameras = Join-Path $PSScriptRoot "archive/tampura_bridge_plan_2026-10-25/bf/gui_runs/$mine/cameras"
         }
+        # The page beside the window here too (Hani, 2026-11-27: "run tampura and run generaly,
+        # should start in the new smart ui"): a window run asks the driver for it unless -NoPage.
+        # Their env opens its own window at PyBullet's size, so there is no split: the page is
+        # held beside that window (or its own window with -LoosePage).
+        $pageFlag = ''
+        if (-not $Headless -and -not $NoPage) {
+            $page = [guid]::NewGuid().ToString('N').Substring(0, 12)
+            $pageFlag = ' --gui-page on'
+        }
         $run = "PYTHONPATH=$S`:$S/pddlstream_lib`:`$TW/tampura`:`$TW/tampura_environments " +
                "PYTHONHASHSEED=0 $PY $S/tampura_bridge/run_bridge_on_finddice.py " +
-               "--global-seed $seedNo --vis $vis --save-dir $save$g19$sw$extra"
+               "--global-seed $seedNo --vis $vis --save-dir $save$g19$pageFlag$sw$extra"
         if ($Gen) {
             # BF#63: their loader picks a random file of tampura_environments/
             # find_dice/problems under the cwd, so the run starts in a directory

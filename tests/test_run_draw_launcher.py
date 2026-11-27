@@ -109,7 +109,8 @@ def _own(cmd):
     return m.group(1).replace("'\\''", "'") if m else cmd
 
 
-_STAMP = re.compile(r'(watch|headless)_s\d+_[\d_-]+')
+# the run's stamp and, since a window run of tampura has the page too, the page's word of the run
+_STAMP = re.compile(r'(watch|headless)_s\d+_[\d_-]+|SB_GUI_PAGE_TOKEN=\w+')
 
 
 @needs_pwsh

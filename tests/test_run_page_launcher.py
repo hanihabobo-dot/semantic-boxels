@@ -43,7 +43,8 @@ CALLS = {
     'list': 'boxels -Seed 3,4 -DryRun',
     'tampura': 'tampura -Seed 0 -DryRun',
     'wumpus': 'wumpus -Seed 3 -DryRun',
-    'tampura_switches': 'tampura -Seed 0 -NoPage -LoosePage -DryRun',
+    'tampura_nopage': 'tampura -Seed 0 -NoPage -DryRun',
+    'wumpus_switches': 'wumpus -Seed 3 -NoPage -LoosePage -DryRun',
     'headless_loose': 'boxels -Seed 3 -Headless -LoosePage -DryRun',
     'loose': 'boxels -Seed 3 -LoosePage -DryRun',
     'help': 'help',
@@ -126,25 +127,36 @@ def test_the_flag_follows_the_runs_own_text_and_the_others_follow_it(out):
 
 
 @needs_pwsh
-def test_the_other_targets_never_ask_for_the_page(out):
-    for name in ('tampura', 'wumpus'):
-        assert _commands(out[name]), out[name]
-        assert '--gui-page' not in out[name] and 'SB_GUI_' not in out[name]
+def test_a_window_run_of_tampura_asks_for_the_page_and_wumpus_never(out):
+    """Hani, 2026-11-27: "run tampura and run generaly, should start in the new
+    smart ui": a window run of tampura asks the driver for the page with a word
+    of its own, but for no window size (their env opens its own window); -NoPage
+    leaves the flag and the word out."""
+    (cmd,) = _commands(out['tampura'])
+    own = _own(cmd)
+    assert own.startswith('export SB_GUI_PAGE_TOKEN=') and TOKEN.search(own), own
+    assert own.count(' --gui-page on') == 1 and 'SB_GUI_WINDOW' not in own and ' --vis 1 ' in own
+    (bare,) = _commands(out['tampura_nopage'])
+    assert '--gui-page' not in bare and 'SB_GUI_' not in bare
+    strip = lambda c: re.sub(r'_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d', '', c)
+    assert strip(TOKEN.sub('', cmd).replace(' --gui-page on', '').replace('export SB_GUI_PAGE_TOKEN=; ', '')) == strip(bare)
+    assert _commands(out['wumpus']), out['wumpus']
+    assert '--gui-page' not in out['wumpus'] and 'SB_GUI_' not in out['wumpus']
 
 
 @needs_pwsh
 def test_the_pages_switches_say_so_where_a_run_has_no_page(out):
-    """-NoPage and -LoosePage with a run that has no page (tampura, wumpus,
-    -Headless): one line, as -Draw has it for run boxels, and the command is
-    the one without the switch."""
-    said = [ln for ln in out['tampura_switches'].splitlines() if ln.startswith('run: ')]
-    assert said == ['run: -NoPage and -LoosePage ignored: only a window run of boxels has the page '
-                    'beside its window (run tampura has none)']
+    """-NoPage and -LoosePage with a run that has no page (wumpus, -Headless):
+    one line, as -Draw has it for run boxels, and the command is the one
+    without the switch."""
+    said = [ln for ln in out['wumpus_switches'].splitlines() if ln.startswith('run: ')]
+    assert said == ['run: -NoPage and -LoosePage ignored: only a window run of boxels or tampura has '
+                    'the page beside its window (run wumpus has none)']
     strip = lambda text: [re.sub(r'_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d', '', c) for c in _commands(text)]
-    assert strip(out['tampura_switches']) == strip(out['tampura'])
+    assert strip(out['wumpus_switches']) == strip(out['wumpus'])
     said = [ln for ln in out['headless_loose'].splitlines() if ln.startswith('run: ')]
-    assert said == ['run: -LoosePage ignored: only a window run of boxels has the page beside its '
-                    'window (this run has no window)']
+    assert said == ['run: -LoosePage ignored: only a window run of boxels or tampura has the page '
+                    'beside its window (this run has no window)']
     assert _commands(out['headless_loose']) == _commands(out['headless'])
     # and where the run has a page, or -NoPage takes it away, nothing is said
     for name in ('boxels', 'nopage', 'loose'):
