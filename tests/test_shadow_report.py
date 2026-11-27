@@ -438,3 +438,20 @@ gui_page.stop()
                           capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stderr[-2000:]
     assert done.stdout.strip().splitlines()[-1] == '[False, True, True]'
+
+
+def test_the_first_answer_the_page_can_give_already_has_the_starts_row(page, monkeypatch):
+    # A /boxels answer asked the moment the page follows the registry is kept for
+    # that version (gui_page.Page.boxels); with the report made after, the run of
+    # 27 Nov (seed 0) showed no list for 25 s, until the first change.
+    first = []
+    follow = page.follow_boxels
+
+    def follow_then_answer(*args, **kwargs):
+        follow(*args, **kwargs)
+        first.append(json.loads(page.boxels()))
+
+    monkeypatch.setattr(page, 'follow_boxels', follow_then_answer)
+    page_boxels.show_on_page(page, _registry())
+    assert [r['when'] for r in first[0]['shadow_changes']] == ['the start']
+    assert [r['when'] for r in _served(page)['shadow_changes']] == ['the start']

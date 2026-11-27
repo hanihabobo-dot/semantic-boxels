@@ -64,12 +64,19 @@ def show_on_page(page, registry, env=None) -> None:
     With it the page gets a report of every change of the registry's shadow
     boxels (shadow_report.py: one line in the run log for each, the last ones
     under the page's boxels view), under the overlay's own names."""
+    # The report first: the page's first answer to /boxels, which may come the moment it
+    # follows the registry, already carries the start's row (made after it, the first
+    # answer was kept without rows until the next change).  Its own try: a report that
+    # fails costs the boxels view nothing.
     try:
-        page.follow_boxels(registry, boxel_for_page, ground_for_page(env))
-        boxel_data.watch(page.boxel_changed)
         from console import shadow_report         # here: a run without a page never loads it
         page.shadow_report = shadow_report.ShadowReport(registry, _label_for_boxel)
         from console import run_logger            # a step's row goes to the log when the step ends
         run_logger.watch_step_end(page.shadow_report.step_over)
+    except Exception:
+        pass
+    try:
+        page.follow_boxels(registry, boxel_for_page, ground_for_page(env))
+        boxel_data.watch(page.boxel_changed)
     except Exception:
         pass
