@@ -27,8 +27,8 @@ python3 -u test_full_pipeline.py --no-gui --scene random-pairs --seed 0 --goal h
 `run.sh` is the same launcher in bash, for a plain Linux machine (it also works inside WSL). It starts the same commands as `run.ps1`, takes the same words and flags, in Linux spelling or in `run.ps1`'s (`--seed 7` and `-Seed 7` both work), and finds the checkout from its own place. Three environment variables tell it about the machine, each with a default: `SB_PYTHON` (the Python that has the packages above; default `.venv/bin/python` in the checkout, then `python3`), `SB_TAMPURA` (the TAMPURA workspace holding `tampura/` and `tampura_environments/`, needed for `run tampura` only; default `~/tampura-work`) and `SB_LOCK` (the lock file that keeps episodes one at a time; default under `$XDG_RUNTIME_DIR` or `/tmp`). It needs `flock` (util-linux) and, to notice a closed GUI window, `xwininfo` (x11-utils).
 
 ```bash
-./run.sh                           # our own boxels scene, seed 3, in the GUI (the same as ./run.sh boxels)
-./run.sh tampura                   # the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn
+./run.sh                           # our own boxels scene in the GUI, a seed drawn at random and printed (the same as ./run.sh boxels)
+./run.sh tampura                   # the bridge episode on TAMPURA's find_dice in the GUI, a seed drawn at random and printed, the boxels drawn
 ./run.sh tampura --seed 118,102 --gen --headless   # several seeds, one run after another
 ./run.sh boxels --seed 3 --headless
 ./run.sh boxels --look boxel --eye arm
@@ -43,15 +43,15 @@ Two things of `run.ps1` are Windows only: the separate camera window of `-Draw c
 `run.ps1` starts the pipeline inside WSL in one word, from PowerShell 7 (`pwsh`). Two short pointer scripts, `run.ps1` and `boxels.ps1`, kept outside the repository in a folder on the PATH, call the repository's script, so `run` and `boxels` work from anywhere; without them, `.\run.ps1` and `.\run.ps1 boxels` from the repository root do the same. The paths at the top of `run.ps1` (the checkout as WSL sees it, the Python interpreter) and the TAMPURA workspace path in its `tampura` command are those of the development machine; set them for another one.
 
 ```powershell
-run                          # our own boxels scene, seed 3 (the target behind an occluder), in the GUI with the page beside it (run boxels)
-run tampura                  # the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn (-Draw none: not)
+run                          # our own boxels scene in the GUI with the page beside it, a seed drawn at random and printed (run boxels)
+run tampura                  # the bridge episode on TAMPURA's find_dice in the GUI, a seed drawn at random and printed, the boxels drawn (-Draw none: not)
 run tampura -Seed 7          # another seed
 run tampura -Seed [118, 102, 103] -Gen   # several seeds, one run after another (also 118,102,103 or 118 102 103)
 run tampura -Headless        # no GUI, the console only; a diagnostic run, never scored
 run tampura -Seed 118 -Gen   # a scene from TAMPURA's own generator (seeds 100 to 339 are committed)
 run tampura -Draw boxels     # the GUI also draws the boxels, as lines and labels that follow the registry
 run tampura -Draw cameras    # its own window: what each of our cameras saw at its latest render
-boxels                       # our own random-pairs scene, seed 0, in the GUI (same as: run boxels)
+boxels                       # our own random-pairs scene in the GUI, a seed drawn at random and printed (same as: run boxels)
 run boxels -Seed 3 -Headless
 run boxels -Scene stack -Goal stack -Occluders 0
 run boxels -Args '--n-extra-distractors 1'   # more pipeline flags, one quoted string, as is
@@ -60,7 +60,7 @@ run kill                     # end every one of them
 run help                     # the usage header of run.ps1
 ```
 
-`boxels` runs `test_full_pipeline.py --scene random-pairs --seed 0 --goal holding --n-occluders 2`; `-Scene`, `-Seed`, `-Goal` and `-Occluders` change those values, and a run's files land in `logs/run_<timestamp>/`. `run tampura` runs the bridge driver (below), with its files under `archive/tampura_bridge_plan_2026-10-25/bf/gui_runs/`. With several seeds the runs go one after another and end with one line per seed (its outcome, wall time and, for `run tampura`, its folder); closing a GUI window goes on with the next seed, Ctrl-C stops the list, and so does another pipeline run still going when the next seed is due.
+`boxels` runs `test_full_pipeline.py --scene random-pairs --seed <seed> --goal holding --n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm` (the look from a boxel, the arm camera, and a scene whose targets are hidden from the arm camera's first view); no seed runs that the command does not name: without `-Seed` one is drawn at random and printed, and `-Seed` with that number runs it again. `-Scene`, `-Seed`, `-Goal` and `-Occluders` change those values, and a run's files land in `logs/run_<timestamp>/`. `run tampura` runs the bridge driver (below), with its files under `archive/tampura_bridge_plan_2026-10-25/bf/gui_runs/`. With several seeds the runs go one after another and end with one line per seed (its outcome, wall time and, for `run tampura`, its folder); closing a GUI window goes on with the next seed, Ctrl-C stops the list, and so does another pipeline run still going when the next seed is due.
 
 | Switch | Effect |
 |--------|--------|
