@@ -37,7 +37,7 @@ THEIR_PANDA = ('/root/tampura-work/tampura_environments/models/srl/'
 SEED = 1
 # The paper's setup, named so the test does not rest on the parser's defaults.
 PAPERS_SETUP = ['--m8', 'on', '--look', 'boxel', '--eye', 'arm',
-                '--interior-regions', 'on']
+                '--interior-regions', 'on', '--hide-from', 'arm']
 
 
 def pipeline_args():
@@ -158,7 +158,13 @@ def _source_world(seed):
     the body lies wholly in the arm camera's image."""
     random.seed(seed)
     np.random.seed(seed)
-    src = BoxelTestEnv(gui=False, scene_config=random_pairs_scene(seed=seed))
+    # The scene of the arm family, as the launchers' runs build it (--hide-from
+    # arm): the targets hidden from the arm camera's start view, every block
+    # wholly inside its first image.
+    cfg = random_pairs_scene(seed=seed)
+    cfg.hide_from = 'arm'
+    cfg.hide_from_joints = list(arm_eye.TAMPURA_HOME_JOINTS)
+    src = BoxelTestEnv(gui=False, scene_config=cfg)
     assert src.client_id == 0
     # Scene construction in a world of our own, as main() does under --eye
     # arm before its settle; main() then adopts the world and moves nothing.

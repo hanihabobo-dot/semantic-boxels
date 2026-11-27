@@ -410,13 +410,13 @@ def test_without_look_the_command_is_the_bases(args):
 
 @needs_pwsh
 @pytest.mark.parametrize('value', ['boxel', 'centred'])
-def test_the_look_switch_appends_one_flag(value):
+def test_the_look_switch_names_one_look(value):
     # The pipeline command sits inside the lock wrapper's quoted bash -c
-    # (TB-17), so the flag is the one thing added, not the string's tail.
-    # -Look off -Eye fixed: the base (run boxels without -Look and -Eye starts the paper's look
-    # with the arm camera), so the switch is the one word that differs
-    off = _dry(ROOT / 'run.ps1', 'boxels -Seed 3 -Headless -Look off -Eye fixed')
-    on = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {value} -Eye fixed')
+    # (TB-17), so the look is one word of it, not the string's tail.  run
+    # boxels names a look always (the look from a boxel when -Look is not
+    # given), so the two looks' commands differ in that one word.
+    bare = _dry(ROOT / 'run.ps1', 'boxels -Seed 3 -Headless')
+    on = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {value}')
     assert on.count('--look') == 1
-    assert on.replace(f' --look {value}', ' --look off', 1) == off
-    assert f"--n-occluders 2 --look {value}'" in on
+    assert on.replace(f' --look {value}', ' --look boxel', 1) == bare
+    assert f"--n-occluders 2 --look {value} --eye arm" in on
