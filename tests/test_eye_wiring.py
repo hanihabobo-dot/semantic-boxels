@@ -14,6 +14,7 @@ launcher).  No episode.
 5. The launcher: run tampura -Look boxel -Eye arm passes --eye arm.
 """
 import ast
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -273,13 +274,14 @@ def test_a_planner_without_a_camera_makes_no_placement_hides(world, monkeypatch)
 
 @needs_pwsh
 def test_run_tampura_passes_the_arm_camera_to_the_driver():
-    off = _dry(ROOT / 'run.ps1', 'tampura -Seed 5 -Look boxel')
-    on = _dry(ROOT / 'run.ps1', 'tampura -Seed 5 -Look boxel -Eye arm')
+    token = re.compile(r'SB_GUI_PAGE_TOKEN=\w+')   # a window run's page word, new at every call
+    off = token.sub('', _dry(ROOT / 'run.ps1', 'tampura -Seed 5 -Look boxel'))
+    on = token.sub('', _dry(ROOT / 'run.ps1', 'tampura -Seed 5 -Look boxel -Eye arm'))
     assert on.count('--eye') == 1
     assert on.replace(' --eye arm', '', 1) == off
     assert 'run_bridge_on_finddice.py' in on and '--look boxel --eye arm' in on
     # No option: the driver's own defaults, the paper's setup.  The old mode by name.
-    bare = _dry(ROOT / 'run.ps1', 'tampura -Seed 5')
+    bare = token.sub('', _dry(ROOT / 'run.ps1', 'tampura -Seed 5'))
     assert '--look' not in bare and '--eye' not in bare and '--interior-regions' not in bare
-    old = _dry(ROOT / 'run.ps1', 'tampura -Seed 5 -Look off -Eye fixed')
+    old = token.sub('', _dry(ROOT / 'run.ps1', 'tampura -Seed 5 -Look off -Eye fixed'))
     assert old.replace(' --look off --eye fixed', '', 1) == bare
