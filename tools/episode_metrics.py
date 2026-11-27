@@ -222,9 +222,14 @@ def main(argv=None):
     ap.add_argument('--json', help='write every run\'s metrics to this file')
     a = ap.parse_args(argv)
     ms = [metrics(_find_run_dir(r)) for r in a.runs]
-    keys = list(ms[0].keys())
+    # Every run's keys, first seen first: a run of an LW1 form (Plan A) beside
+    # a run of arm R prints one column per run, in either order, the Plan A
+    # rows with '-' for arm R.  The closure's list per plan call is printed
+    # under the table, not as a cell.
+    below = 'closure per plan call'
+    keys = list(OrderedDict.fromkeys(k for m in ms for k in m if k != below))
     width = max(len(k) for k in keys)
-    cols = [max([12] + [len(_fmt(m[k])) for k in keys]) for m in ms]
+    cols = [max([12] + [len(_fmt(m.get(k))) for k in keys]) for m in ms]
     head ='metric'.ljust(width) + ''.join(f"  {m['run'][-19:]:>{c}}" for m, c in zip(ms, cols))
     if len(ms) > 1:
         head += '  ' + 'last vs first'
@@ -236,6 +241,8 @@ def main(argv=None):
         if len(ms) > 1:
             line += '  ' + _delta(ms[0].get(k), ms[-1].get(k))
         print(line)
+    if any(m.get(below) for m in ms):
+        print('\n'.join(_lw1_tool().closure_lines(ms)))
     if a.json:
         with open(a.json, 'w', encoding='utf-8') as f:
             json.dump([dict(m) for m in ms], f, indent=1)

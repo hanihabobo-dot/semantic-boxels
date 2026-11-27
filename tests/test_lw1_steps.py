@@ -427,3 +427,133 @@ def test_G15L_takes_look_none():
     src = (ROOT / 'tools' / 'bridge_gates.py').read_text(encoding='utf-8')
     assert "look_steps = [s for s in steps if s['action'] in ('look', 'look_none')]" in src
 
+
+# ----- the campaign's action counts (review s3456, required change 2) --------------------
+
+def _step_rows(names, plan=1):
+    rows = []
+    for k, n in enumerate(names, 1):
+        rows += [{'kind': 'step', 'plan': plan, 'step': k, 'action': n, 't': 2.0 + k,
+                  'args': ['', '', '']},
+                 {'kind': 'step_end', 'plan': plan, 'step': k, 'status': 'ok', 't': 2.5 + k}]
+    return rows
+
+
+def test_the_campaign_counts_leave_the_deduction_steps_out():
+    """tools/_bridge_campaign.ledger_stats feeds the table rows
+    t4_macro_actions_success and t4_dispatched_success of
+    tools/_bridge_report.py.  A plan of an LW1 form with deduction steps
+    counts the actions of the same physical plan without them."""
+    bc = _tool('_bridge_campaign')
+    lw1 = ['move', 'look_none', 'deduce_at_by_elimination', 'move', 'pick',
+           'deduce_not_elsewhere', 'move']
+    physical = [n for n in lw1 if n not in lw1_steps.DEDUCE]
+    s = bc.ledger_stats(_step_rows(lw1))
+    assert s['n_dispatched'] == 5 and s['n_macro_actions'] == 2      # look_none and pick
+    assert len(s['actions']) == 7          # the list of what was dispatched keeps every step
+    p = bc.ledger_stats(_step_rows(physical))
+    assert (p['n_dispatched'], p['n_macro_actions']) == (s['n_dispatched'], s['n_macro_actions'])
+    # arm R's names: the counts are what they were (every step; every step but a move)
+    arm_r = ['move', 'look', 'move', 'pick', 'move', 'place', 'move', 'sense', 'observe', 'stack']
+    r = bc.ledger_stats(_step_rows(arm_r))
+    assert r['n_dispatched'] == len(arm_r)
+    assert r['n_macro_actions'] == sum(1 for n in arm_r if n != 'move')
+
+
+# ----- episode_metrics on a form beside arm R (review s3456, required change 4) ----------
+
+def _run_dir(tmp_path, name, rows):
+    d = tmp_path / name
+    d.mkdir()
+    (d / 'ledger.jsonl').write_text('\n'.join(json.dumps(r) for r in rows), encoding='utf-8')
+    return str(d)
+
+
+def _two_runs(tmp_path):
+    """A hand-made ledger of an LW1 form and one of arm R."""
+    lw1 = ([{'kind': 'ledger_open', 't': 0.0},
+            {'kind': 'plan', 'plan_id': 1, 't': 1.0,
+             'actions': [['move', 'q0', 'qv', 'b', 't'], ['look_none', 'die', 's1', 'v', 'qv'],
+                         ['deduce_at_by_elimination', 'die', 's2'], ['pick', 'die', 's2', 'g', 'qk']]},
+            {'kind': 'lw1_init', 'plan_id': 1, 'call': 1, 'facts_in': 10, 'facts_out': 12,
+             'closure_known_at_by_elimination': 1, 'closure_known_not_by_exclusion': 2,
+             'closure_conflicts': [],
+             'closure_concluded': [{'object': 'die', 'place': 's2', 'not_observed': ['suspended']}],
+             'known_not_sources': {'seen_empty': 1, 'suspended': 1, 'unattributed': 0}}]
+           + _step_rows(['move', 'look_none', 'deduce_at_by_elimination', 'pick'])
+           + [{'kind': 'lw1_deduction', 'plan_id': 1, 'step': 3},
+              {'kind': 'lw1_look_none', 'reason': 'look_none_ok'},
+              {'kind': 'ledger_close', 't': 9.0}])
+    arm_r = ([{'kind': 'ledger_open', 't': 0.0},
+              {'kind': 'plan', 'plan_id': 1, 't': 1.0,
+               'actions': [['move', 'q0', 'qv', 'b', 't'], ['look', 'die', 's1', 'v', 'qv'],
+                           ['pick', 'die', 's1', 'g', 'qk']]}]
+             + _step_rows(['move', 'look', 'pick'])
+             + [{'kind': 'ledger_close', 't': 8.0}])
+    return _run_dir(tmp_path, 'run_form', lw1), _run_dir(tmp_path, 'run_armR', arm_r)
+
+
+def _table(out, ms):
+    """(header, {metric: its cells as text}, the lines under the table) of
+    what episode_metrics.main printed for the runs with the metrics `ms`."""
+    lines = out.splitlines()
+    head, body = lines[0], lines[1:]
+    width = max(len(k) for m in ms for k in m if k != 'closure per plan call')
+    rows, under = {}, []
+    for k, ln in enumerate(body):
+        if ln.startswith('closure per plan call, '):
+            under = body[k:]
+            break
+        rows[ln[:width].rstrip()] = ln[width:]
+    return head, rows, under
+
+
+@pytest.mark.parametrize('order', ['form first', 'arm R first'])
+def test_a_form_beside_arm_R_prints_one_column_per_run(tmp_path, capsys, order):
+    em = _tool('episode_metrics')
+    form, arm_r = _two_runs(tmp_path)
+    runs = [form, arm_r] if order == 'form first' else [arm_r, form]
+    ms = [em.metrics(r) for r in runs]
+    plan_a = [k for k in em.metrics(form) if k not in em.metrics(arm_r)]
+    assert 'deduction steps in plans' in plan_a and 'closure per plan call' in plan_a
+    em.main(runs)                                           # no KeyError
+    head, rows, under = _table(capsys.readouterr().out, ms)
+    assert head.split() == ['metric'] + [m['run'] for m in ms] + ['last', 'vs', 'first']
+    # no dropped row: every key of either run but the run's name and the
+    # closure's list, the first run's keys first
+    want = []
+    for m in ms:
+        want += [k for k in m if k not in want and k not in ('run', 'closure per plan call')]
+    assert list(rows) == want
+    i_form = runs.index(form)
+    for k in plan_a:
+        if k == 'closure per plan call':
+            continue
+        cells = rows[k].split('  ')
+        cells = [c.strip() for c in cells if c.strip()]
+        assert cells[1 - i_form] == '-', (k, cells)         # arm R's column
+        assert cells[i_form] != '-' or em.metrics(form)[k] is None, (k, cells)
+    assert rows['deduction steps in plans'].split() == (['1', '-'] if i_form == 0 else ['-', '1'])
+    assert rows['steps'].split()[:2] == (['3', '3'])        # the deduction step is no action
+    # optional 5: the closure's list is under the table, one line per plan call
+    assert under == [
+        'closure per plan call, run_form:',
+        "  plan 1 call 1: 10 facts in, 12 out; 1 known-at by elimination, 2 known-not by "
+        "exclusion, 0 conflicts; resting on a source nobody observed: die at s2 (suspended); "
+        "known-not sources {'seen_empty': 1, 'suspended': 1}"]
+
+
+def test_runs_of_arm_R_alone_print_arm_R_table(tmp_path, capsys):
+    """One run of arm R, and two of them: the keys of the first run in its
+    order, no Plan A row, nothing under the table (what the tool printed
+    before the fix round)."""
+    em = _tool('episode_metrics')
+    _form, arm_r = _two_runs(tmp_path)
+    m = em.metrics(arm_r)
+    for runs in ([arm_r], [arm_r, arm_r]):
+        em.main(runs)
+        out = capsys.readouterr().out
+        head, rows, under = _table(out, [m])
+        assert head.split()[:2] == ['metric', 'run_armR']
+        assert list(rows) == [k for k in m if k != 'run'] and under == []
+        assert 'deduction' not in out and 'closure' not in out and 'look_none' not in out
