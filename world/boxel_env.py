@@ -106,7 +106,8 @@ class BoxelTestEnv(WorldPlacement):
     
     # The page beside our own window (gui_page), when the run started one
     # and this env opened the window; None otherwise (headless, an adopted
-    # world, a window without the page): then nothing below differs.
+    # world, a window without the page): then nothing below differs.  close()
+    # reads it too (tests/test_page_close.py), so this default stays None.
     _page = None
 
     # Camera defaults (image_width to far_plane): origin not known; the bridge overrides all five.
