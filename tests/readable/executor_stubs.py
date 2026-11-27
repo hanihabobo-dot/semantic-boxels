@@ -166,8 +166,10 @@ def _patch_robot_utils(mod, stubs, rec):
         delta = float(s.get('offset_rad', 0.01))
         state = {'n': 0}
 
-        def stub(robot_id, _orig=orig, _delta=delta, _state=state):
-            q = _orig(robot_id)
+        # The second argument is the physics client (the look's precondition passes it);
+        # the stub's own values are keyword-only, so a positional client never lands on them.
+        def stub(robot_id, physics_client=None, *, _orig=orig, _delta=delta, _state=state):
+            q = _orig(robot_id, physics_client)
             if not _caller_is_main_of_tfp():
                 return q
             _state['n'] += 1
