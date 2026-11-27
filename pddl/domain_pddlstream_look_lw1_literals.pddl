@@ -137,10 +137,13 @@
   ;; above assumes "?o is seen at ?h"; look_none is the same look (the arm at
   ;; ?q, one render) with the other assumed outcome: ?o is seen in none of its
   ;; candidate regions in clear view (design 5.1; LW1's rule for a sensed atom
-  ;; that comes out false, lw1_problem.cc:1280-1299).  Each outcome needs that
-  ;; it is not known false and writes K (lw1_problem.cc:1190, :1194-1197).  It
-  ;; assumes nothing about poses.  When the render disagrees the executor ends
-  ;; the plan at the look (the LW1 paper's rule, Hani R31).
+  ;; that comes out false, lw1_problem.cc:1280-1299).  The LW1 program as
+  ;; shipped drops this rule before its planner gets the problem (merge_drules,
+  ;; kp_problem.cc:62-95; DEVIATIONS_FROM_LW1.md row 39), so its planner can
+  ;; only assume a sighting.  Each outcome needs that it is not known false
+  ;; and writes K (lw1_problem.cc:1190, :1194-1197).  look_none assumes
+  ;; nothing about poses.  When the render disagrees the executor ends the
+  ;; plan at the look (the LW1 paper's rule, Hani R31).
   (:action look_none
     :parameters (?o ?h ?v ?q)
     :precondition (and
