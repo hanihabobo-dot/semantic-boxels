@@ -1578,6 +1578,14 @@ def no_plan_ends_episode(st):
             st.strikes.pick_giveup_objects & set(st.setup.planner_target_objects))
         binding_death = getattr(st.setup.planner,
                                 'last_no_plan_binding_death', None)
+        # Part A of PLAN_BLOCKED_PICK.md (--pick-blockers on): the goal objects
+        # whose own pick a fact of the last init blocks, {object: [bodies]}.
+        # After a binding death a skeleton existed, so that reason comes first.
+        pick_blocked = {}
+        if getattr(st.setup, 'pick_blockers', False):
+            from planning import pick_blockers
+            pick_blocked = pick_blockers.active_blockers(
+                st.setup.planner.last_init or [], st.setup.planner_target_objects)
         if goal_critical_giveups:
             st.ending.exit_reason = "pick_giveup"
             print(f"ERROR: No plan found — goal-critical object(s) "
@@ -1598,6 +1606,9 @@ def no_plan_ends_episode(st):
                   f"{binding_death['sample_time']:.3f}s) — the "
                   f"#P1 F7 binding-death class.  The last skeleton "
                   f"is in the log ([F7-diag]).")
+        elif pick_blocked:
+            st.ending.exit_reason = "pick_blocked"
+            print(pick_blockers.no_plan_sentence(pick_blocked))
         else:
             st.ending.exit_reason = "planner_failed"
             if st.strikes.pick_giveup_objects:
@@ -2034,6 +2045,7 @@ def do_look(st, env, params):
             bd, robot_model().finger_limits[0][1],
             st.setup.planner.streams.GRASP_MAX_SPAN,
             st.setup.planner.streams.GRASP_SQUARE_TOL),
+        count_target=st.setup.pick_blockers,     # PLAN_BLOCKED_PICK.md Part A: Q5 counts the target
         target_name=st.setup.target_name, mode=st.setup.look_mode)
     ledger_event('look_reveals', config=look_q.name, named=_named)
     ledger_event('look_result', reason=look_result.reason,

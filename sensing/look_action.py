@@ -386,13 +386,17 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
                        occluders, shadow_occluder_map, blocked_counts,
                        blocked_giveup_shadows, boxel_centers, boxel_to_pybullet,
                        object_body_ids, pose_known, target_name,
-                       mode='boxel') -> LookResult:
+                       mode='boxel', count_target=False) -> LookResult:
     """Execute one PDDL ``look`` (module docstring).
 
     ``named``: the region and object ids of the plan's own ``(reveals ?q r)``
     facts for this ?q, the single source of what the render may write (the
     centred look: just ?h).  ``pose_known(boxel)``: the planner's commit rule.
     ``mode``: 'boxel' (params ?o ?h ?v ?q) or 'centred' (params ?o ?h ?q).
+    ``count_target`` (Part A of PLAN_BLOCKED_PICK.md, --pick-blockers on): a
+    look that registers the target reports it in ``registered`` whatever its
+    ?o, so the loop plans again and the next plan carries the target's
+    pick-blocker facts.
     """
     obj, h = str(action_params[0]), str(action_params[1])
     q = action_params[2] if mode == 'centred' else action_params[3]
@@ -453,9 +457,10 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
             res.found_in = sid
             found_here = sid == h and obj == tname
             if registry.get_boxel(tname) is None:
+                # count_target: the look for the target itself counts too (Part A).
                 if (_register_target(tname, dets.get(tname), env, registry, viz, render,
                                      boxel_centers, boxel_to_pybullet, object_body_ids)
-                        and obj != tname):
+                        and (obj != tname or count_target)):
                     pose_look_registered.append(tname)
             continue
         _remove_fragment(sid, registry, belief, viz, shadows,
