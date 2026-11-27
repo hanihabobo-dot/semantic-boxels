@@ -682,7 +682,8 @@ class ConsoleScreen:
             return 'carry' if self._holding else 'move'
         return {'pick': 'pick', 'place': 'place', 'place_hiding': 'hide', 'stack': 'stack',
                 'sense': 'sense', 'look': 'sense', 'observe': 'observe',
-                'look_none': 'sense'}.get(action, 'move')     # look_none: Plan A (--lw1)
+                'look_none': 'sense', 'deduce_at_by_elimination': 'think',   # Plan A (--lw1): look_none is a look;
+                'deduce_not_elsewhere': 'think'}.get(action, 'move')         # a deduction step is no motion (R37)
 
     def _ensure_animator(self):
         if self._anim is None and self._tty:

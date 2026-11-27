@@ -222,8 +222,9 @@ class ConsoleNarration:
         self._reasons = []
         self._sense_text = None
         self._observe_text = None
-        self._dispatched += 1
-        where = (f'step {idx} of {n}' if n else f'step {idx}') + f' in plan {pid}'
+        if action not in ('deduce_at_by_elimination', 'deduce_not_elsewhere'):   # Plan A (R37): planned,
+            self._dispatched += 1                                                # not executed, not counted
+        where =(f'step {idx} of {n}' if n else f'step {idx}') + f' in plan {pid}'
         text = self._describe(action, row.get('args'))
         head = ([(self.g('bullet') + ' ', 'cyan')] + _mark(text) + [(f' {self.g("ell")}', 'dim')])
         sprite = self._tw('sprite_for', action, row.get('args'))
@@ -248,7 +249,9 @@ class ConsoleNarration:
         else:
             reason = ', '.join(self._reasons) or _DEFAULT_REASON.get(status, '')
             text = _STATUS_TEXT.get(status, str(status)).format(reason=reason)
-        if status in _COMPLETED:
+        if action in ('deduce_at_by_elimination', 'deduce_not_elsewhere'):
+            pass                        # Plan A (R37): a deduction step is in neither count
+        elif status in _COMPLETED:
             self._completed += 1
         else:
             self._failed += 1

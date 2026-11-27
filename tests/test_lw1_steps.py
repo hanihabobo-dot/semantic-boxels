@@ -557,3 +557,90 @@ def test_runs_of_arm_R_alone_print_arm_R_table(tmp_path, capsys):
         assert head.split()[:2] == ['metric', 'run_armR']
         assert list(rows) == [k for k in m if k != 'run'] and under == []
         assert 'deduction' not in out and 'closure' not in out and 'look_none' not in out
+
+
+# ----- the console (review s3456, optional 6) ---------------------------------------------
+
+def _console():
+    """The console's two real halves (ConsoleNarration decides the words and
+    keeps the counts, ConsoleScreen chooses the drawing) on an object that
+    draws nothing and takes over no terminal.  _step_begin and _step_end are
+    called directly: on_ledger_event swallows every error."""
+    from console.console_narration import ConsoleNarration
+    from console.console_phrases import describe_step
+    from console.console_screen import ConsoleScreen
+
+    class Quiet(ConsoleNarration, ConsoleScreen):
+        def __init__(self):
+            self._task = None
+            self._plan_len = {}
+            self._dispatched = self._completed = self._failed = 0
+            self._step = None
+            self._reasons = []
+            self._sense_text = self._observe_text = None
+            self._holding = None
+            self.sprites = []
+
+        def g(self, key):
+            return ''
+
+        def _tw(self, name, *args):
+            return None
+
+        def _describe(self, action, args):
+            return describe_step(action, args)
+
+        def _start_live(self, kind, head, info, sprite=None):
+            self.sprites.append(sprite)
+
+        def _end_live(self, completion=None):
+            pass
+
+        def _music(self, *a):
+            pass
+
+        def _sfx(self, *a):
+            pass
+
+        def _say(self, *a, **k):
+            pass
+    return Quiet()
+
+
+_STEP_ARGS = {'move': ['cfg:q0', 'cfg:q1', 'free_001', 'Trajectory@1'],
+              'look': ['die', 's1', 'free_001', 'cfg:q1'],
+              'look_none': ['die', 's1', 'free_001', 'cfg:q1'],
+              'pick': ['die', 's2', 'Grasp@1', 'cfg:q2'],
+              'place': ['cup', 'free_002', 'Grasp@2', 'cfg:q3'],
+              'place_hiding': ['cup', 'free_002', 'Grasp@2', 'cfg:q3'],
+              'stack': ['cup', 'mug', 'Grasp@2', 'cfg:q3'],
+              'sense': ['die', 's1', 'cfg:q1'], 'observe': ['cup', 'cfg:q1'],
+              'deduce_at_by_elimination': ['die', 's2'], 'deduce_not_elsewhere': ['die', 's2']}
+
+
+def _play(con, names, statuses=None):
+    for k, n in enumerate(names, 1):
+        con._step_begin({'plan': 1, 'step': k, 'action': n, 'args': _STEP_ARGS[n], 't': float(k)})
+        con._step_end({'plan': 1, 'step': k, 't': k + 0.5,
+                       'status': (statuses or {}).get(k, 'ok')})
+
+
+def test_the_console_draws_a_deduction_step_as_itself_and_does_not_count_it():
+    from console import console_art
+    assert 'think' in console_art.SPRITES                   # the drawing exists in the art
+    con = _console()
+    _play(con, ['move', 'look_none', 'deduce_at_by_elimination', 'pick', 'deduce_not_elsewhere'])
+    assert con.sprites == ['move', 'look', 'think', 'pick', 'think']   # not a move
+    assert (con._dispatched, con._completed, con._failed) == (3, 3, 0)
+    assert con._holding == 'die'                            # the pick after the deduction step
+
+
+def test_the_console_draws_and_counts_arm_R_steps_as_before():
+    """Arm R's eight action names: each is one step in the counts, and the
+    drawing of each is the one the table of the base commit gives (a `look`
+    falls to 'move' there, as it did)."""
+    con = _console()
+    names = ['move', 'look', 'pick', 'place', 'place_hiding', 'stack', 'sense', 'observe']
+    _play(con, names, statuses={3: 'pick_failure', 6: 'stack_failure'})
+    assert con.sprites == ['move', 'move', 'pick', 'place', 'hide', 'stack', 'sense', 'observe']
+    assert (con._dispatched, con._completed, con._failed) == (8, 6, 2)
