@@ -203,7 +203,7 @@ def test_a_start_configuration_of_the_wrong_length_is_refused(env):
 # ----- 5. the launcher -------------------------------------------------------------
 
 @needs_pwsh
-@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless', 'boxels -Seed 3 -Headless -Look boxel',
+@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless -Look off', 'boxels -Seed 3 -Headless -Look boxel',
                                   'boxels -Seed 3 -Headless -Eye fixed', 'tampura -Seed 5'])
 def test_without_the_eye_switch_no_flag_is_added(args):
     assert '--eye' not in _dry(ROOT / 'run.ps1', args)

@@ -70,11 +70,14 @@ def test_no_target_is_a_boxels_run_and_draw_none_draws_nothing():
     bare, _ = dry('--seed', '3')
     boxels, _ = dry('boxels', '--seed', '3')
     assert bare == boxels and 'test_full_pipeline.py' in bare[0]
-    # without --seed: boxels is seed 3 (the target behind an occluder), tampura seed 0
-    noseed, _ = dry()
-    assert noseed == boxels
-    lines, _ = dry('tampura')
-    assert '--global-seed 0 ' in lines[0]
+    # without --seed a seed is drawn at random and said first (Hani, 2026-11-27: "the default
+    # is random if no seed is given"); the command runs exactly that seed
+    for words, flag, low, high in ((), '--seed ', 0, 999), (('tampura',), '--global-seed ', 0, 999), \
+                                  (('tampura', '--gen'), '--global-seed ', 100, 339):
+        lines, note = dry(*words)
+        said = re.search(r'run: seed (\d+), drawn at random', note)
+        assert said and low <= int(said.group(1)) <= high, note
+        assert f'{flag}{said.group(1)} ' in lines[0], lines[0]
     lines, note = dry('tampura', '--seed', '7', '--draw', 'None')
     assert '--draw' not in lines[0] and not note
     proc = run('tampura', '--draw', 'none,cameras', '--dry-run')
@@ -113,7 +116,7 @@ def test_boxels_flags_in_both_spellings():
 
 def test_unknown_flags_and_args_reach_the_pipeline():
     lines, _ = dry('boxels', '--n-extra-distractors', '1', '--args', '--foo bar')
-    assert lines[0].endswith("--n-occluders 2 --n-extra-distractors 1 --foo bar'")
+    assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --n-extra-distractors 1 --foo bar'")
 
 
 def test_the_page_beside_the_window_is_run_ps1s_and_its_flag_goes_through():
@@ -123,9 +126,9 @@ def test_the_page_beside_the_window_is_run_ps1s_and_its_flag_goes_through():
     The pipeline's own flag goes through as any flag run.sh does not know."""
     lines, _ = dry('boxels', '--seed', '3')
     assert '--gui-page' not in lines[0] and 'SB_GUI_PAGE_TOKEN' not in lines[0]
-    assert lines[0].endswith("--scene random-pairs --seed 3 --goal holding --n-occluders 2'")
+    assert lines[0].endswith("--scene random-pairs --seed 3 --goal holding --n-occluders 2 --look boxel --eye arm'")
     lines, _ = dry('boxels', '--seed', '3', '--gui-page', 'on')
-    assert lines[0].endswith("--n-occluders 2 --gui-page on'")
+    assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --gui-page on'")
     head = RUN_SH.read_text().split('\n\n')[0]
     assert "One thing is run.ps1's alone" in head and '--gui-page on' in head
     ps1 = (ROOT / 'run.ps1').read_text(encoding='utf-8')

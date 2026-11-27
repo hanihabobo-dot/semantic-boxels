@@ -151,13 +151,18 @@ def test_no_target_is_a_boxels_run(out):
 
 
 @needs_pwsh
-def test_plain_run_is_boxels_seed_3_and_tampura_keeps_seed_0(out):
-    """Hani, 2026-11-27: plain `run` with defaults that make sense: seed 3 of
-    our scene, where the robot searches behind an occluder."""
+def test_without_seed_a_seed_is_drawn_at_random_said_and_run(out):
+    """Hani, 2026-11-27: "no seed is run that is not given in the commnad. the
+    default is random if no seed is given": the launcher draws one, says it
+    first, and runs exactly it; plain `run` is boxels with the paper's look."""
+    for name, flag in (('bare', '--seed '), ('tampura_noseed', '--global-seed ')):
+        said = re.search(r'run: seed (\d+), drawn at random', out[name])
+        assert said and 0 <= int(said.group(1)) <= 999, out[name]
+        (cmd,) = _commands(out[name])
+        assert f'{flag}{said.group(1)} ' in cmd, cmd
     (cmd,) = _commands(out['bare'])
-    assert 'test_full_pipeline.py --scene random-pairs --seed 3 --goal holding' in cmd, cmd
-    (cmd,) = _commands(out['tampura_noseed'])
-    assert '--global-seed 0 ' in cmd, cmd
+    assert 'test_full_pipeline.py --scene random-pairs --seed ' in cmd and cmd.count(' --look boxel --eye arm') == 1
+    assert 'drawn at random' not in out['plain'], out['plain']     # a given seed is not drawn
 
 
 @needs_pwsh

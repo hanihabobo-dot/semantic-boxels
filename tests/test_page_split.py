@@ -354,7 +354,7 @@ def test_a_held_page_run_is_asked_for_the_size_of_the_screen_measured(out, name)
     assert WINDOW.findall(cmd) == [SIZES[name]], cmd
     own = _own(cmd)
     assert own.startswith(f'export SB_GUI_WINDOW={SIZES[name]}; export SB_GUI_PAGE_TOKEN='), own
-    assert own.endswith('--n-occluders 2 --gui-page on')
+    assert own.endswith('--n-occluders 2 --gui-page on --look boxel --eye arm')
     assert 'exit=0' in out[name] and not _said(out[name])
 
 

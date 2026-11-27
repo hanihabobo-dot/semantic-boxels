@@ -1,17 +1,17 @@
 # run: the pipeline in one word, flags optional (PowerShell).  Pointer
 # scripts in ~/.local/bin (on the PATH) call this one, so `run` and `boxels`
 # work from anywhere; from the repository root `.\run` works as well.
-#   run                        our own boxels scene (random pairs, seed 3: the target hidden behind an
-#                              occluder) in the GUI, the page beside it, the boxels drawn: run boxels
-#   run tampura                the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn
-#   run tampura -Seed 7        another seed
+#   run                        our own boxels scene (random pairs) in the GUI with the look from a boxel and the
+#                              arm camera, the page beside it, the boxels drawn: the same as run boxels
+#   run tampura                the bridge episode on TAMPURA's find_dice in the GUI, the boxels drawn
+#   run tampura -Seed 7        that seed; without -Seed every target draws one at random and prints it
 #   run tampura -Seed [118, 102, 103] -Gen   several seeds (also 118,102,103 or 118 102 103),
 #                              one run after another, then a line for each; closing a GUI
 #                              window goes on with the next seed, Ctrl-C stops the list
 #   run tampura -Headless      no GUI: the console only (a diagnostic run, never scored;
 #                              it goes on past a G19 scene mismatch like a GUI run)
 #   run tampura -Seed 118 -Gen a scene from their own generator (seeds 100 to 339 are committed)
-#   run boxels                 our own random-pairs holding scene, seed 3, in the GUI, the
+#   run boxels                 our own random-pairs holding scene, a random seed, in the GUI, the
 #                              same console and planner;  `boxels` alone is the same word
 #   run boxels -Seed 3 -Headless
 #   run boxels -NoPage         PyBullet's own window as it was (its panels and three camera panes) and no page;
@@ -20,9 +20,9 @@
 #                              console, the camera's three pictures; gui_page.py);  -LoosePage   no split, the page its own window
 #   run boxels -Scene stack -Goal stack -Occluders 0
 #   run tampura -Off           without M8-M10 (the old pipeline);  -Squeeze 1   a pick squeeze in mm
-#   run boxels -Look boxel     one look action from a free-space boxel instead of sense and observe (path 9)
+#   run boxels -Look boxel     one look action from a free-space boxel (path 9); with -Eye arm the default
 #   run boxels -Look centred   the object-centred look instead (no boxel model in the look; path 9's reference)
-#   run boxels -Look boxel -Eye arm   every image from the arm camera (path 9)
+#   run boxels -Look off -Eye fixed   sense and observe with the fixed camera (the earlier mode, by name only)
 #   run tampura                starts the paper's setup with no option: the look from a boxel, the arm camera,
 #                              interior regions on (the driver's defaults);  -Look off -Eye fixed   sense and
 #                              observe with the fixed camera (arm F's switches: interior regions stay on; the
@@ -106,9 +106,14 @@ if ($What -notin 'tampura', 'boxels', 'wumpus') {
     Write-Host "run: unknown target '$What' (tampura, boxels or wumpus; run help)" -ForegroundColor Yellow
     exit 2
 }
-# run boxels without -Seed is seed 3 (Hani, 2026-11-27, for plain `run`: a default that makes
-# sense): there the robot has to search behind an occluder for its target.
-if ($What -eq 'boxels' -and -not $PSBoundParameters.ContainsKey('Seed')) { $Seed = @('3') }
+# No seed runs that the command does not name (Hani, 2026-11-27: "the default is random if no
+# seed is given"): without -Seed one is drawn at random (find_dice's generated scenes: 100 to
+# 339) and printed first, so the run can be started again with it.
+if (-not $PSBoundParameters.ContainsKey('Seed')) {
+    $drawn = if ($What -eq 'tampura' -and $Gen) { Get-Random -Minimum 100 -Maximum 340 } else { Get-Random -Minimum 0 -Maximum 1000 }
+    $Seed = @([string]$drawn)
+    Write-Host "run: seed $drawn, drawn at random (no -Seed given); -Seed $drawn runs it again" -ForegroundColor Cyan
+}
 
 # -Seed takes one seed or a list, run one after another: 7, 118,102 or
 # [118, 102, 103] as typed (PowerShell hands the brackets over as text).
@@ -143,6 +148,14 @@ if ($What -eq 'tampura' -and $Gen) {
     }
 }
 
+# run boxels starts the paper's look too when none of -Look, -Eye and -Off is given (Hani,
+# 2026-11-27: "switch and complete purge of fixed camera"): the look from a boxel and the arm
+# camera, passed from here, since the pipeline's own defaults stay sense and observe with the
+# fixed camera until that purge; -Look off -Eye fixed starts the earlier mode by name.
+if ($What -eq 'boxels' -and -not $Look -and -not $Eye -and -not $Off) {
+    $Look = 'boxel'
+    $Eye = 'arm'
+}
 $sw = if ($Off) { ' --m8 off --m9 off --m10 off --pick-aperture-from-pose off' } else { '' }
 if ($Look) { $sw += " --look $Look" }
 # -Eye arm (path 9): every image from the arm camera.  It needs a look (sense is
