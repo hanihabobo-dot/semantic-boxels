@@ -6,6 +6,13 @@ The adopted world is a random-pairs scene built by BoxelTestEnv in client 0
 (the default client execution.py drives), whose own plan twin is then
 disconnected; AdoptedEnv adopts client 0 and builds a fresh twin from the
 bodies' URDFs and collision shapes, as B2's adapter will from TAMPURA's.
+
+main() runs the paper's setup, as the bridge runs it: the look (--look boxel,
+which needs M8 on), the arm camera (--eye arm) and interior regions on.  The
+arm stands at the start configuration (arm_eye.TAMPURA_HOME_JOINTS, the
+tabletop's q_home under --eye arm) before the world is adopted, as the
+bridge's arm stands at its home; main() moves nothing in an adopted world
+(arm_eye.place_arm) and takes its first image from where the arm stands.
 """
 import json
 import os
@@ -18,6 +25,7 @@ import pytest
 
 from acting import robot_utils
 from console import telemetry
+from sensing import arm_eye
 import test_full_pipeline as tfp
 from world import world_eye
 from world.boxel_env import BoxelTestEnv, random_pairs_scene
@@ -27,6 +35,17 @@ from console.run_logger import RunLogger, parse_pipeline_args
 THEIR_PANDA = ('/root/tampura-work/tampura_environments/models/srl/'
                'franka_panda/panda.urdf')
 SEED = 1
+# The paper's setup, named so the test does not rest on the parser's defaults.
+PAPERS_SETUP = ['--m8', 'on', '--look', 'boxel', '--eye', 'arm',
+                '--interior-regions', 'on']
+
+
+def pipeline_args():
+    """The pipeline's arguments of these tests: B3's random-pairs seed, the
+    holding goal and the paper's setup."""
+    return parse_pipeline_args(['--no-gui', '--scene', 'random-pairs',
+                                '--seed', str(SEED), '--goal', 'holding',
+                                '--log-level', 'quiet'] + PAPERS_SETUP)
 
 
 # ----- (a) the robot model by name ---------------------------------------
@@ -132,29 +151,35 @@ def _twin_from_shape(body, src_client, dst_client):
 
 
 def _source_world(seed):
-    """Our scene in client 0 with its own plan twin dropped; returns the
-    env, a visible target and a hidden one (oracle reads: test code)."""
+    """Our scene in client 0 with the arm at the start configuration of
+    --eye arm and its own plan twin dropped; returns the env, a target the
+    arm camera shows at the start and one it does not (oracle reads: test
+    code).  Shown: a ray from the arm camera reaches a corner of the body and
+    the body lies wholly in the arm camera's image."""
     random.seed(seed)
     np.random.seed(seed)
     src = BoxelTestEnv(gui=False, scene_config=random_pairs_scene(seed=seed))
     assert src.client_id == 0
+    # Scene construction in a world of our own, as main() does under --eye
+    # arm before its settle; main() then adopts the world and moves nothing.
+    arm_eye.place_arm(src, arm_eye.TAMPURA_HOME_JOINTS)
     p.disconnect(src.plan_client_id)
+    cam = arm_eye.use_start_view(src)
     visible, _ = src.oracle_detect_objects()
     targets = [n for n, i in src.objects.items()
                if not i.is_occluder and n not in ('plane', 'table', 'robot')]
-    shown = [t for t in targets if t in visible]
-    hidden = [t for t in targets if t not in visible]
+    shown = [t for t in targets if t in visible and arm_eye.box_in_frame(
+        cam['camera_pose'], *p.getAABB(src.objects[t].object_id, physicsClientId=0))]
+    hidden = [t for t in targets if t not in shown]
     return src, (shown or hidden)[0], (hidden or shown)[0]
 
 
 def _run_main(tmp_path, env, target, **kwargs):
-    tfp.args = parse_pipeline_args(['--no-gui', '--scene', 'random-pairs',
-                                    '--seed', str(SEED), '--goal', 'holding',
-                                    '--log-level', 'quiet',
-                                    # D7's tests assume the first move to
-                                    # q_home is the post-pick one; M8 adds
-                                    # sense moves there (BF#34).
-                                    '--m8', 'off'])
+    # D7's tests assume the first move to q_home is the post-pick one.  With
+    # M8 and no look, q_home is also a sense view spot (BF#34); under the
+    # look, M8's view facts are not built (PDDLStreamPlanner._facts_m8 runs
+    # them only without a look), so no plan moves to q_home to sense.
+    tfp.args = pipeline_args()
     logger = RunLogger(verbosity='quiet', log_dir=str(tmp_path / 'logs'))
     try:
         out = tfp.main(gui=False, run_logger=logger, goal_kind='holding',

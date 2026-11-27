@@ -11,7 +11,8 @@
    be a subset of the writes the spec names, and every named write the render
    supports must be there.  Cases: the target in ?h, the region empty, the
    view blocked, a pose look, and the refusals (no write at all).
-4. Flag off: `run.ps1` without -Look builds the command of the tag's run.ps1.
+4. No -Look: `run.ps1` builds the command text of the base's run.ps1, which
+   names no look (the parser's default, the look from a boxel, runs).
 """
 import platform
 import re
@@ -346,7 +347,7 @@ def test_look_off_builds_the_tags_init(world):
     assert pl.last_look_stats == {}
 
 
-# ----- 4. flag off -------------------------------------------------------------
+# ----- 4. no -Look -------------------------------------------------------------
 
 _IN_WSL = 'microsoft' in platform.uname().release.lower()
 _ON_DRIVE = re.match(r'^/mnt/[a-z]/', str(ROOT)) is not None
@@ -371,12 +372,13 @@ def _dry(ps1: Path, args: str) -> str:
 
 
 @needs_pwsh
-@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless', 'boxels -Seed 0',
-                                  'boxels -Seed 3 -Headless -Off'])
+@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless', 'boxels -Seed 0'])
 def test_without_look_the_command_is_the_bases(args):
-    # run boxels only: run tampura with no option gives the base's text too,
-    # but it starts the paper's setup there now (the driver's defaults), not
-    # the base's mode, so the equal text would say nothing about the mode.
+    # The command's text only: run boxels with no -Look names no look, as the
+    # base's launcher did.  The mode is the parser's defaults, the paper's
+    # setup (the look from a boxel, the arm camera, interior regions on),
+    # which the base's parser did not have, so the equal text says nothing
+    # about the mode (as for run tampura, left out here).
     mine = _dry(ROOT / 'run.ps1', args)
     # run boxels without -Look, -Eye and -Off starts the paper's look (Hani, 2026-11-27: "switch
     # and complete purge of fixed camera"): exactly the paper's table more than the

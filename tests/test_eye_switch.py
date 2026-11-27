@@ -1,25 +1,25 @@
 """Path 9, the arm camera only, steps 1 and 2 of three (tracks/look/
-ARM_ONLY_DESIGN.md, the switch, part 1 and part 2): --eye fixed|arm, the start
+ARM_ONLY_DESIGN.md, the switch, part 1 and part 2): --eye arm, the start
 configuration, the first image and the part of the table it does not show.  No
 episode; one test drives main() up to the first plan-twin sync
 (stop_before_planning), the planner built but never asked for a plan.
 
-1. The flag: fixed by default; arm needs a look; a start configuration from the
-   command line.
+1. The flag: arm, the default and the only choice; arm needs a look
+   (arm_eye.check_mode); a start configuration from the command line.
 2. Without the switch the env's camera is the base's (track/freeze 15d5ff4),
    attribute for attribute.
 3. With it, the first image is observe_views.wrist_render at the start
    configuration, pixel for pixel, and the shadow code casts from there.
 4. The start configuration is scene construction in a world of our own and
    moves nothing in an adopted one.
-5. The launcher: without -Eye the command is the one of before; -Eye arm adds
-   one flag and needs -Look.
+5. The launcher: without -Eye the command names no camera; -Eye arm adds one
+   flag, with or without -Look; a value -Look or -Eye does not take is refused.
 6. The unseen regions after the first scan, on a scene of ours: none shares a
    volume with an object box, a shadow fragment or another region; each lies
    in the safe window; free space made with them enters none.
 7. The wiring in main(): with --eye arm the unseen regions join the first
-   scan's boxels before free space is made; with --eye fixed none of it runs
-   and the run's record says eye fixed; main() cuts no region to a look's
+   scan's boxels before free space is made; without it none of it runs and
+   the run's record names the camera; main() cuts no region to a look's
    cell side (PLAN 11.16: a region is cut only by what an image saw).  With
    --eye arm and no joints given, the arm starts at our table's start (30
    degrees below the horizon, arm_eye.TABLE_START_JOINTS), the first image is
@@ -70,13 +70,14 @@ def _arm(env, client=None, robot=None):
 
 # ----- 1. the flag ---------------------------------------------------------------
 
-def test_the_flag_is_fixed_unless_asked():
-    assert run_logger.parse_pipeline_args(['--no-gui']).eye == 'fixed'
+def test_the_flag_is_arm_and_only_arm():
+    assert run_logger.parse_pipeline_args(['--no-gui']).eye == 'arm'
     assert run_logger.parse_pipeline_args(['--no-gui']).eye_start_joints == ''
     args = run_logger.parse_pipeline_args(['--no-gui', '--look', 'centred', '--eye', 'arm'])
     assert args.eye == 'arm'
-    with pytest.raises(SystemExit):
-        run_logger.parse_pipeline_args(['--no-gui', '--eye', 'wrist'])
+    for other in ('wrist', 'fixed'):
+        with pytest.raises(SystemExit):
+            run_logger.parse_pipeline_args(['--no-gui', '--eye', other])
 
 
 @pytest.mark.parametrize('eye, look, ok', [
@@ -204,48 +205,55 @@ def test_a_start_configuration_of_the_wrong_length_is_refused(env):
 # ----- 5. the launcher -------------------------------------------------------------
 
 @needs_pwsh
-@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless -Look off', 'boxels -Seed 3 -Headless -Look boxel -Eye fixed',
-                                  'boxels -Seed 3 -Headless -Eye fixed', 'tampura -Seed 5'])
+@pytest.mark.parametrize('args', ['tampura -Seed 5', 'tampura -Seed 5 -Look centred'])
 def test_without_the_eye_switch_no_flag_is_added(args):
     assert '--eye' not in _dry(ROOT / 'run.ps1', args)
 
 
 @needs_pwsh
 @pytest.mark.parametrize('look', ['boxel', 'centred'])
-def test_the_eye_switch_appends_one_flag(look):
-    # the arm camera brings our table's scene with it: interior regions on, targets hidden from the arm
-    off = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {look} -Eye fixed')
+def test_run_boxels_names_the_arm_camera_once(look):
+    # every form of run boxels names the arm camera and our table's scene: interior regions on, targets
+    # hidden from the arm
+    bare = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {look}')
     on = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {look} -Eye arm')
     assert on.count('--eye') == 1
-    assert on.replace(' --eye arm --interior-regions on --hide-from arm', '', 1) == off
+    assert on == bare
     assert f"--look {look} --eye arm --interior-regions on --hide-from arm'" in on
 
 
 @needs_pwsh
-@pytest.mark.parametrize('args, word', [
-    ('boxels -Seed 3 -Headless -Look off -Eye arm', '-Eye arm needs -Look'),
-    ('tampura -Seed 5 -Look off', '-Look off needs -Eye fixed'),
-    ('tampura -Seed 5 -Look off -Eye arm', '-Look off needs -Eye fixed'),
-    ('tampura -Seed 5 -Off', '-Off needs -Look off -Eye fixed'),
-    ('tampura -Seed 5 -Off -Eye fixed', '-Off needs -Look off -Eye fixed'),
-])
-def test_the_launcher_refuses_what_cannot_run(args, word):
-    """The arm camera without a look (sense is the fixed camera's action):
-    run boxels -Eye arm with no -Look, and run tampura -Look off without
-    -Eye fixed (run tampura -Eye arm alone runs: the driver's own default is
-    the look).  And run tampura -Off without the old mode by name: the look,
-    which it starts with no option, needs M8."""
+def test_run_boxels_names_the_papers_setup_without_an_option():
+    """run boxels with no -Look and no -Eye names the look from a boxel, the
+    arm camera and our table's scene; -Eye arm adds nothing to it."""
+    bare = _dry(ROOT / 'run.ps1', 'boxels -Seed 3 -Headless')
+    arm = _dry(ROOT / 'run.ps1', 'boxels -Seed 3 -Headless -Eye arm')
+    assert arm == bare and bare.count('--eye') == 1
+    assert "--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm'" in bare
+
+
+@needs_pwsh
+@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless -Look off', 'boxels -Seed 3 -Headless -Eye fixed',
+                                  'tampura -Seed 5 -Look off -Eye fixed'])
+def test_the_launcher_refuses_a_look_or_camera_it_does_not_take(args):
+    """-Look takes boxel, centred or on and -Eye takes arm: PowerShell refuses
+    any other value (the ValidateSet of run.ps1's param block) before the
+    script runs, so no command is printed."""
     ps1 = ROOT / 'run.ps1'
     win = subprocess.run(['wslpath', '-w', str(ps1)], capture_output=True, text=True,
                          check=True).stdout.strip()
-    # pwsh -Command ends with 1 when the script it calls exits non-zero; the
-    # script's own code is passed on with an explicit exit.
+    # pwsh -Command ends with 1 when its last command failed; a parameter the
+    # script refuses never sets $LASTEXITCODE, so no explicit exit here.
     proc = subprocess.run([_PWSH, '-NoProfile', '-NonInteractive', '-Command',
-                           f"& '{win}' {args} -DryRun; exit $LASTEXITCODE"],
-                          capture_output=True, text=True, timeout=120, cwd=str(ps1.parent))
-    said = proc.stdout + proc.stderr
-    assert proc.returncode == 2, said
-    assert word in said and '--eye' not in said and 'run_bridge_on_finddice' not in said
+                           f"& '{win}' {args} -DryRun"],
+                          capture_output=True, timeout=120, cwd=str(ps1.parent))
+    # PowerShell's own refusal comes in the console's code page and language,
+    # so the bytes are read leniently and no word of it is asserted.
+    out = proc.stdout.decode('utf-8', errors='replace')
+    said = out + proc.stderr.decode('utf-8', errors='replace')
+    assert proc.returncode == 1, said
+    assert out.strip() == '', said
+    assert 'run_bridge_on_finddice' not in said and 'test_full_pipeline' not in said
 
 
 # ----- 6. the unseen regions on a scene of ours ------------------------------------
@@ -409,8 +417,8 @@ def test_with_the_arm_camera_the_unseen_regions_join_the_first_scan_before_free_
 
 def test_with_the_fixed_camera_main_makes_no_unseen_region_and_the_record_names_every_switch():
     """Case 7: every path-9 call in main() and in the functions cut out of it
-    is under ``if st.setup.eye == 'arm':``, so with --eye fixed (the default)
-    none runs.  The record names every switch always, at its default too: the
+    is under ``if st.setup.eye == 'arm':``, so without the arm camera (a
+    branch the code keeps; the parser offers arm only) none runs.  The record names every switch always, at its default too: the
     look in the literal, the camera and the page by one plain statement each
     after it, under no ``if``."""
     arm = _under(MAIN, "st.setup.eye == 'arm'")

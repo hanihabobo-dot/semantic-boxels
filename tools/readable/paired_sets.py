@@ -26,7 +26,12 @@ The episode of each world, as the launchers build it:
 - boxels: cwd the arm's checkout, `PYTHONHASHSEED=0`, the argv of
   `eval_runner.cell_to_argv` (`test_full_pipeline.py --no-gui --scene
   random-pairs --seed S --goal holding --baseline semantic --log-level quiet
-  --no-telemetry --n-occluders 2`). Before every boxels episode of both arms
+  --no-telemetry --n-occluders 2`), then the paper's setup by name, `--look
+  boxel --eye arm --interior-regions on`, for the bridge's reason below: a
+  checkout from before the tabletop's defaults became the paper's setup
+  would otherwise run another mode under the same command (an older
+  checkout whose parser lacks one of the three switches or its value
+  refuses the command, a crash in that arm). Before every boxels episode of both arms
   the stored copy of the statistics file is restored into
   `<checkout>/statistics/py3/boxel-streams.pkl` under the same hold of the
   lock as the episode, its sha256 checked against the declared one and
@@ -40,8 +45,9 @@ The episode of each world, as the launchers build it:
   defaults became the paper's setup would otherwise run another mode under
   the same command (an older driver that does not know the three switches
   refuses the command, a crash in that arm). The tool cannot tell a mixed
-  set: its rows hold no switches, so a bridge set's two arms and its noise
-  set are checked by hand against each bridge_episode.json's switches. The
+  set: its rows hold no switches, so a set's two arms and its noise set are
+  checked by hand against each run's switches (a boxels run's
+  timing_summary.json run_config, a bridge run's bridge_episode.json). The
   episode makes its own fresh `work/` folder (policy.py:185-189) and starts
   from no statistics file: the row's sha256 is null (R's note 3).
 - both: `timeout -k 30 <cap>` around the child (GNU timeout signals the
@@ -271,9 +277,8 @@ def validate_declaration(d) -> list[str]:
     if d.get("order") != "ABBA":
         e.append("order: ABBA")
     if d.get("switches") != []:
-        e.append("switches: [] (boxels: launcher defaults; bridge: the "
-                 "paper's setup, named on the command; PLAN 8); another "
-                 "switch is a change of the plan")
+        e.append("switches: [] (both worlds: the paper's setup, named on "
+                 "the command; PLAN 8); another switch is a change of the plan")
     m = d.get("machine")
     need = {"python": str, "pythonhashseed": str, "lock": str, "gate_script": str,
             "gate_max_minutes": int, "mem_available_min_gb": (int, float),
@@ -339,14 +344,16 @@ def episode_name(r) -> str:
 
 def boxels_argv(cell: dict, seed: int) -> list[str]:
     """eval_runner.cell_to_argv for a random-pairs cell, without
-    sys.executable (eval_runner.py:401-467)."""
+    sys.executable (eval_runner.py:401-467), then the paper's setup by name
+    (the tabletop's defaults since they became the paper's setup; named so
+    that both checkouts of a set run one mode, as bridge_argv does)."""
     argv = ["test_full_pipeline.py", "--no-gui", "--scene", str(cell["scene"]),
             "--seed", str(seed), "--goal", str(cell["goal"]),
             "--baseline", str(cell["baseline"]), "--log-level", "quiet",
             "--no-telemetry", "--n-occluders", str(cell["n_occluders"])]
     if cell["unit_costs"]:
         argv.append("--unit-costs")
-    return argv
+    return argv + ["--look", "boxel", "--eye", "arm", "--interior-regions", "on"]
 
 
 def bridge_argv(checkout_wsl: str, seed: int, save_dir_wsl: str) -> list[str]:

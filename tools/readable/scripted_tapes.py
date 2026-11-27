@@ -1,5 +1,6 @@
-"""scripted_tapes.py: the scripted tapes of pin 47 (PLAN 5.2 row 47 "one
-scripted sense-only plan per sense outcome", REVIEW_PHASE0 B3).
+"""scripted_tapes.py: the scripted tapes of pin 47 (PLAN 5.2 row 47,
+REVIEW_PHASE0 B3): branches of the episode loop that no live episode is
+sure to reach.
 
 A scripted tape is made from a live tape of ``record_episode.py
 --record-set`` (READABLE_TAPES) by rules over the live episode's normalised
@@ -10,18 +11,18 @@ A scripted tape holds, in call order:
   live calls      copied as they are (solution, text, RNG, facts), so the
                   replay reaches the same world state as the live episode;
   scripted calls  a live call's plan cut to some of its actions (a plan
-                  split before a sense, a sense alone, a pick alone), an
-                  argument replaced by a text (a shadow no registry holds),
-                  or no plan at all (the episode's end).
+                  up to a pick, a pick alone, a plan without its final
+                  move), or no plan at all (the episode's end).
 
 Some scenarios also name executor stubs (tests/readable/executor_stubs.py,
 test-level, allowed by pin 47) that force a physical failure no live
 episode is sure to reach.  The rules choose their source by the live
-ledger (the first plan with a sense of a given outcome, the first plan with
-a place, the last plan that ends with a move to q_home after a pick), so a
-fresh ``--record-set`` on tag 2, whose searches differ from run to run,
-still gives each scenario its branch; a set that has no source for a rule
-makes the pin error with the rule's name, never pass.
+ledger (the first plan with a look into a hiding region, the first look
+that found its object and went on, the first plan with a place, the last
+plan that ends with a move to q_home after a pick), so a fresh
+``--record-set``, whose searches differ from run to run, still gives each
+scenario its branch; a set that has no source for a rule makes the pin
+error with the rule's name, never pass.
 
     python tools/readable/scripted_tapes.py --tapes TAPES --scenario NAME --out DIR
     python tools/readable/scripted_tapes.py --list
@@ -34,11 +35,14 @@ import shutil
 import sys
 from pathlib import Path
 
-# Candidate sources: the episodes ``record_episode.py --record-set`` records
-# by default (PIN47_EPISODES), in the order a rule tries them.
-BOXELS = ('rp0', 'rp1o3')
-BRIDGE = ('br0', 'br5')
-NO_SHADOW = 'shadow_of_no_such_body'
+# Candidate sources: episodes ``record_episode.py --record-set`` records by
+# default (ARM_R_EPISODES), in the order a rule tries them.
+BOXELS = ('rp0_look', 'rp1o3_look')
+STACK = 'stack0_look'
+BRIDGE = ('r140', 'r141', 'r204', 'r293')
+# The look's result a rule asks for (look_action.LookResult: the object is
+# where the plan named and its pose is known, the plan goes on).
+LOOK_OK = 'look_ok'
 
 
 class NoSource(RuntimeError):
@@ -68,11 +72,11 @@ class Live:
                 self.plans.append(cur)
             elif cur is not None and kind == 'step':
                 cur['steps'][r['step']] = {'action': r.get('action'), 'args': r.get('args'),
-                                           'status': None, 'sense': None}
+                                           'status': None, 'look': None}
             elif cur is not None and kind == 'step_end' and r.get('step') in cur['steps']:
                 cur['steps'][r['step']]['status'] = r.get('status')
-            elif cur is not None and kind == 'sense_result' and r.get('step') in cur['steps']:
-                cur['steps'][r['step']]['sense'] = r.get('reason')
+            elif cur is not None and kind == 'look_result' and r.get('step') in cur['steps']:
+                cur['steps'][r['step']]['look'] = r.get('reason')
             elif cur is not None and kind == 'at_home_test' and r.get('step') in cur['steps']:
                 cur['steps'][r['step']]['at_home'] = r.get('passed')
         if len(self.plans) != len(self.calls):
@@ -162,58 +166,53 @@ def _steps(plan, action):
     return [i for i, a in enumerate(plan['actions']) if a and a[0] == action]
 
 
-def _sense_plan(root, names, reason):
-    """(live, plan, index of the sense action) of the first live sense with
-    outcome `reason`."""
+def _search_looks(plan):
+    """Indices of the plan's looks into a hiding region: look(?o ?h ?v ?q)
+    with ?h another region than the object itself (a look with ?h = ?o is a
+    pose look of a visible object).  Only the goal object is hidden, so ?o
+    of such a look is the goal object."""
+    return [i for i, a in enumerate(plan['actions'])
+            if a and a[0] == 'look' and len(a) > 2 and a[2] != a[1]]
+
+
+def _look_ok_plan(root, names):
+    """(live, plan, index of the look action) of the first live look into a
+    hiding region whose result was LOOK_OK and whose step ended ok (the
+    object found where the plan named, its pose known, the plan went on)."""
     for live in _sources(root, names):
         for plan in live.plans:
+            search = _search_looks(plan)
             for step, s in sorted(plan['steps'].items()):
-                if s['action'] == 'sense' and s['sense'] == reason:
+                if (s['action'] == 'look' and step - 1 in search and s['look'] == LOOK_OK
+                        and s['status'] == 'ok'):
                     return live, plan, step - 1
-    raise NoSource(f'no live sense with outcome {reason} in {list(names)}')
+    raise NoSource(f'no live look into a hiding region with result {LOOK_OK} that ended ok in {list(names)}')
 
 
-def _first_sense_at_start(root, names):
+def _first_look_at_start(root, names):
+    """(live, first plan, index of its first look into a hiding region)."""
     for live in _sources(root, names):
         if live.plans:
-            idx = _steps(live.plans[0], 'sense')
+            idx = _search_looks(live.plans[0])
             if idx:
                 return live, live.plans[0], idx[0]
-    raise NoSource(f'no first plan with a sense in {list(names)}')
+    raise NoSource(f'no first plan with a look into a hiding region in {list(names)}')
 
 
-def _first_ok_step(root, names, actions, need_sense=False):
+def _first_ok_step(root, names, actions, need_look=False):
     """(live, plan, step) of the first live step of one of `actions` that
-    ended ok (step is 1-based, as in the ledger); with need_sense, only in a
-    plan that also holds a sense (its object is the goal object)."""
+    ended ok (step is 1-based, as in the ledger); with need_look, only in a
+    plan that also holds a look into a hiding region (its object is the goal
+    object)."""
     for live in _sources(root, names):
         for plan in live.plans:
-            if need_sense and not _steps(plan, 'sense'):
+            if need_look and not _search_looks(plan):
                 continue
             for step, s in sorted(plan['steps'].items()):
                 if s['action'] in actions and s['status'] == 'ok':
                     return live, plan, step
     raise NoSource(f'no live {"/".join(actions)} that ended ok in {list(names)}'
-                   + (' (in a plan with a sense)' if need_sense else ''))
-
-
-def _occluder_of(shadow):
-    name = shadow[len('shadow_of_'):] if shadow.startswith('shadow_of_') else shadow
-    return name.split('__')[0]
-
-
-def sense_split(out, root, names, reason, stubs=None):
-    """Live calls before the plan, its actions before the sense as one plan,
-    the sense alone as the next plan, then no plan."""
-    live, plan, i = _sense_plan(root, names, reason)
-    b = Builder(out, live)
-    for k in range(plan['k']):
-        b.live_call(k)
-    if i > 0:
-        b.cut(plan['k'], range(i), why=f'call {plan["k"]}: the actions before its sense')
-    b.cut(plan['k'], [i], why=f'call {plan["k"]}: its sense alone (live outcome {reason})')
-    b.no_plan()
-    return b, live, plan, i
+                   + (' (in a plan with a look into a hiding region)' if need_look else ''))
 
 
 def build(scenario, tapes_root, out):
@@ -221,28 +220,7 @@ def build(scenario, tapes_root, out):
     info dict (episode, stubs, calls)."""
     root = Path(tapes_root)
     stubs = None
-    if scenario == 'sense_still_blocked':
-        live, plan, i = _first_sense_at_start(root, BOXELS)
-        b = Builder(out, live)
-        b.cut(0, [i], why='call 0: its sense alone, at the start (the occluder in place)')
-        b.no_plan()
-    elif scenario == 'sense_missing_shadow':
-        live, plan, i = _first_sense_at_start(root, BOXELS)
-        b = Builder(out, live)
-        b.cut(0, [i], replace_args={0: {1: NO_SHADOW}},
-              why=f'call 0: its sense alone, the shadow replaced by {NO_SHADOW}')
-        b.no_plan()
-    elif scenario == 'sense_found_target':
-        b, *_ = sense_split(out, root, BOXELS + BRIDGE, 'sense_found_target')
-    elif scenario == 'sense_clear_but_empty':
-        b, *_ = sense_split(out, root, BOXELS + BRIDGE, 'sense_clear_but_empty')
-    elif scenario in ('sense_contains_nontarget', 'sense_contains_unlocalizable'):
-        live, plan, i = _sense_plan(root, BOXELS, 'sense_found_target')
-        shadow = plan['actions'][i][2]
-        body = _occluder_of(shadow) if scenario == 'sense_contains_nontarget' else '#none'
-        stubs = {'stubs': [{'name': 'sense_outcome', 'outcome': 'contains_nontarget', 'body': body}]}
-        b, *_ = sense_split(out, root, (live.name,), 'sense_found_target')
-    elif scenario in ('empty_hand_place', 'empty_hand_carry'):
+    if scenario in ('empty_hand_place', 'empty_hand_carry'):
         want = 'place' if scenario == 'empty_hand_place' else 'carry'
         found = None
         for live in _sources(root, BOXELS):
@@ -271,9 +249,9 @@ def build(scenario, tapes_root, out):
         b.no_plan()
         stubs = {'stubs': [{'name': 'place_empty_hand' if want == 'place' else 'carry_loss'}]}
     elif scenario == 'empty_hand_stack':
-        live = Live(root, 'stack0')
+        live = Live(root, STACK)
         if not any(_steps(p, 'stack') for p in live.plans):
-            raise NoSource('stack0 has no plan with a stack')
+            raise NoSource(f'{STACK} has no plan with a stack')
         k = next(p['k'] for p in live.plans if _steps(p, 'stack'))
         b = Builder(out, live)
         for j in range(k + 1):
@@ -281,7 +259,7 @@ def build(scenario, tapes_root, out):
         b.no_plan()
         stubs = {'stubs': [{'name': 'stack_empty_hand'}]}
     elif scenario in ('integrity_replan', 'knocked_off_table'):
-        live, plan, i = _first_sense_at_start(root, BOXELS)
+        live, plan, i = _first_look_at_start(root, BOXELS)
         b = Builder(out, live)
         b.live_call(0)
         target = plan['actions'][i][1]
@@ -294,26 +272,26 @@ def build(scenario, tapes_root, out):
     elif scenario in ('integrity_after_place', 'integrity_after_stack', 'knocked_after_pick'):
         want = {'integrity_after_place': ('place', 'place_hiding'),
                 'integrity_after_stack': ('stack',), 'knocked_after_pick': ('pick',)}[scenario]
-        names = ('stack0',) if scenario == 'integrity_after_stack' else BOXELS
+        names = (STACK,) if scenario == 'integrity_after_stack' else BOXELS
         live, plan, step = _first_ok_step(root, names, want,
-                                          need_sense=scenario == 'knocked_after_pick')
+                                          need_look=scenario == 'knocked_after_pick')
         b = Builder(out, live)
         for k in range(plan['k'] + 1):
             b.live_call(k)
         label = f'plan#{plan["plan_id"]} {plan["actions"][step - 1][0]}('
         if scenario == 'knocked_after_pick':
-            target = plan['actions'][_steps(plan, 'sense')[0]][1]
+            target = plan['actions'][_search_looks(plan)[0]][1]
             stubs = {'stubs': [{'name': 'integrity_event', 'kind': 'knocked_off_table',
                                 'object': target, 'after': label}]}
         else:
             b.no_plan()
             stubs = {'stubs': [{'name': 'integrity_event', 'kind': 'disturbed', 'after': label}]}
     elif scenario == 'pick_giveup':
-        live, plan, i = _sense_plan(root, BOXELS, 'sense_found_target')
+        live, plan, i = _look_ok_plan(root, BOXELS)
         target = plan['actions'][i][1]
         picks = [j for j in _steps(plan, 'pick') if j > i and plan['actions'][j][1] == target]
         if not picks:
-            raise NoSource(f'{live.name}: no pick of {target} after its sense')
+            raise NoSource(f'{live.name}: no pick of {target} after its look')
         j = picks[0]
         b = Builder(out, live)
         for k in range(plan['k']):
@@ -357,25 +335,18 @@ def build(scenario, tapes_root, out):
 
 
 SCENARIOS = {
-    'sense_still_blocked': 'the first plan\'s sense alone at the start, its occluder in place',
-    'sense_missing_shadow': 'the same sense with a shadow no registry holds',
-    'sense_found_target': 'a live found_target sense, split off as a sense-only plan',
-    'sense_clear_but_empty': 'a live clear_but_empty sense, split off as a sense-only plan',
-    'sense_contains_nontarget': 'the found_target split, the outcome forced to contains_nontarget '
-                                '(the moved occluder as the detected body; executor stub)',
-    'sense_contains_unlocalizable': 'the found_target split, the outcome forced to contains_nontarget '
-                                    'with a body the render does not show (executor stub)',
     'empty_hand_place': 'the first plan with a place, the place entry raising EmptyHandError (stub)',
     'empty_hand_carry': 'the first plan with a move after a pick, the carry check reporting a loss (stub)',
-    'empty_hand_stack': 'stack0, the stack entry raising EmptyHandError (stub)',
+    'empty_hand_stack': 'stack0_look, the stack entry raising EmptyHandError (stub)',
     'integrity_replan': 'the first plan, a disturbed bystander after its first move (stub)',
     'knocked_off_table': 'the first plan, the goal object knocked off the table after its first move (stub)',
     'integrity_after_place': 'the first plan with a place that ended ok, a disturbed bystander '
                              'after that place (stub)',
-    'integrity_after_stack': 'stack0, a disturbed bystander after its stack (stub)',
-    'knocked_after_pick': 'the first plan with a sense and a pick that ended ok, the goal object '
-                          'knocked off the table after that pick, while holding (stub)',
-    'pick_giveup': 'a found_target plan, three failed picks of the target (stub), then no plan',
+    'integrity_after_stack': 'stack0_look, a disturbed bystander after its stack (stub)',
+    'knocked_after_pick': 'the first plan with a look into a hiding region and a pick that ended ok, '
+                          'the goal object knocked off the table after that pick, while holding (stub)',
+    'pick_giveup': 'a plan whose look found the target and went on, three failed picks of the target '
+                   '(stub), then no plan',
     'home_split': 'the last bridge plan split before its final move to q_home (at_home_ok)',
     'home_not_reached': 'the last bridge plan with every at-home readback off by 0.01 rad (stub)',
 }

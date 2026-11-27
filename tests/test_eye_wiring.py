@@ -7,7 +7,8 @@ launcher).  No episode.
    runs with it; the frame is read only after the switch in the same test.
 2. execution.py: every blocker census sits behind the switch.
 3. The bridge (case 5): the driver takes --eye and passes its value always,
-   by a plain statement after the switches literal; the policy declares no eye for G20
+   by a plain statement after the switches literal; the tabletop's parser has
+   the driver's choices and defaults; the policy declares no eye for G20
    with arm, as empty matrices.  On the gate itself: empty matrices let only
    the wrist at its FK pose through, while None would check nothing.
 4. A planner without a camera makes no placement_hides (case 4).
@@ -173,18 +174,22 @@ def test_the_driver_takes_eye_and_passes_its_value_always():
     (flag,) = [c for c in _calls(DRIVER, 'add_argument') if c.args
                and isinstance(c.args[0], ast.Constant) and c.args[0].value == '--eye']
     assert {k.arg: ast.literal_eval(k.value) for k in flag.keywords} == {
-        'choices': ('fixed', 'arm'), 'default': 'arm'}
+        'choices': ('arm',), 'default': 'arm'}
     # The paper's setup is the driver's default: with the arm camera go the
     # look from a boxel and interior regions on.
     defaults = {c.args[0].value: ast.literal_eval(next(k.value for k in c.keywords if k.arg == 'default'))
                 for c in _calls(DRIVER, 'add_argument') if c.args and isinstance(c.args[0], ast.Constant)
                 and c.args[0].value in ('--look', '--interior-regions')}
     assert defaults == {'--look': 'boxel', '--interior-regions': 'on'}
+    (look,) = [c for c in _calls(DRIVER, 'add_argument') if c.args
+               and isinstance(c.args[0], ast.Constant) and c.args[0].value == '--look']
+    assert ast.literal_eval(next(k.value for k in look.keywords if k.arg == 'choices')) == \
+        ('on', 'boxel', 'centred')
     (cfg,) = _calls(DRIVER, 'EpisodeConfig')
     (switches,) = [k.value for k in cfg.keywords if k.arg == 'switches']
     keys = [k.value for k in switches.keys if isinstance(k, ast.Constant)]
     spread = [ast.unparse(v) for k, v in zip(switches.keys, switches.values) if k is None]
-    assert not spread                                     # every switch always, 'off' and 'fixed' too
+    assert not spread                                     # every switch always, at its default too
     assert keys[-1] == 'look' and 'eye' not in keys
     assert ast.unparse(switches.values[-1]) == 'a.look'
     (record,) = _assigns(DRIVER, "cfg.switches['eye']")
@@ -193,6 +198,22 @@ def test_the_driver_takes_eye_and_passes_its_value_always():
     (cfg_stmt,) = [s for s in main_fn.body if isinstance(s, ast.Assign) and s.value is cfg]
     # the next statement of main() itself: under no if
     assert main_fn.body[main_fn.body.index(cfg_stmt) + 1] is record
+
+
+def test_the_pipeline_takes_the_drivers_look_and_eye():
+    """The tabletop's parser (pipeline_args.py) has the driver's choices and
+    defaults for the look, the camera and interior regions: a run with no
+    option is the paper's setup on both."""
+    tree = ast.parse((ROOT / 'pipeline_args.py').read_text(encoding='utf-8'))
+    got = {}
+    for c in _calls(tree, 'add_argument'):
+        if c.args and isinstance(c.args[0], ast.Constant) \
+                and c.args[0].value in ('--look', '--eye', '--interior-regions'):
+            kw = {k.arg: ast.literal_eval(k.value) for k in c.keywords if k.arg in ('choices', 'default')}
+            got[c.args[0].value] = (tuple(kw['choices']), kw['default'])
+    assert got == {'--look': (('on', 'boxel', 'centred'), 'boxel'),
+                   '--eye': (('arm',), 'arm'),
+                   '--interior-regions': (('off', 'on'), 'on')}
 
 
 def test_the_policy_declares_no_eye_for_g20_with_the_arm_camera():
@@ -280,8 +301,6 @@ def test_run_tampura_passes_the_arm_camera_to_the_driver():
     assert on.count('--eye') == 1
     assert on.replace(' --eye arm', '', 1) == off
     assert 'run_bridge_on_finddice.py' in on and '--look boxel --eye arm' in on
-    # No option: the driver's own defaults, the paper's setup.  The old mode by name.
+    # No option: the driver's own defaults, the paper's setup.
     bare = token.sub('', _dry(ROOT / 'run.ps1', 'tampura -Seed 5'))
     assert '--look' not in bare and '--eye' not in bare and '--interior-regions' not in bare
-    old = token.sub('', _dry(ROOT / 'run.ps1', 'tampura -Seed 5 -Look off -Eye fixed'))
-    assert old.replace(' --look off --eye fixed', '', 1) == bare

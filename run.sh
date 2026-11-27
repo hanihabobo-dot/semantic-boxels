@@ -17,6 +17,7 @@
 #   ./run.sh boxels --scene stack --goal stack --occluders 0
 #   ./run.sh boxels --squeeze 1       a pick squeeze in mm
 #   ./run.sh boxels --seed 2          the table seed checked first (every seed builds: the blocks are redrawn)
+#   ./run.sh boxels --look centred    the object-centred look instead of the look from a boxel
 #   ./run.sh tampura                  starts the paper's setup with no option (the look from a boxel, the
 #                                     arm camera, interior regions on)
 #   ./run.sh tampura --screenshots    also save the eye PNGs at every snapshot (debugging only)
@@ -101,7 +102,7 @@ case "$what" in
 esac
 
 seed_words=() draw_words=() extra=()
-headless=0 size=5 gen=0 scene=random-pairs goal=holding occluders=2 off=0
+headless=0 size=5 gen=0 scene=random-pairs goal=holding occluders=2
 look='' eye='' squeeze='' screenshots=0 music=0 sfx=0 voice=0 dry=0
 taking=''        # the list a bare word joins: seed or draw (as -Seed 118 102 does in run.ps1)
 # Seeds typed as bare words ahead of any pipeline flag (./run.sh tampura 118 102) are given
@@ -116,7 +117,6 @@ while [ $# -gt 0 ]; do
         -draw|--draw) need $# "$arg"; draw_words+=("$2"); taking=draw; shift 2; continue ;;
         -headless|--headless) headless=1 ;;
         -gen|--gen) gen=1 ;;
-        -off|--off) off=1 ;;
         -screenshots|--screenshots) screenshots=1 ;;
         -music|--music) music=1 ;;
         -sfx|--sfx) sfx=1 ;;
@@ -174,48 +174,28 @@ if [ "$what" = tampura ] && [ $gen = 1 ]; then
     fi
 fi
 
-# Every form of run boxels ("not just plain run all forms of run"): the look and the arm camera unless
-# named otherwise, and with the arm camera the paper's table: interior regions on, the targets hidden from
-# the arm camera's start view.
+# Every form of run boxels ("not just plain run all forms of run") names the paper's setup: the look from
+# a boxel unless --look names the other look, the arm camera, and the paper's table: interior regions on,
+# the targets hidden from the arm camera's start view.
 paper_table=0
-if [ "$what" = boxels ] && [ $off = 0 ]; then
+if [ "$what" = boxels ]; then
     [ -z "$look" ] && look=boxel
-    [ -z "$eye" ] && [ "$look" != off ] && eye=arm
-    [ "$eye" = arm ] && paper_table=1
+    [ -z "$eye" ] && eye=arm
+    paper_table=1
 fi
 sw=''
-[ $off = 1 ] && sw=' --m8 off --m9 off --m10 off --pick-aperture-from-pose off'
+# --look and --eye name the look and the camera; without them the run takes their
+# defaults, the paper's setup: the look from a boxel and the arm camera.
 case "$look" in
-    ''|off|boxel|centred|on) ;;
-    *) say "run: --look takes off, boxel, centred or on, not '$look'"; exit 2 ;;
+    ''|boxel|centred|on) ;;
+    *) say "run: --look takes boxel, centred or on, not '$look'"; exit 2 ;;
 esac
 [ -n "$look" ] && sw+=" --look $look"
 case "$eye" in
-    ''|fixed|arm) ;;
-    *) say "run: --eye takes fixed or arm, not '$eye'"; exit 2 ;;
+    ''|arm) ;;
+    *) say "run: --eye takes arm, not '$eye'"; exit 2 ;;
 esac
-# The driver's own defaults are the look from a boxel and the arm camera, so
-# tampura needs neither option for them.  Its --look off --eye fixed (both: the
-# arm camera has no sense action) is sense and observe with the fixed camera
-# (arm F's switches: interior regions stay on; the earlier defaults of run
-# tampura also need --args '--interior-regions off').  --off (without M8 to
-# M10) runs only there: the look needs M8, so until the old mode is removed
-# tampura refuses --off without --look off --eye fixed.
-if [ "$what" = tampura ]; then
-    if [ $off = 1 ] && { [ "$look" != off ] || [ "$eye" != fixed ]; }; then
-        say "run: --off needs --look off --eye fixed (run tampura starts the look, which needs M8)"; exit 2
-    fi
-    if [ "$eye" != fixed ] && [ "$look" = off ]; then
-        say "run: --look off needs --eye fixed (sense is the fixed camera's action)"; exit 2
-    fi
-    [ -n "$eye" ] && sw+=" --eye $eye"
-elif [ "$eye" = arm ]; then
-    if [ -z "$look" ] || [ "$look" = off ]; then
-        say "run: --eye arm needs --look boxel or --look centred (sense is the fixed camera's action)"
-        exit 2
-    fi
-    sw+=' --eye arm'
-fi
+[ -n "$eye" ] && sw+=" --eye $eye"
 [ $paper_table = 1 ] && sw+=' --interior-regions on --hide-from arm'
 if [ -n "$squeeze" ]; then
     [[ "$squeeze" =~ ^[0-9]+([.][0-9]+)?$ ]] || { say "run: --squeeze takes millimetres (1 or 0.5), not '$squeeze'"; exit 2; }

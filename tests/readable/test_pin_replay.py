@@ -28,7 +28,7 @@ under the pipeline lock and through the health gate (PLAN rule 17):
     READABLE_TAPES=<tapes> READABLE_GOLDEN=<folder> PYTHONHASHSEED=0 \\
         flock /root/sb_pipeline.lock /root/armO-venvA/bin/python -m pytest -q tests/readable/test_pin_replay.py
 
-READABLE_EPISODE_ONLY=p47_replay_rp0,p30_planner_failed limits the fresh
+READABLE_EPISODE_ONLY=p47_replay_rp0_look,p30_planner_failed limits the fresh
 generation.  The unit tests at the top need neither folder, start no
 physics client and import no pipeline module (they run on Windows too).
 """
@@ -75,37 +75,26 @@ executor_stubs = _load('readable_executor_stubs', HERE / 'executor_stubs.py')
 planted = _load('readable_planted_changes', REPO / 'tools' / 'readable' / 'planted_changes.py')
 
 # REVIEW_PHASE0 B3: the branch each scripted tape must reach (PLAN 5.2 row
-# 47, 24.3 (b)): ledger step_end statuses and sense reasons it must hold,
+# 47, 24.3 (b)): ledger step_end statuses and look results it must hold,
 # and the episode's exit reason (None: success).
 SCRIPTED_EXPECT = {
-    'sense_still_blocked': {'sense': ['sense_still_blocked'], 'ends': ['sense_outcome'],
-                            'exit': 'planner_failed'},
-    'sense_missing_shadow': {'sense': ['sense_missing_shadow'], 'ends': ['sense_outcome'],
-                             'exit': 'planner_failed'},
-    'sense_found_target': {'sense': ['sense_found_target'], 'ends': [], 'exit': 'planner_failed'},
-    'sense_clear_but_empty': {'sense': ['sense_clear_but_empty'], 'ends': ['sense_outcome'],
-                              'exit': 'planner_failed'},
-    'sense_contains_nontarget': {'sense': ['sense_contains_nontarget'], 'ends': ['sense_outcome'],
-                                 'exit': 'planner_failed'},
-    'sense_contains_unlocalizable': {'sense': ['sense_contains_unlocalizable'],
-                                     'ends': ['sense_outcome'], 'exit': 'planner_failed'},
-    'empty_hand_place': {'sense': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'empty_hand_carry': {'sense': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'empty_hand_stack': {'sense': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'integrity_replan': {'sense': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed'},
-    'knocked_off_table': {'sense': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table'},
-    'integrity_after_place': {'sense': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed',
+    'empty_hand_place': {'look': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
+    'empty_hand_carry': {'look': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
+    'empty_hand_stack': {'look': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
+    'integrity_replan': {'look': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed'},
+    'knocked_off_table': {'look': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table'},
+    'integrity_after_place': {'look': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed',
                               'site': ('integrity_replan', 'place')},
-    # the stack is stack0's last action: on_relations holds the goal before
-    # the integrity check, so the break ends the loop as a success
-    'integrity_after_stack': {'sense': [], 'ends': ['integrity_replan'], 'exit': None,
+    # the stack is stack0_look's last action: on_relations holds the goal
+    # before the integrity check, so the break ends the loop as a success
+    'integrity_after_stack': {'look': [], 'ends': ['integrity_replan'], 'exit': None,
                               'site': ('integrity_replan', 'stack')},
-    'knocked_after_pick': {'sense': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table',
+    'knocked_after_pick': {'look': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table',
                            'site': ('integrity_replan', 'pick')},
-    'pick_giveup': {'sense': ['sense_found_target'], 'ends': ['pick_failure'] * 3,
+    'pick_giveup': {'look': [scripted_tapes.LOOK_OK], 'ends': ['pick_failure'] * 3,
                     'exit': 'pick_giveup'},
-    'home_split': {'sense': [], 'ends': [], 'exit': None},
-    'home_not_reached': {'sense': [], 'ends': ['home_not_reached'], 'exit': 'home_not_reached'},
+    'home_split': {'look': [], 'ends': [], 'exit': None},
+    'home_not_reached': {'look': [], 'ends': ['home_not_reached'], 'exit': 'home_not_reached'},
 }
 
 # PLAN 24.3 (a): differences between a replay's step/step_end rows and the
@@ -410,20 +399,15 @@ def test_console_masks_times_only():
 def test_group_episode_registers_pins_30_34_46_47():
     ids = list(po.GROUPS['episode'])
     assert [i for i in ids if i.startswith('p30_')] == ['p30_planner_failed', 'p30_binding_death']
-    assert [i for i in ids if i.startswith('p34_')] == [f'p34_start_rp{s}' for s in range(5)] + [
-        'p34_start_rp0_look']
-    assert [i for i in ids if i.startswith('p46_')] == [f'p46_bridge_start_s{s}' for s in (0, 1, 5, 100)] + [
-        'p46_bridge_start_r140', 'p46_bridge_start_f140']
-    arms = rec.ARM_R_EPISODES + rec.ARM_F_EPISODES
-    assert [i for i in ids if i.startswith('p47_replay_')] == [
-        f'p47_replay_{e}' for e in rec.PIN47_EPISODES + arms]
+    assert [i for i in ids if i.startswith('p34_')] == ['p34_start_rp0_look']
+    assert [i for i in ids if i.startswith('p46_')] == ['p46_bridge_start_r140']
+    arms = rec.ARM_R_EPISODES
+    assert [i for i in ids if i.startswith('p47_replay_')] == [f'p47_replay_{e}' for e in arms]
     assert [i for i in ids if i.startswith('p47_scripted_')] == [
         f'p47_scripted_{s}' for s in scripted_tapes.SCENARIOS]
     assert sorted(SCRIPTED_EXPECT) == sorted(scripted_tapes.SCENARIOS)
     for pid in ids:
-        if pid.startswith('p46_') or pid in ('p47_replay_br0', 'p47_replay_br5',
-                                             'p47_scripted_home_split',
-                                             'p47_scripted_home_not_reached') or (
+        if pid.startswith('p46_') or pid in ('p47_scripted_home_split', 'p47_scripted_home_not_reached') or (
                 pid[len('p47_replay_'):] in arms and not pid.endswith('_look')):
             assert 'needs the bridge venv' in po.GROUPS['episode'][pid].about
 
@@ -470,11 +454,10 @@ def _fake_live(root, name, plans, steps):
                 if st is None:
                     continue
                 ledger.append({'kind': 'step', 'plan': k + 1, 'step': i + 1, 'action': a[0]})
-                if a[0] == 'sense':
-                    ledger.append({'kind': 'sense_result', 'plan': k + 1, 'step': i + 1, 'reason': st})
+                if a[0] == 'look':
+                    ledger.append({'kind': 'look_result', 'plan': k + 1, 'step': i + 1, 'reason': st})
                 ledger.append({'kind': 'step_end', 'plan': k + 1, 'step': i + 1,
-                               'status': 'sense_outcome' if a[0] == 'sense' and st != 'sense_found_target'
-                               else 'ok'})
+                               'status': 'look_outcome' if a[0] == 'look' and st != 'look_ok' else 'ok'})
     (d / 'norm' / 'ledger.json').write_text(json.dumps(ledger), encoding='utf-8')
 
 
@@ -484,41 +467,35 @@ def _rows(tape):
 
 def test_scripted_tape_rules(tmp_path):
     root = tmp_path / 'tapes'
+    # call 0: a look into shadow_of_red that did not find orange; call 1: a
+    # pose look of green (?h = ?o, not a look into a hiding region), then a
+    # look into shadow_of_green that found orange and went on
     rp = [[('move', 'q0', 'q1', 'red', 'T'), ('pick', 'red', 'red', 'G', 'q1'),
            ('move', 'q1', 'q2', 'free_1', 'T'), ('place', 'red', 'free_1', 'G', 'q2'),
-           ('move', 'q2', 'q3', 'shadow_of_red', 'T'), ('sense', 'orange', 'shadow_of_red', 'q3'),
+           ('move', 'q2', 'q3', 'v3', 'T'), ('look', 'orange', 'shadow_of_red', 'v3', 'q3'),
            ('pick', 'orange', 'shadow_of_red', 'G', 'q3')],
-          [('move', 'q3', 'q4', 'green', 'T'), ('pick', 'green', 'green', 'G', 'q4'),
-           ('move', 'q4', 'q5', 'shadow_of_green', 'T'), ('sense', 'orange', 'shadow_of_green', 'q5'),
-           ('pick', 'orange', 'shadow_of_green', 'G', 'q5')]]
-    _fake_live(root, 'rp0', rp, {(0, i): 'ok' for i in range(5)} | {(0, 5): 'sense_clear_but_empty',
-                                                                   (1, 3): 'sense_found_target'})
-    # still blocked: the first plan's sense alone, then no plan
-    info = scripted_tapes.build('sense_still_blocked', root, tmp_path / 't1')
-    rows = _rows(tmp_path / 't1')
-    assert info['episode'] == 'rp0' and [r.get('actions') for r in rows] == [[5], None]
-    assert rows[1]['no_plan'] and rows[0]['facts'] is None
-    # missing shadow: the same sense, its shadow replaced
-    scripted_tapes.build('sense_missing_shadow', root, tmp_path / 't2')
-    assert _rows(tmp_path / 't2')[0]['replace_args'] == {'0': {'1': scripted_tapes.NO_SHADOW}}
-    # found target: live call 0 as it is, call 1 split before its sense
-    scripted_tapes.build('sense_found_target', root, tmp_path / 't3')
-    rows = _rows(tmp_path / 't3')
-    assert rows[0]['facts'] == ['(f0)'] and rows[0].get('actions') is None   # a live call
-    assert [r.get('actions') for r in rows[1:]] == [[0, 1, 2], [3], None]
-    assert rows[1]['stream_ints_after'] == {'_c': 1} and rows[2]['stream_ints_after'] is None
-    assert (tmp_path / 't3' / 'rng_0001.pkl').exists() and not (tmp_path / 't3' / 'rng_0002.pkl').exists()
-    # clear but empty: the split in call 0
-    scripted_tapes.build('sense_clear_but_empty', root, tmp_path / 't4')
-    assert [r.get('actions') for r in _rows(tmp_path / 't4')] == [[0, 1, 2, 3, 4], [5], None]
-    # contains_nontarget: the found split with the stub on the moved occluder
-    info = scripted_tapes.build('sense_contains_nontarget', root, tmp_path / 't5')
-    assert info['stubs'] == {'stubs': [{'name': 'sense_outcome', 'outcome': 'contains_nontarget',
-                                        'body': 'green'}]}
-    # pick give-up: up to the pick, the pick alone twice, no plan
+          [('look', 'green', 'green', 'v3', 'q3'), ('move', 'q3', 'q4', 'green', 'T'),
+           ('pick', 'green', 'green', 'G', 'q4'), ('move', 'q4', 'q5', 'v5', 'T'),
+           ('look', 'orange', 'shadow_of_green', 'v5', 'q5'), ('pick', 'orange', 'shadow_of_green', 'G', 'q5')]]
+    name = scripted_tapes.BOXELS[0]
+    _fake_live(root, name, rp, {(0, i): 'ok' for i in range(5)} | {(0, 5): 'look_not_found', (1, 0): 'look_ok',
+                                                                  (1, 4): 'look_ok'})
+    # pick give-up: live call 0, call 1 up to the pick after its look into a
+    # hiding region (not the pick after the pose look), the pick alone twice,
+    # no plan
     info = scripted_tapes.build('pick_giveup', root, tmp_path / 't6')
-    assert [r.get('actions') for r in _rows(tmp_path / 't6')][1:] == [[0, 1, 2, 3, 4], [4], [4], None]
+    rows = _rows(tmp_path / 't6')
+    assert info['episode'] == name and rows[0]['facts'] == ['(f0)'] and rows[0].get('actions') is None
+    assert [r.get('actions') for r in rows][1:] == [[0, 1, 2, 3, 4, 5], [5], [5], None]
+    assert rows[1]['stream_ints_after'] == {'_c': 1} and rows[2]['stream_ints_after'] is None
+    assert (tmp_path / 't6' / 'rng_0001.pkl').exists() and not (tmp_path / 't6' / 'rng_0002.pkl').exists()
     assert info['stubs']['stubs'][0] == {'name': 'pick_fail', 'object': 'orange'}
+    # knocked off the table: live call 0, the object of its first look into a
+    # hiding region knocked off
+    info = scripted_tapes.build('knocked_off_table', root, tmp_path / 't5')
+    assert [r.get('source_call') for r in _rows(tmp_path / 't5')] == [0]
+    assert info['stubs'] == {'stubs': [{'name': 'integrity_event', 'kind': 'knocked_off_table',
+                                        'object': 'orange'}]}
     # integrity after the first place that ended ok, and knocked after a pick
     info = scripted_tapes.build('integrity_after_place', root, tmp_path / 't8')
     assert [r.get('no_plan') for r in _rows(tmp_path / 't8')] == [None, True]
@@ -531,9 +508,9 @@ def test_scripted_tape_rules(tmp_path):
     # a rule with no source in the set errors with its name
     with pytest.raises(scripted_tapes.NoSource, match='q_home'):
         scripted_tapes.build('home_split', root, tmp_path / 't7')
-    with pytest.raises(scripted_tapes.NoSource, match='stack0'):
+    with pytest.raises(scripted_tapes.NoSource, match='stack0_look'):
         scripted_tapes.build('integrity_after_stack', root, tmp_path / 't10')
-    _fake_live(root, 'stack0', [[('move', 'q0', 'q1', 'red', 'T'), ('pick', 'red', 'red', 'G', 'q1'),
+    _fake_live(root, scripted_tapes.STACK, [[('move', 'q0', 'q1', 'red', 'T'), ('pick', 'red', 'red', 'G', 'q1'),
                                  ('move', 'q1', 'q2', 'blue', 'T'), ('stack', 'red', 'blue', 'G', 'q2')]],
                {(0, i): 'ok' for i in range(4)})
     info = scripted_tapes.build('integrity_after_stack', root, tmp_path / 't10')
@@ -542,10 +519,10 @@ def test_scripted_tape_rules(tmp_path):
 
 def test_home_split_rule(tmp_path):
     root = tmp_path / 'tapes'
-    br = [[('move', 'q_home', 'look', 'v', 'T'), ('observe', 'cup', 'look')],
+    br = [[('move', 'q_home', 'look', 'v', 'T'), ('look', 'dice', 'shadow_of_cup', 'v', 'look')],
           [('move', 'look', 'q_kin_dice', 'dice', 'T'), ('pick', 'dice', 'dice', 'G', 'q_kin_dice'),
            ('move', 'q_kin_dice', 'cfg:q_home', 'view__q_home', 'T')]]
-    _fake_live(root, 'br0', br, {})
+    _fake_live(root, scripted_tapes.BRIDGE[0], br, {})
     scripted_tapes.build('home_split', root, tmp_path / 't')
     rows = _rows(tmp_path / 't')
     assert [r.get('actions') for r in rows] == [None, [0, 1], [2], None]
@@ -755,11 +732,11 @@ def test_scripted_tape_reaches_its_branch(fresh, pin_id):
     assert status == 'ok', f'{pin_id} did not run: {status}\n{text}'
     want = SCRIPTED_EXPECT[pin_id[len('p47_scripted_'):]]
     ledger = json.loads((fresh / pin_id / 'ledger.json').read_text(encoding='utf-8'))
-    senses = [r['reason'] for r in ledger if r.get('kind') == 'sense_result']
+    looks = [r['reason'] for r in ledger if r.get('kind') == 'look_result']
     ends = [r['status'] for r in ledger if r.get('kind') == 'step_end' and r['status'] not in
             ('ok', 'observe_ok')]
-    for s in want['sense']:
-        assert s in senses, f'{pin_id}: no sense with outcome {s} (senses {senses})'
+    for s in want['look']:
+        assert s in looks, f'{pin_id}: no look with result {s} (looks {looks})'
     for e in set(want['ends']):
         assert ends.count(e) >= want['ends'].count(e), f'{pin_id}: step ends {ends}, want {want["ends"]}'
     if 'site' in want:

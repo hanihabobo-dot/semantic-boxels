@@ -5,6 +5,12 @@ and the ledger reader green.  Kept as the regression test for B4 to B6.
 It also times is_config_collision_free on the plan twin with and without
 the hooks, and reports main()'s plan() times.  Our scene only (B3's
 random-pairs seed), so nothing is fitted to their layouts.
+
+main() runs the paper's setup (the look with M8 on, the arm camera, interior
+regions on; test_b3_parameterisation.PAPERS_SETUP), and the gates are
+declared as policy.make_execute_fn declares them under --eye arm: no fixed
+eye (empty matrices), the wrist camera of the executing robot and of the
+plan twin's robot, and the look domain as the domain the planner loads.
 """
 import importlib.util
 import json
@@ -17,11 +23,12 @@ from acting import robot_utils
 from console import telemetry
 import test_full_pipeline as tfp
 from world import world_eye
-from console.run_logger import RunLogger, parse_pipeline_args
+from console.run_logger import RunLogger
+from planning import look_domain
 from tampura_bridge import gate_hooks
 from tampura_bridge.env_adapter import PoselessObjectInfo, TampuraWorldEnv
 from tampura_bridge.tests.test_b3_parameterisation import (  # noqa: F401
-    SEED, AdoptedEnv, world)
+    SEED, AdoptedEnv, pipeline_args, world)
 
 REPO = gate_hooks.REPO
 _spec = importlib.util.spec_from_file_location(
@@ -82,13 +89,9 @@ def test_gated_goal_at_home_episode(world, tmp_path, monkeypatch):
     monkeypatch.setattr(tfp, 'arm_joint_positions', readback)
 
     t_plain = _time_collision_checks(env)
-    tfp.args = parse_pipeline_args(['--no-gui', '--scene', 'random-pairs',
-                                    '--seed', str(SEED), '--goal', 'holding',
-                                    '--log-level', 'quiet',
-                                    # D7's tests assume the first move to
-                                    # q_home is the post-pick one; M8 adds
-                                    # sense moves there (BF#34).
-                                    '--m8', 'off'])
+    # The first move to q_home is the post-pick one (B3's _run_main says why
+    # under the look).
+    tfp.args = pipeline_args()
     logger = RunLogger(verbosity='quiet', log_dir=str(tmp_path / 'logs'))
 
     def has_object_boxel(body):
@@ -96,22 +99,30 @@ def test_gated_goal_at_home_episode(world, tmp_path, monkeypatch):
         return (reg is not None and body in names
                 and reg.get_boxel(names[body]) is not None)
 
-    view, proj = env._view_and_projection_matrices()
+    # The domain main() loads with the look and M8 on, the same path for
+    # main() and G10's runtime pin (as policy.make_execute_fn passes it).
+    domain_file = look_domain.domain_file('boxel', True)
     try:
+        # G20 under --eye arm (policy.make_execute_fn): empty matrices match
+        # no render, so only the wrist cameras at their FK pose pass, the
+        # executing robot's and the plan twin's.
         gate_hooks.install(gate_hooks.GateConfig(
             executing_client=env.client_id, robot_id=robot,
             arm_joints=tuple(robot_utils.robot_model().arm_joints),
             task_body_ids=task, has_object_boxel=has_object_boxel,
-            camera_view=tuple(view), camera_proj=tuple(proj),
+            camera_view=(), camera_proj=(),
+            wrist_robots={env.client_id: robot},
             mission_goal=('and', ('holding', shown), ('at_config', 'q_home')),
-            target_symbol=shown))
+            target_symbol=shown, domain_file=domain_file))
         gate_hooks.set_phase('main')
+        gate_hooks.declare_wrist_robot(env.plan_client_id, env.plan_robot_id)
         t_gated = _time_collision_checks(env)
         t0 = time.perf_counter()
         out = tfp.main(gui=False, run_logger=logger, goal_kind='holding',
                        draw_boxel_overlays=False, env=env, target_name=shown,
                        oracle_phases=False, gui_hold_s=0, goal_at_home=True,
-                       held_cargo_resolve=True, home_hold_step_cap=2400)
+                       held_cargo_resolve=True, home_hold_step_cap=2400,
+                       domain_file=domain_file)
         t_main = time.perf_counter() - t0
         gate_hooks.set_phase('post')
         record = gate_hooks.gate_record()

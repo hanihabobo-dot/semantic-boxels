@@ -79,9 +79,9 @@ def _harness_cmd(tmp_path, seed, o_args):
     return json.loads(p.stdout.strip().splitlines()[-1])
 
 
-@pytest.mark.parametrize('name, arm', [('f140', 'F'), ('r141', 'R'), ('f293', 'F')])
+@pytest.mark.parametrize('name, arm', [('r141', 'R')])
 def test_config_entry_is_the_harness_command_then_the_declared_string(tmp_path, name, arm):
-    """SPEC D2: an F or R entry starts the driver with what the harness's
+    """SPEC D2: an R entry starts the driver with what the harness's
     run_episode starts for arm O with the declared string as P4_O_ARGS, plus
     --log-level normal and nothing else.  Catches a flag, value or order the
     tool would type or read wrongly, and a declared string not passed
@@ -93,20 +93,18 @@ def test_config_entry_is_the_harness_command_then_the_declared_string(tmp_path, 
     assert want[:2] == ['<python>', os.path.join('<SNAP>', 'tampura_bridge', 'run_bridge_on_finddice.py')]
     save = want[want.index('--save-dir') + 1]
     got = [save if x == '<SAVE>' else x for x in spec['argv']]
-    old_mode = rec.OLD_MODE_F if arm == 'F' else []
-    assert got == want[2:] + ['--log-level', 'normal'] + old_mode
+    assert got == want[2:] + ['--log-level', 'normal']
     assert spec['kind'] == 'bridge' and spec['gen'] is True and spec['config'] == arm
     assert spec['m7'] == 'default' and '--m7' not in spec['argv']
-    tail = 2 + len(old_mode)
-    assert got[-tail - len(shlex.split(declared['value'])):-tail] == shlex.split(declared['value'])
+    assert got[-2 - len(shlex.split(declared['value'])):-2] == shlex.split(declared['value'])
 
 
 def test_declared_strings_of_wave_2_are_read_by_text():
-    """The F and R strings as the declaration states them (by text, its
-    blob hash beside them).  The expected values are the declaration's own
-    words, read here as the line that names the arm."""
+    """The R string as the declaration states it (by text, its blob hash
+    beside it).  The expected value is the declaration's own words, read
+    here as the line that names the arm."""
     text = rec.DECLARATION.read_text(encoding='utf-8')
-    for arm, words in (('F', 'fixed camera'), ('R', 'robot camera only')):
+    for arm, words in (('R', 'robot camera only'),):
         d = rec.declared_string(arm)
         line = text.replace('\r\n', '\n').split('\n')[d['line'] - 1]
         assert line == d['text'] and line.startswith(f'- {arm}, ours, {words}: P4_ARMS=O, P4_O_ARGS=')
@@ -162,93 +160,103 @@ def test_harness_command_of_another_shape_is_refused(tmp_path):
 
 def test_twin_puts_m7_off_after_the_command_before_the_departures():
     """SPEC D2 and D3: a twin is its entry with --m7 off after the command it
-    reproduces (for F after the declared string), before --log-level
-    normal; the D entries' twins the same way."""
-    for base in ('f204', 'r140', 'rp0', 'br0'):
+    reproduces (for R after the declared string), before --log-level
+    normal; the tabletop entries' twins the same way."""
+    for base in ('r140', 'rp0_look'):
         on, off = rec.entry(base), rec.entry(base + rec.TWIN_SUFFIX)
         i = on['argv'].index('--log-level')
         assert off['argv'] == on['argv'][:i] + ['--m7', 'off'] + on['argv'][i:]
         assert (off['m7'], off['twin_of'], on['m7']) == ('off', base, 'default')
-    assert rec.entry('f204_m7off')['argv'][-10:] == ['--interior-regions', 'on', '--m7', 'off',
-                                                    '--log-level', 'normal'] + rec.OLD_MODE_F
     with pytest.raises(rec.EntryError):
-        rec.entry('f204_m7off_m7off')
+        rec.entry('r140_m7off_m7off')
 
 
-def test_old_mode_entries_name_the_old_mode():
-    """The driver starts the paper's setup with no option, so every bridge
-    entry recorded in the old mode names it (its tape holds that mode): D all
-    three switches, F the look and the camera after its declared
-    --interior-regions on; an R entry adds nothing."""
-    assert rec.OLD_MODE_D == ['--look', 'off', '--eye', 'fixed', '--interior-regions', 'off']
-    for name in ('br0', 'br5', 'br100'):
-        assert rec.entry(name)['argv'][-8:] == ['--log-level', 'normal'] + rec.OLD_MODE_D
-    assert rec.entry('f140')['argv'][-6:] == ['--log-level', 'normal', '--look', 'off', '--eye', 'fixed']
+def test_r_entries_name_the_papers_setup_through_the_declared_string():
+    """The driver's defaults are the paper's setup, and an R entry's
+    declared string names the look, the camera and interior regions itself:
+    the entry adds nothing after --log-level normal."""
     r = rec.entry('r140')['argv']
     assert r[-2:] == ['--log-level', 'normal'] and r.count('--look') == 1 and 'off' not in r[r.index('--look') + 1]
 
 
 def test_tabletop_look_entry_is_run_boxels_look_boxel_eye_arm():
-    """PLAN 5.8's tabletop start in R: rp<seed> with run.ps1's -Look boxel
-    -Eye arm words after the launcher's command (run.ps1:129, 138), before
-    the recorder's own additions; no --interior-regions (run.ps1 has no
-    switch for it).  Catches the words in another place or missing."""
+    """PLAN 5.8's tabletop start in R: a TABLETOP base with run.ps1's -Look
+    boxel -Eye arm words after the launcher's command, before the
+    recorder's own additions, then --interior-regions off, the value the
+    three tapes were recorded with (run.ps1 has no switch for it; the
+    parser's default is on).  Catches the words in another place or
+    missing."""
     ps1 = (REPO / 'run.ps1').read_text(encoding='utf-8')
     assert 'if ($Look) { $sw += " --look $Look" }' in ps1 and "$sw += ' --eye arm'" in ps1
-    for s in range(5):
-        e = rec.entry(f'rp{s}_look')
-        base = rec.EPISODES[f'rp{s}']['argv']
+    assert rec.TABLETOP_AS_RECORDED == ['--interior-regions', 'off']
+    assert sorted(rec.TABLETOP) == ['rp0', 'rp1o3', 'stack0']
+    assert [e for e in rec.ARM_R_EPISODES if e.endswith(rec.LOOK_SUFFIX)] == [
+        'rp0_look', 'rp1o3_look', 'stack0_look']
+    for b in rec.TABLETOP:
+        e = rec.entry(f'{b}_look')
+        base = rec.TABLETOP[b]
         i = base.index('--log-level')
-        assert e['argv'] == base[:i] + ['--look', 'boxel', '--eye', 'arm'] + base[i:]
-        assert (e['config'], e['kind'], e['tabletop_of']) == ('R', 'boxels', f'rp{s}')
-        assert '--interior-regions' not in e['argv']
-    with pytest.raises(rec.EntryError):
-        rec.entry('br0_look')                # the bridge is not run boxels
+        assert e['argv'] == base[:i] + ['--look', 'boxel', '--eye', 'arm'] + base[i:] + [
+            '--interior-regions', 'off']
+        assert (e['config'], e['kind'], e['tabletop_of']) == ('R', 'boxels', b)
+        assert e['argv'].count('--interior-regions') == 1
+    for bad in ('r140_look', 'rp1_look', 'rp0', 'stack0'):
+        with pytest.raises(rec.EntryError):
+            rec.entry(bad)                   # the bridge is not run boxels; a base is not an entry
+
+
+def test_tabletop_entries_parse_to_the_values_they_were_recorded_with():
+    """The three tabletop tapes were recorded with --look boxel --eye arm and
+    interior regions off (the default then).  Their argv parses to exactly
+    these values under the parser of today, whose default is on."""
+    sys.path.insert(0, str(REPO))
+    try:
+        import pipeline_args
+    finally:
+        sys.path.remove(str(REPO))
+    for name in ('rp0_look', 'rp1o3_look', 'stack0_look'):
+        a = pipeline_args.parse_pipeline_args(rec.entry(name)['argv'])
+        assert (a.look, a.eye, a.interior_regions, a.m7) == ('boxel', 'arm', 'off', 'on'), name
 
 
 def test_tabletop_entry_notes_name_headless_and_the_recorder_s_words():
-    """SPEC D18 (1): rp<seed>_look is, apart from the recorder's own words,
+    """SPEC D18 (1): <base>_look is, apart from the recorder's own words,
     what run boxels -Look boxel -Eye arm builds (pin 32's line for seed 0).
-    The D entries start run boxels -Headless, whose --no-gui (run.ps1:214)
-    is one of those words; the NOTES name -Headless and every word the
-    recorder adds.  The flags' order is read from run.ps1's command line.
-    Catches a line that names the launcher without -Headless or leaves a
-    word out."""
+    The tabletop entries start run boxels -Headless, whose --no-gui is one
+    of those words; the NOTES name -Headless and every word the recorder
+    adds, --interior-regions off among them.  The flags' order is read from
+    run.ps1's command line.  Catches a line that names the launcher without
+    -Headless or leaves a word out."""
     ps1 = (REPO / 'run.ps1').read_text(encoding='utf-8')
     assert f"$nogui = if ($Headless) {{ ' {rec.HEADLESS_WORD}' }} else {{ '' }}" in ps1
     found = re.findall(r'\$mine = "test_full_pipeline\.py\$nogui((?: --[a-z-]+ \$\w+)+)"', ps1)
     assert len(found) == 1
     flags = re.findall(r'(--[a-z-]+) \$\w+', found[0])
-    for s in range(5):
-        name = f'rp{s}_look'
+    for name in ('rp0_look', 'rp1o3_look'):  # random-pairs: run boxels' flags (stack0 names another scene)
         argv = rec.entry(name)['argv']
         i = argv.index('--log-level')
         words = [x for x in argv[:i] if x == rec.HEADLESS_WORD] + argv[i:]
-        assert words == [rec.HEADLESS_WORD, '--log-level', 'normal', '--no-telemetry']
+        assert words == [rec.HEADLESS_WORD, '--log-level', 'normal', '--no-telemetry', '--interior-regions', 'off']
         rest = [x for x in argv[:i] if x != rec.HEADLESS_WORD]
         assert rest[:-4][0::2] == flags and rest[-4:] == rec.LOOK_ARGV
+    for name in ('rp0_look', 'rp1o3_look', 'stack0_look'):
+        argv = rec.entry(name)['argv']
+        i = argv.index('--log-level')
+        words = [x for x in argv[:i] if x == rec.HEADLESS_WORD] + argv[i:]
         line = rec.entry_notes(name)[1]
         for word in ('run boxels -Headless -Look boxel -Eye arm starts it', f"own words {' '.join(words)} (",
                      f"{rec.HEADLESS_WORD} is -Headless's", 'what run boxels -Look boxel -Eye arm builds',
-                     'pin 32 holds for seed 0', 'no --interior-regions'):
+                     'pin 32 holds for seed 0', '--interior-regions off is the value the tape was recorded with'):
             assert word in line, (name, word)
 
 
-def test_d_entries_are_unchanged():
-    """The D entries keep their argv (the episode pins' first NOTES line)."""
-    for name, spec in rec.EPISODES.items():
-        e = rec.entry(name)
-        assert e['argv'] == spec['argv'] and e['kind'] == spec['kind'] and e['config'] == 'D'
-        assert rec.entry_notes(name) == [f'episode {name}: {spec["kind"]}, argv {spec["argv"]}']
-
-
 def test_config_entry_notes_name_the_sources_and_the_twin_only_as_d3_may_ask():
-    """The NOTES of an F or R entry (SPEC D2): the declaration's file, line
-    and blob, the harness's file, BOXEL_EYE_IMAGES and P4_SHOTS; the m7 line
+    """The NOTES of an R entry (SPEC D2): the declaration's file, line and
+    blob, the harness's file, BOXEL_EYE_IMAGES and P4_SHOTS; the m7 line
     names the --m7 off twin as one D3's rule may ask for when the tape is
     stored, not as one that exists; a twin's line says whose twin it is.
     Catches a line that names a twin whether or not one is recorded."""
-    for name, arm in (('f140', 'F'), ('r141', 'R')):
+    for name, arm in (('r141', 'R'),):
         notes = rec.entry_notes(name)
         d = rec.declared_string(arm)
         text = '\n'.join(notes)
@@ -258,12 +266,12 @@ def test_config_entry_notes_name_the_sources_and_the_twin_only_as_d3_may_ask():
         m7 = [ln for ln in notes if ln.startswith('m7: ')]
         assert len(m7) == 1 and m7[0].startswith("m7: no --m7, the trunk's default (on)")
         assert f"twin, if D3's rule asks for one when the tape is stored (STORED.json twin), is {name}_m7off" in m7[0]
-    off = [ln for ln in rec.entry_notes('f140_m7off') if ln.startswith('m7: ')]
-    assert len(off) == 1 and off[0].startswith('m7: the --m7 off twin of f140 (SPEC D3)')
+    off = [ln for ln in rec.entry_notes('r141_m7off') if ln.startswith('m7: ')]
+    assert len(off) == 1 and off[0].startswith('m7: the --m7 off twin of r141 (SPEC D3)')
 
 
 def test_unknown_names_are_refused():
-    for bad in ('f0140', 'f99', 'x1', 'f', 'r140x', ''):
+    for bad in ('f0140', 'f99', 'x1', 'f', 'r140x', '', 'f140', 'br0', 'rp0'):
         with pytest.raises(rec.EntryError):
             rec.entry(bad)
 
@@ -271,7 +279,7 @@ def test_unknown_names_are_refused():
 def test_parent_refuses_positional_argv(capsys):
     """SPEC D2: the parent never drops argv silently."""
     with pytest.raises(SystemExit) as ex:
-        rec.main(['--episode', 'rp0', '--mode', 'record', '--run-dir', 'x', '--', '--seed', '3'])
+        rec.main(['--episode', 'rp0_look', '--mode', 'record', '--run-dir', 'x', '--', '--seed', '3'])
     assert ex.value.code == 2
     assert "positional arguments ['--seed', '3'] are not passed" in capsys.readouterr().err
 
@@ -318,7 +326,7 @@ def test_planted_copy_is_read_where_run_episode_runs_and_refused_when_not_there(
     copy.write_text('# a planted copy\n', encoding='utf-8')
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(rec.TFP_COPY_VAR, 'plants/test_full_pipeline.py')
-    res = rec.run_episode('rp0', 'record', tmp_path / 'run', log=quiet)
+    res = rec.run_episode('rp0_look', 'record', tmp_path / 'run', log=quiet)
     assert cmds[0][cmds[0].index('--tfp-copy') + 1] == str(copy.resolve()) == res['tfp_copy']
     assert json.loads((tmp_path / 'run' / 'RESULT.json').read_text(encoding='utf-8'))['tfp_copy'] == str(copy.resolve())
     work = tmp_path / 'work'                 # a pin child's working directory
@@ -327,14 +335,14 @@ def test_planted_copy_is_read_where_run_episode_runs_and_refused_when_not_there(
     (tmp_path / 'run2').mkdir()
     (tmp_path / 'run2' / 'kept.txt').write_text('x', encoding='utf-8')
     with pytest.raises(rec.TfpCopyError, match='is not a file here') as ex:
-        rec.run_episode('rp0', 'record', tmp_path / 'run2', log=quiet)
+        rec.run_episode('rp0_look', 'record', tmp_path / 'run2', log=quiet)
     assert str(work / 'plants' / 'test_full_pipeline.py') in str(ex.value)
     assert len(cmds) == 1 and (tmp_path / 'run2' / 'kept.txt').exists()
     with pytest.raises(rec.TfpCopyError, match='is not a file here'):
-        rec.main(['--episode', 'rp0', '--mode', 'record', '--run-dir', str(tmp_path / 'run3')])
+        rec.main(['--episode', 'rp0_look', '--mode', 'record', '--run-dir', str(tmp_path / 'run3')])
     assert len(cmds) == 1 and not (tmp_path / 'run3').exists()
     monkeypatch.setenv(rec.TFP_COPY_VAR, str(copy))
-    assert rec.run_episode('rp0', 'record', tmp_path / 'run4', log=quiet)['tfp_copy'] == str(copy.resolve())
+    assert rec.run_episode('rp0_look', 'record', tmp_path / 'run4', log=quiet)['tfp_copy'] == str(copy.resolve())
 
 
 # ---------------------------------------------------------------------------
@@ -1210,20 +1218,19 @@ def test_the_names_of_item_10_are_the_tag_s():
 
 
 def test_twin_rule_of_d3():
-    """A sense_discovery row or a contains_nontarget sense: a twin, also for
-    a D entry and an R entry; none for an entry that sets --m7 itself, none
-    without such a row (an unlocalizable sense alone included).  R has no
-    sense action with the look (SPEC D1), so no such row is expected there,
-    but the rule is the same: catches a rule that gives R no twin."""
+    """A sense_discovery row or a contains_nontarget sense: a twin, for an R
+    entry on a generated scene and on the tabletop; none for an entry that
+    sets --m7 itself, none without such a row (an unlocalizable sense alone
+    included).  R has no sense action with the look (SPEC D1), so no such
+    row is expected there, but the rule is the same: catches a rule that
+    gives R no twin."""
     c = rec.ledger_counts
-    assert rec.twin_rule('f204', c(_ROWS))['name'] == 'f204_m7off'
-    assert rec.twin_rule('f140', c(_ROWS[:3])) == {'name': None, 'reasons': [], 'none_because': 'no such row'}
-    assert rec.twin_rule('rp0', c(_ROWS[3:4]))['name'] == 'rp0_m7off'
-    assert rec.twin_rule('br0', c(_ROWS[4:5]))['reasons'] == ['1 sense_discovery row(s)']
+    assert rec.twin_rule('r204', c(_ROWS))['name'] == 'r204_m7off'
     assert rec.twin_rule('r140', c(_ROWS[4:5]))['name'] == 'r140_m7off'
+    assert rec.twin_rule('r140', c(_ROWS[4:5]))['reasons'] == ['1 sense_discovery row(s)']
     assert rec.twin_rule('r141', c(_ROWS[:3])) == {'name': None, 'reasons': [], 'none_because': 'no such row'}
     assert rec.twin_rule('rp0_look', c(_ROWS[3:4]))['name'] == 'rp0_look_m7off'
-    for twin in ('f204_m7off', 'r140_m7off'):
+    for twin in ('r204_m7off', 'r140_m7off', 'rp0_look_m7off'):
         off = rec.twin_rule(twin, c(_ROWS))
         assert off['name'] is None and off['none_because'] == 'the entry sets --m7 itself'
 
@@ -1260,25 +1267,25 @@ def test_record_set_stores_the_counts_and_records_the_twin_right_after(tmp_path,
     the twin recorded right after its on recording, once, and none after a
     recording the time limit ended.  Catches a twin not recorded, recorded
     twice, recorded after a timeout, and the counts not written."""
-    calls = _fake_recorder(monkeypatch, {'f204': _ROWS, 'f293': _ROWS}, {'f293': 'timeout'})
-    assert rec.record_set(tmp_path / 'a', ['f204', 'f140'], log=lambda s: None) == 0
-    assert calls == ['f204', 'f204', 'f204_m7off', 'f140']      # D4 (item 10): _ROWS hold m7_suspension rows
-    stored = json.loads((tmp_path / 'a' / 'f204' / 'STORED.json').read_text(encoding='utf-8'))
+    calls = _fake_recorder(monkeypatch, {'r204': _ROWS, 'r293': _ROWS}, {'r293': 'timeout'})
+    assert rec.record_set(tmp_path / 'a', ['r204', 'r140'], log=lambda s: None) == 0
+    assert calls == ['r204', 'r204', 'r204_m7off', 'r140']      # D4 (item 10): _ROWS hold m7_suspension rows
+    stored = json.loads((tmp_path / 'a' / 'r204' / 'STORED.json').read_text(encoding='utf-8'))
     assert stored['counts'] == rec.ledger_counts(_ROWS) and stored['ledger_rows'] == len(_ROWS)
-    assert stored['twin']['name'] == 'f204_m7off' and stored['d4']['m7_suspension_rows'] == 2
+    assert stored['twin']['name'] == 'r204_m7off' and stored['d4']['m7_suspension_rows'] == 2
     store = json.loads((tmp_path / 'a' / 'STORE.json').read_text(encoding='utf-8'))
-    assert list(store) == ['f204', 'f204_m7off', 'f140'] and store['f140']['twin']['name'] is None
+    assert list(store) == ['r204', 'r204_m7off', 'r140'] and store['r140']['twin']['name'] is None
     calls.clear()
-    assert rec.record_set(tmp_path / 'b', ['f204', 'f204_m7off'], log=lambda s: None) == 0
-    assert calls == ['f204', 'f204', 'f204_m7off']
+    assert rec.record_set(tmp_path / 'b', ['r204', 'r204_m7off'], log=lambda s: None) == 0
+    assert calls == ['r204', 'r204', 'r204_m7off']
     calls.clear()
-    assert rec.record_set(tmp_path / 'c', ['f293'], log=lambda s: None) == 1
-    assert calls == ['f293']
-    assert json.loads((tmp_path / 'c' / 'f293' / 'STORED.json').read_text(encoding='utf-8'))['twin'] == {
+    assert rec.record_set(tmp_path / 'c', ['r293'], log=lambda s: None) == 1
+    assert calls == ['r293']
+    assert json.loads((tmp_path / 'c' / 'r293' / 'STORED.json').read_text(encoding='utf-8'))['twin'] == {
         'name': None, 'reasons': [], 'none_because': 'the recording ended as timeout'}
-    assert rec.record_set(tmp_path / 'a', ['f141'], log=lambda s: None) == 0    # one set, two calls
+    assert rec.record_set(tmp_path / 'a', ['r141'], log=lambda s: None) == 0    # one set, two calls
     assert list(json.loads((tmp_path / 'a' / 'STORE.json').read_text(encoding='utf-8'))) == [
-        'f204', 'f204_m7off', 'f140', 'f141']
+        'r204', 'r204_m7off', 'r140', 'r141']
 
 
 def test_a_twin_the_set_holds_from_an_earlier_call_is_not_recorded_again(tmp_path, monkeypatch):
@@ -1288,7 +1295,7 @@ def test_a_twin_the_set_holds_from_an_earlier_call_is_not_recorded_again(tmp_pat
     in a call, it is recorded again.  Catches a twin recorded a second time
     into the same set, its first recording replaced."""
     rows = _ROWS[:5]          # a contains_nontarget sense and a discovery, no m7_suspension row (no D4)
-    calls = _fake_recorder(monkeypatch, {'f204': rows, 'f204_m7off': []})
+    calls = _fake_recorder(monkeypatch, {'r204': rows, 'r204_m7off': []})
     fake = rec.run_episode
 
     def replacing(name, mode, run_dir, **k):     # a folder of that name is replaced, as run_episode does
@@ -1297,18 +1304,18 @@ def test_a_twin_the_set_holds_from_an_earlier_call_is_not_recorded_again(tmp_pat
         return fake(name, mode, run_dir, **k)
     monkeypatch.setattr(rec, 'run_episode', replacing)
     logs = []
-    assert rec.record_set(tmp_path, ['f204_m7off'], log=logs.append) == 0
-    assert calls == ['f204_m7off']
+    assert rec.record_set(tmp_path, ['r204_m7off'], log=logs.append) == 0
+    assert calls == ['r204_m7off']
     calls.clear()
-    assert rec.record_set(tmp_path, ['f204'], log=logs.append) == 0
-    assert calls == ['f204']
-    assert [s for s in logs if 'D3 asks for the twin f204_m7off; the set holds its recording from an earlier '
-            'call (f204_m7off/STORED.json, status ended): not recorded again' in s]
-    assert json.loads((tmp_path / 'f204' / 'STORED.json').read_text(encoding='utf-8'))['twin']['name'] == 'f204_m7off'
-    assert list(json.loads((tmp_path / 'STORE.json').read_text(encoding='utf-8'))) == ['f204_m7off', 'f204']
+    assert rec.record_set(tmp_path, ['r204'], log=logs.append) == 0
+    assert calls == ['r204']
+    assert [s for s in logs if 'D3 asks for the twin r204_m7off; the set holds its recording from an earlier '
+            'call (r204_m7off/STORED.json, status ended): not recorded again' in s]
+    assert json.loads((tmp_path / 'r204' / 'STORED.json').read_text(encoding='utf-8'))['twin']['name'] == 'r204_m7off'
+    assert list(json.loads((tmp_path / 'STORE.json').read_text(encoding='utf-8'))) == ['r204_m7off', 'r204']
     calls.clear()
-    assert rec.record_set(tmp_path, ['f204', 'f204_m7off'], log=logs.append) == 0
-    assert calls == ['f204', 'f204_m7off']
+    assert rec.record_set(tmp_path, ['r204', 'r204_m7off'], log=logs.append) == 0
+    assert calls == ['r204', 'r204_m7off']
 
 
 # ---------------------------------------------------------------------------
@@ -1597,7 +1604,7 @@ def _sets_in(cmd):
 def test_parent_refuses_an_unlisted_set_and_starts_nothing(tmp_path, monkeypatch, capsys):
     cmds = _fake_popen(monkeypatch)
     with pytest.raises(SystemExit) as ex:
-        rec.main(['--episode', 'rp0', '--mode', 'record', '--run-dir', str(tmp_path / 'r'),
+        rec.main(['--episode', 'rp0_look', '--mode', 'record', '--run-dir', str(tmp_path / 'r'),
                   '--set', 'execution.M7=0'])
     assert ex.value.code == 2 and cmds == [] and not (tmp_path / 'r').exists()
     assert 'execution.M7=0' in capsys.readouterr().err
@@ -1611,19 +1618,19 @@ def test_recording_puts_the_set_in_the_tape_meta_and_the_replay_takes_it(tmp_pat
     value, a differing set taken, and no meta."""
     cmds = _fake_popen(monkeypatch)
     name, quiet = rec.SET_NAMES[0], (lambda s: None)
-    res = rec.run_episode('rp0', 'record', tmp_path / 'live', sets={name: '1e9'}, log=quiet)
+    res = rec.run_episode('rp0_look', 'record', tmp_path / 'live', sets={name: '1e9'}, log=quiet)
     assert rec.tape_meta(tmp_path / 'live' / 'tape') == {'set': {name: 1e9}} and res['set'] == {name: 1e9}
     assert [rec.parse_set(s) for s in _sets_in(cmds[-1])] == [(name, 1e9)]
-    res = rec.run_episode('rp0', 'replay', tmp_path / 'rep', tape=tmp_path / 'live' / 'tape', log=quiet)
+    res = rec.run_episode('rp0_look', 'replay', tmp_path / 'rep', tape=tmp_path / 'live' / 'tape', log=quiet)
     assert [rec.parse_set(s) for s in _sets_in(cmds[-1])] == [(name, 1e9)] and res['set'] == {name: 1e9}
     started = len(cmds)
     with pytest.raises(rec.SetError):
-        rec.run_episode('rp0', 'replay', tmp_path / 'rep2', tape=tmp_path / 'live' / 'tape',
+        rec.run_episode('rp0_look', 'replay', tmp_path / 'rep2', tape=tmp_path / 'live' / 'tape',
                         sets={name: 120.0}, log=quiet)
-    rec.run_episode('rp0', 'record', tmp_path / 'plain', log=quiet)
+    rec.run_episode('rp0_look', 'record', tmp_path / 'plain', log=quiet)
     assert _sets_in(cmds[-1]) == [] and rec.tape_meta(tmp_path / 'plain' / 'tape') == {}
     with pytest.raises(rec.SetError):
-        rec.run_episode('rp0', 'replay', tmp_path / 'rep3', tape=tmp_path / 'plain' / 'tape',
+        rec.run_episode('rp0_look', 'replay', tmp_path / 'rep3', tape=tmp_path / 'plain' / 'tape',
                         sets={name: 1e9}, log=quiet)
     assert len(cmds) == started + 1 and not (tmp_path / 'rep2').exists() and not (tmp_path / 'rep3').exists()
 
@@ -1712,28 +1719,28 @@ def test_d4_records_again_with_the_region_never_coming_back_and_keeps_the_first(
     one lost, its paths left on the new folder, no reason in the meta, the
     first one unnamed, and a timeout said to be recorded again."""
     seen = []
-    calls = _fake_recorder(monkeypatch, {'f293': _ROWS, 'f140': _ROWS[:3]}, sets_seen=seen)
-    assert rec.record_set(tmp_path, ['f293', 'f140'], log=lambda s: None) == 0
-    assert calls == ['f293', 'f293', 'f293_m7off', 'f140'] and seen == [None, rec.D4_SET, None, None]
-    meta = rec.tape_meta(tmp_path / 'f293' / 'tape')
+    calls = _fake_recorder(monkeypatch, {'r293': _ROWS, 'r140': _ROWS[:3]}, sets_seen=seen)
+    assert rec.record_set(tmp_path, ['r293', 'r140'], log=lambda s: None) == 0
+    assert calls == ['r293', 'r293', 'r293_m7off', 'r140'] and seen == [None, rec.D4_SET, None, None]
+    meta = rec.tape_meta(tmp_path / 'r293' / 'tape')
     assert meta == {'set': rec.D4_SET, 'd4': rec.D4_REASON}
-    kept = (tmp_path / ('f293' + rec.AS_RECORDED_SUFFIX)).resolve()
+    kept = (tmp_path / ('r293' + rec.AS_RECORDED_SUFFIX)).resolve()
     first = json.loads((kept / 'RESULT.json').read_text(encoding='utf-8'))
     assert (first['tape'], first['pipeline_run_dir'], first['cwd']) == (
         str(kept / 'tape'), str(kept / 'save' / 'ours' / 'run_x'), str(kept / 'gen'))
     assert first['argv'] == ['--save-dir', str(kept / 'save'), '--vis', '0'] and first['set'] is None
     assert rec.tape_meta(kept / 'tape') == {}
-    stored = json.loads((tmp_path / 'f293' / 'STORED.json').read_text(encoding='utf-8'))
+    stored = json.loads((tmp_path / 'r293' / 'STORED.json').read_text(encoding='utf-8'))
     assert stored['d4']['set'] == rec.D4_SET and stored['d4']['as_recorded'] == {
         'folder': kept.name, 'status': 'ended', 'm7_suspension_rows': 2}
     assert rec.D4_REASON in stored['d4']['rule'] and kept.name in stored['d4']['rule']
     assert json.loads((kept / 'STORED.json').read_text(encoding='utf-8'))['d4']['set'] is None
-    assert list(json.loads((tmp_path / 'STORE.json').read_text(encoding='utf-8'))) == ['f293', 'f293_m7off', 'f140']
-    assert not (tmp_path / ('f140' + rec.AS_RECORDED_SUFFIX)).exists()
+    assert list(json.loads((tmp_path / 'STORE.json').read_text(encoding='utf-8'))) == ['r293', 'r293_m7off', 'r140']
+    assert not (tmp_path / ('r140' + rec.AS_RECORDED_SUFFIX)).exists()
     assert rec.D4_SET == dict([rec.parse_set(f'{k}={v}') for k, v in rec.D4_SET.items()])
-    calls = _fake_recorder(monkeypatch, {'f293': _ROWS}, {'f293': 'timeout'})
-    assert rec.record_set(tmp_path / 't', ['f293'], log=lambda s: None) == 1 and calls == ['f293']
-    d4 = json.loads((tmp_path / 't' / 'f293' / 'STORED.json').read_text(encoding='utf-8'))['d4']
+    calls = _fake_recorder(monkeypatch, {'r293': _ROWS}, {'r293': 'timeout'})
+    assert rec.record_set(tmp_path / 't', ['r293'], log=lambda s: None) == 1 and calls == ['r293']
+    d4 = json.loads((tmp_path / 't' / 'r293' / 'STORED.json').read_text(encoding='utf-8'))['d4']
     assert d4['set'] is None and 'as_recorded' not in d4 and d4['rule'].endswith(
         'not recorded again, the recording ended as timeout')
 
@@ -1744,7 +1751,7 @@ def test_move_run_replaces_the_target_and_moves_only_the_paths_inside_the_folder
     follow the move; a path that only starts with the folder's name, a
     path elsewhere and a null stay; a run without RESULT.json moves as it
     is.  Catches the older folder left in the way and a bare prefix moved."""
-    src, to = (tmp_path / 'f293').resolve(), (tmp_path / 'f293.as_recorded').resolve()
+    src, to = (tmp_path / 'r293').resolve(), (tmp_path / 'r293.as_recorded').resolve()
     (to / 'old').mkdir(parents=True)
     (to / 'old' / 'x.txt').write_text('older', encoding='utf-8')
     (src / 'tape').mkdir(parents=True)

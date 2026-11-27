@@ -1497,7 +1497,7 @@ def p22_cli(out):
     out.note('cli_tag2.json (gate 7, INDEX_PINS P1): flags: the add_argument calls of the five flags added '
              'since refactor-checkpoint-1 (' + ', '.join(TAG2_FLAGS) + '), choices and default read from '
              'pipeline_args.py\'s syntax tree; cases: each choice, a value outside the choices, the free text of '
-             '--eye-start-joints, --eye arm without a look (the parser takes it; main refuses it), and the '
+             '--eye-start-joints, --eye arm without a look (the look takes its default, a boxel), and the '
              'declared F and R strings alone; parsed as in cli.json')
     out.note(f'declared: the P4_O_ARGS strings of the F and R arms read by text from {source["path"]} '
              f'(git blob {source["git_blob_sha1"]}): the one line that starts each arm, the one value '
@@ -1511,8 +1511,7 @@ def p22_cli(out):
              'that cfg; parsed with sys.argv = [run_bridge_on_finddice.py] + harness_cmd[2:]')
     out.note('the case O (the empty string) and the declared F string name no look and no camera (they left '
              'them to the driver\'s defaults of their day): parsed alone both now give the driver\'s '
-             'defaults, the look from a boxel and the arm camera, R\'s values.  The D and F episodes of pins '
-             '46 and 47 name the old mode (record_episode.OLD_MODE_D and OLD_MODE_F)')
+             'defaults, the look from a boxel and the arm camera, R\'s values')
     out.note('cell_argv.json (REVIEW_PHASE0 item 2): every cell of every eval_runner preset, '
              'cell_to_argv(cell, [])[2:] through parse_pipeline_args with sys.argv = cell_to_argv(cell, [])[1:]; '
              'per preset pin 31\'s form: count, sha256 of the lines, the lines or the first and last 20 of more '
@@ -1623,8 +1622,8 @@ def p23_run_config(out):
              + ', '.join(f for f in TAG2_FLAGS if specs[f]['choices']) + ' (read from pipeline_args.py\'s syntax '
              'tree), --eye-start-joints as a list, --look boxel and centred with --eye arm, and the declared F '
              f'and R strings (read by text from {source["path"]}, git blob {source["git_blob_sha1"]}); rows as '
-             'in run_config.json. The slice never runs main(), so --eye arm without a look shows the key that '
-             'main would refuse')
+             'in run_config.json. The slice never runs main(), so a row main would refuse still shows its '
+             'keys (off_squeeze in run_config.json: M8 off under the default look, which needs M8)')
     out.note('cell_run_config.json (REVIEW_PHASE0 item 2): every cell of every eval_runner preset, '
              'cell_to_argv(cell, [])[2:] as the argv of a row as in run_config.json, the case named by the '
              'cell tag; per preset pin 31\'s form (count, sha256 of the lines, the lines or the first and last '
@@ -2197,8 +2196,6 @@ def p32_run_ps1(out):
     cases = [
         ('tampura_default', "tampura -Seed 7"), ('tampura_headless', "tampura -Seed 7 -Headless"),
         ('tampura_gen', "tampura -Seed 118 -Gen -Headless"), ('tampura_gen_missing', "tampura -Seed 5 -Gen"),
-        ('tampura_off', "tampura -Seed 0 -Off"),      # refused: the look, the driver's default, needs M8
-        ('tampura_off_old_mode', "tampura -Seed 0 -Off -Look off -Eye fixed"),
         ('tampura_squeeze', "tampura -Seed 0 -Squeeze 1"),
         ('tampura_squeeze_frac', "tampura -Seed 0 -Squeeze 0.75"),
         ('tampura_screenshots', "tampura -Seed 0 -Screenshots"),
@@ -2212,7 +2209,7 @@ def p32_run_ps1(out):
         ('seed_list_brackets', "tampura -Seed '[118, 102, 103]' -Headless"),
         ('seed_list_spaces', "tampura -Seed 118 102 -Headless"),
         ('seed_bad', "tampura -Seed x"), ('target_bad', "foo -Seed 1"),
-        ('boxels_default', "boxels -Seed 3"), ('boxels_headless_off', "boxels -Seed 3 -Headless -Off"),
+        ('boxels_default', "boxels -Seed 3"),
         ('boxels_scene_goal', "boxels -Seed 0 -Scene stack -Goal stack -Occluders 0"),
         ('alias_d', "tampura -Seed 1 -D"),
     ]
@@ -5009,24 +5006,24 @@ def p35b_bridge_table(out):
 # mapped to their order of first use, paths and stamps masked); files named
 # INFO_* (line numbers, seconds) are not compared.
 #
-#   p30_*            pin 30's real runs: rp0 with a synthetic one-call tape,
-#                    a no-plan with no text (planner_failed) and a no-plan
-#                    whose text names two skeletons (no_plan_binding_death).
-#   p34_start_rp*    pin 34: random-pairs seeds 0 to 4 up to the first plan()
-#                    call (main's parameters at entry, the stage B switches,
-#                    the first plan() keyword arguments, boxel_data.json,
-#                    problem_initial.pddl, the ledger, eye and console).
-#   p46_bridge_*     pin 46: the bridge driver up to the first plan() call
-#                    with the gate hooks installed (shipped seeds 0, 1, 5,
-#                    generated seed 100); gate counts in first_plan.json.
-#   p47_replay_*     pin 47: the tapes recorded live on the checkpoint
+#   p30_*            pin 30's real runs: rp0_look with a synthetic one-call
+#                    tape, a no-plan with no text (planner_failed) and a
+#                    no-plan whose text names two skeletons
+#                    (no_plan_binding_death).
+#   p34_start_rp0_look  pin 34: random-pairs seed 0 with the look up to the
+#                    first plan() call (main's parameters at entry, the stage
+#                    B switches, the first plan() keyword arguments,
+#                    boxel_data.json, problem_initial.pddl, the ledger, eye
+#                    and console).
+#   p46_bridge_start_r140  pin 46: the bridge driver (generated seed 140) up
+#                    to the first plan() call with the gate hooks installed;
+#                    gate counts in first_plan.json.
+#   p47_replay_*     pin 47: the tapes of record_episode.ARM_R_EPISODES
+#                    recorded live on the checkpoint
 #                    (READABLE_TAPES/<episode>/tape, made by
 #                    "record_episode.py --record-set"), replayed; vs_live.json
 #                    holds the differences from the live episode's own
 #                    normalised outputs (PLAN 24.3 (a)).
-#   Arms R and F (record_episode.ARM_R_EPISODES, ARM_F_EPISODES) have the
-#   same pins: p34_start_rp0_look, p46_bridge_start_r140 and f140,
-#   p47_replay_<episode>.
 
 TAPES_VAR = 'READABLE_TAPES'
 EPISODE_PIN_TIMEOUT_S = 3600
@@ -5070,21 +5067,21 @@ def _synthetic_noplan(out, chunks, label):
     work = Path.cwd()
     tape = work / 'tape'
     tool.write_synthetic_tape(tape, [((None, float('inf'), None), chunks)])
-    res = tool.run_episode('rp0', 'replay', work / 'run', tape=tape, log=lambda s: None)
-    _episode_notes(out, tool, 'rp0', work / 'run')
-    out.note(f'pin 30 real run: rp0 with a synthetic one-call tape ({label}); the solver answer is '
+    res = tool.run_episode('rp0_look', 'replay', work / 'run', tape=tape, log=lambda s: None)
+    _episode_notes(out, tool, 'rp0_look', work / 'run')
+    out.note(f'pin 30 real run: rp0_look with a synthetic one-call tape ({label}); the solver answer is '
              'replaced (plan() itself runs, builds the init and reads the text), PLAN 5.2 row 30')
     _write_norm_files(out, work / 'run')
     out.text('INFO_seconds.txt', f"{res['seconds']}\n")
 
 
-@pin('episode', 'p30_planner_failed', 'R30: rp0 to the planner_failed ending (synthetic tape: no plan, no text)',
+@pin('episode', 'p30_planner_failed', 'R30: rp0_look to the planner_failed ending (synthetic tape: no plan, no text)',
      timeout=EPISODE_PIN_TIMEOUT_S)
 def p30_planner_failed(out):
     _synthetic_noplan(out, [], 'no plan, no solver text')
 
 
-@pin('episode', 'p30_binding_death', 'R30: rp0 to the no_plan_binding_death ending (synthetic tape: no plan, two skeletons in the text)',
+@pin('episode', 'p30_binding_death', 'R30: rp0_look to the no_plan_binding_death ending (synthetic tape: no plan, two skeletons in the text)',
      timeout=EPISODE_PIN_TIMEOUT_S)
 def p30_binding_death(out):
     _synthetic_noplan(out, BINDING_DEATH_TEXT, 'no plan, text with two skeleton lines and a Summary')
@@ -5105,50 +5102,18 @@ def _first_plan(out, name):
     out.text('INFO_seconds.txt', f"{res['seconds']}\n")
 
 
-def _p34(seed):
-    def f(out):
-        _first_plan(out, f'rp{seed}')
-    f.__name__ = f'p34_start_rp{seed}'
-    return f
-
-
-for _s in range(5):
-    pin('episode', f'p34_start_rp{_s}',
-        f'R34: random-pairs seed {_s} (run boxels -Headless) up to the first plan() call',
-        timeout=EPISODE_PIN_TIMEOUT_S)(_p34(_s))
-
-
-def _p46(seed):
-    def f(out):
-        _need_tampura()
-        _first_plan(out, f'br{seed}')
-        out.note('needs the bridge venv (TAMPURA\'s tree at /root/tampura-work); seeds 1 and 5 load '
-                 'another scene than the campaign pins on this machine (index 12): '
-                 '--allow-g19-mismatch 1 as run.ps1 -Headless passes it')
-    f.__name__ = f'p46_bridge_start_s{seed}'
-    return f
-
-
-for _s in (0, 1, 5, 100):
-    pin('episode', f'p46_bridge_start_s{_s}',
-        f'P46: the bridge driver, seed {_s}{" (generated)" if _s >= 100 else ""}, up to the first plan() '
-        f'call with the gate hooks installed (needs the bridge venv)',
-        timeout=EPISODE_PIN_TIMEOUT_S)(_p46(_s))
-
-
-# Pins 34 and 46 in arms R and F: the tabletop start in R, the bridge in both.
+# Pins 34 and 46 in arm R: the tabletop start with the look, the bridge.
 
 def _arm_start(name, pin_id):
     def f(out):
-        if name[0] in 'rf' and name[1:].isdigit():
+        if name[0] == 'r' and name[1:].isdigit():
             _need_tampura()
         _first_plan(out, name)
     f.__name__ = pin_id
     return f
 
 
-for _e, _id in (('rp0_look', 'p34_start_rp0_look'), ('r140', 'p46_bridge_start_r140'),
-                ('f140', 'p46_bridge_start_f140')):
+for _e, _id in (('rp0_look', 'p34_start_rp0_look'), ('r140', 'p46_bridge_start_r140')):
     pin('episode', _id, f'{_id[:3].upper()}: episode {_e} up to the first plan() call'
         + ('' if _e.endswith('_look') else ' with the gate hooks installed (needs the bridge venv)'),
         timeout=EPISODE_PIN_TIMEOUT_S)(_arm_start(_e, _id))
@@ -5190,14 +5155,9 @@ def _p47(name):
     return f
 
 
-for _e in ('rp0', 'rp1', 'rp1o3', 'stack0', 'br0', 'br5'):
+for _e in _episode_tool().ARM_R_EPISODES:
     pin('episode', f'p47_replay_{_e}',
-        f'P47: episode {_e} replayed from its recorded tape (needs READABLE_TAPES'
-        + ('; needs the bridge venv)' if _e.startswith('br') else ')'),
-        timeout=EPISODE_PIN_TIMEOUT_S)(_p47(_e))
-for _e in _episode_tool().ARM_R_EPISODES + _episode_tool().ARM_F_EPISODES:
-    pin('episode', f'p47_replay_{_e}',
-        f'P47: episode {_e} (arm {_e[0].upper() if _e[1:2].isdigit() else "R"}) replayed from its recorded tape (needs READABLE_TAPES'
+        f'P47: episode {_e} (arm R) replayed from its recorded tape (needs READABLE_TAPES'
         + (')' if _e.endswith('_look') else '; needs the bridge venv)'),
         timeout=EPISODE_PIN_TIMEOUT_S)(_p47(_e))
 
@@ -5225,7 +5185,7 @@ def _p47s(scenario):
         work = Path.cwd()
         info = st.build(scenario, _tapes_root(), work / 'tape')
         name = info['episode']
-        if tool.EPISODES[name]['kind'] == 'bridge':
+        if tool.entry(name)['kind'] == 'bridge':
             _need_tampura()
         stubs = info['stubs'] if info['stubs'].get('stubs') else None
         res = tool.run_episode(name, 'replay', work / 'run', tape=work / 'tape', rng='restore',
@@ -5280,8 +5240,6 @@ _register_scripted()
 #                paths, a G19 stop before the run, a crash, an interrupt.
 #   p27_run_*    archived bridge runs (tracked in the repo): the ledger, the
 #                run log and bridge_episode.json as recorded.
-#   p27_tape_*   the live runs behind pin 47's tapes (READABLE_TAPES), the
-#                run's own ledger and run log.
 
 CONSOLE_PIN_TIMEOUT_S = 900
 CONSOLE_RUNS = {
@@ -5289,8 +5247,6 @@ CONSOLE_RUNS = {
                 'ours/run_2026-10-30_14-03-01',
     'bf38_s0': 'archive/tampura_bridge_plan_2026-10-25/bf/BF38_q14/seed0_sq0.5mm/ours/run_2026-10-30_09-00-03',
 }
-CONSOLE_TAPE_RUNS = ('rp0', 'rp1o3', 'stack0', 'br0', 'br5')
-
 
 def _console_tool():
     import importlib.util
@@ -5343,31 +5299,6 @@ def _p27_run(key):
 for _k in CONSOLE_RUNS:
     pin('console', f'p27_run_{_k}', f'R27: the archived bridge run {_k} (ledger and run log) through the real Console',
         timeout=CONSOLE_PIN_TIMEOUT_S)(_p27_run(_k))
-
-
-def _console_tape_run(name):
-    live = _tapes_root() / name
-    runs = sorted((live / 'work' / 'logs').glob('run_*')) + sorted((live / 'save' / 'ours').glob('run_*'))
-    runs = [r for r in runs if r.is_dir() and (r / 'ledger.jsonl').exists()]
-    if not runs:
-        raise RuntimeError(f'needs READABLE_TAPES: no live run with a ledger under {live}')
-    return runs[-1]
-
-
-def _p27_tape(name):
-    def f(out):
-        run = _console_tape_run(name)
-        tape, info = _console_tool().build_run_tape(run)
-        _console_play(out, tape, info)
-        out.note(f'the live run behind pin 47\'s tape {name} (READABLE_TAPES/{name}), recorded with '
-                 f'--log-level normal: its ledger and run log as a smart run writes them')
-    f.__name__ = f'p27_tape_{name}'
-    return f
-
-
-for _e in CONSOLE_TAPE_RUNS:
-    pin('console', f'p27_tape_{_e}', f'R27: the live run of pin 47\'s tape {_e} through the real Console '
-        f'(needs READABLE_TAPES)', timeout=CONSOLE_PIN_TIMEOUT_S)(_p27_tape(_e))
 
 
 if __name__ == '__main__':

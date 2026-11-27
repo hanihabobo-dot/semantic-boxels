@@ -14,8 +14,7 @@ they run in WSL only, with the arm-O venv, under the pipeline lock:
     PYTHONHASHSEED=0 flock /root/sb_pipeline.lock /root/armO-venvA/bin/python \\
         -m pytest -q tests/readable/test_pin_console.py
 
-READABLE_TAPES=<folder written by record_episode.py --record-set> adds the
-pins of pin 47's live runs.  No golden output is stored before tag
+No golden output is stored before tag
 refactor-checkpoint-2 (R's condition): with READABLE_GOLDEN=<folder written
 by pin_outputs.py --group console> each pin is compared with it.
 Pin 26 (the pure console functions) is p26_console_pure in group low.
@@ -46,8 +45,7 @@ sys.path.insert(0, str(REPO / 'tools' / 'readable'))
 import pin_outputs as po  # noqa: E402
 
 GOLDEN = po.readable_path(po.GOLDEN_VAR)   # absolute, or None when unset (SPEC D11)
-TAPES = os.environ.get('READABLE_TAPES')
-PINS = [p for p in po.GROUPS['console'] if TAPES or not p.startswith('p27_tape_')]
+PINS = list(po.GROUPS['console'])
 MADE_PINS = [p for p in PINS if p.startswith('p27_made_')]
 RUN_PINS = [p for p in PINS if not p.startswith('p27_made_')]
 
@@ -218,7 +216,7 @@ def test_group_console_registers_pin_27():
     pins = po.GROUPS['console']
     assert [p for p in pins if p.startswith('p27_made_')] == [f'p27_made_{n}' for n in cr.MADE]
     assert [p for p in pins if p.startswith('p27_run_')] == [f'p27_run_{k}' for k in po.CONSOLE_RUNS]
-    assert [p for p in pins if p.startswith('p27_tape_')] == [f'p27_tape_{e}' for e in po.CONSOLE_TAPE_RUNS]
+    assert sorted(pins) == sorted([f'p27_made_{n}' for n in cr.MADE] + [f'p27_run_{k}' for k in po.CONSOLE_RUNS])
     for k, rel in po.CONSOLE_RUNS.items():
         d = REPO / rel
         assert (d / 'ledger.jsonl').exists() and list(d.glob('run_*.log')), k

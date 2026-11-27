@@ -215,10 +215,11 @@ READABLE_GOLDEN=<folder> PYTHONHASHSEED=0 flock /root/sb_pipeline.lock \
 
 ## pin_outputs.py: group `world` (the world and its sensing)
 
-Group `world` (18 pins, the index `phase0/index/pins_world.md`): R's 1
+Group `world` (20 pins, the index `phase0/index/pins_world.md`): R's 1
 (`p01_scene_presets`, `p01_scene_random_pairs`, `p01_scene_failures`), 1b
 (`p01b_find_dice_scenes`), 2, 3, 6, 7, 9 (`p09_streams`, `p09_ik_tables`),
-10, 13, 14, 15, 16, 21 and 35 (`p35_bridge_pure`, `p35b_bridge_table`).
+10, 13, 14, 15, 16, 21 (`p21_pick_record`, `p21b_place_record`,
+`p21c_stack_record`) and 35 (`p35_bridge_pure`, `p35b_bridge_table`).
 These pins start physics clients, headless only (`BoxelTestEnv(gui=False)`
 or `pybullet.DIRECT`): a scene must get client 0 (executing) and client 1
 (plan twin), or the pin stops. Pins 1b and 35b need the bridge venv
@@ -247,31 +248,35 @@ whole generation takes about 100 s in WSL (pin 1b about 35 s).
 
 `record_episode.py` runs one whole episode (or an episode start) headless
 in a child interpreter, with the cwd, environment and argv that
-`run boxels -Headless` and `run tampura -Headless -Look off -Eye fixed`
-build (run.ps1:149-171; the bridge entries also pass `--interior-regions
-off`, for which the launcher has no switch: together the old mode, which
-their tapes hold),
+`run boxels -Headless -Look boxel -Eye arm` builds (the tabletop entries)
+and that the harness builds for arm O with wave 2's declared R string (the
+r entries), plus
 `--log-level normal` (no console takes over) and, for boxels,
 `--no-telemetry` (as the eval runner passes it). It never takes the
 pipeline lock: its caller runs it under `flock /root/sb_pipeline.lock`, and
 whole episodes go through the health gate (`gate_run.ps1`).
 
 ```
-python tools/readable/record_episode.py --episode rp0 --mode record --run-dir DIR
-python tools/readable/record_episode.py --episode rp0 --mode replay --tape DIR/tape --run-dir DIR2 [--trace-main]
-python tools/readable/record_episode.py --episode br0 --mode first-plan --run-dir DIR
-python tools/readable/record_episode.py --record-set TAPES [--episodes rp0,rp1,rp1o3,stack0,br0,br5]
+python tools/readable/record_episode.py --episode rp0_look --mode record --run-dir DIR
+python tools/readable/record_episode.py --episode rp0_look --mode replay --tape DIR/tape --run-dir DIR2 [--trace-main]
+python tools/readable/record_episode.py --episode r140 --mode first-plan --run-dir DIR
+python tools/readable/record_episode.py --record-set TAPES [--episodes r140,r141,r204,r293,rp0_look,rp1o3_look,stack0_look]
+python tools/readable/record_episode.py --episode r140 --print-argv
 python tools/readable/record_episode.py --renorm DIR
 python tools/readable/record_episode.py --coverage DIR/rec/main_lines.json [...]
 ```
 
-Episodes: `rp0` to `rp4` (random-pairs, holding, 2 occluders: `run boxels`),
-`rp1o3` (seed 1 with 3 occluders; seed 1 with 2 is a pre-flight rejection),
-`stack0`, `br0`, `br1`, `br5` (shipped scenes, `--allow-g19-mismatch 1` as
-`-Headless` passes it), `br100` (generated scene, its own directory as
-`run tampura -Gen` builds it). The br entries are `run tampura -Headless
--Look off -Eye fixed` plus `--interior-regions off`, not the bare command,
-which starts the paper's setup.
+Episodes (`ARM_R_EPISODES`, the default of `--episodes`): `r140`, `r141`,
+`r204`, `r293` (arm R on TAMPURA's generated find_dice scene of that seed:
+the harness's command for arm O, then the declared string, which names
+`--interior-regions on --look boxel --eye arm` itself), and `rp0_look`,
+`rp1o3_look`, `stack0_look` (the tabletop bases of `TABLETOP`: random-pairs
+seed 0 with 2 occluders as `run boxels` builds it, seed 1 with 3 occluders
+since seed 1 with 2 is a pre-flight rejection, and the stack scene seed 0;
+each as `run boxels -Headless -Look boxel -Eye arm` starts it). The
+tabletop entries add `--interior-regions off` at the end: their tapes were
+recorded while that was the tabletop's default, and the parser's default is
+on now. Any entry with `_m7off` is its `--m7 off` twin.
 
 Modes, all patching inside the child only (an import hook sets them right
 after the module has been executed, so the entry's import order is kept):
@@ -309,16 +314,13 @@ facts of every solver call; `bridge_episode.json` without `time_deltas`.
 reasons and dispatcher branches of `main` that a traced replay reached
 (PLAN 24.3 (b)).
 
-Group `episode` of `pin_outputs.py`: `p30_planner_failed` and
-`p30_binding_death` (rp0 with a synthetic one-call tape), `p34_start_rp0`
-to `rp4`, `p46_bridge_start_s0`, `s1`, `s5`, `s100` (need the bridge venv),
-`p47_replay_<episode>` for rp0, rp1, rp1o3, stack0, br0, br5 (need
-`READABLE_TAPES`, the folder of `--record-set`). Arms R and F:
-`p34_start_rp0_look`, `p46_bridge_start_r140` and `f140`, and
-`p47_replay_<episode>` for the episodes of `ARM_R_EPISODES` and
-`ARM_F_EPISODES` in `record_episode.py`;
-their tapes go into the same folder (`--record-set <tapes> --episodes
-r140,...`). On the checkpoint:
+Group `episode` of `pin_outputs.py` (11 pins, and one `p47_scripted_<scenario>`
+per scenario of `scripted_tapes.SCENARIOS`): `p30_planner_failed` and
+`p30_binding_death` (rp0_look with a synthetic one-call tape),
+`p34_start_rp0_look`, `p46_bridge_start_r140` (needs the bridge venv), and
+`p47_replay_<episode>` for the episodes of `ARM_R_EPISODES` in
+`record_episode.py` (need `READABLE_TAPES`, the folder of `--record-set`;
+the r entries need the bridge venv). On the checkpoint:
 
 ```
 python tools/readable/record_episode.py --record-set <tapes>
@@ -333,8 +335,9 @@ The live replays reach the success path only. `p47_scripted_<scenario>`
 replays a scripted tape that `scripted_tapes.py` makes from the live tapes
 of READABLE_TAPES by rules over the live ledger: live calls copied as they
 are (facts, goal and RNG still checked), then calls cut from a live plan
-(the actions before a sense, the sense alone, a pick alone, all but a final
-move to q_home), an argument replaced by a text, or no plan (the end).
+(a plan up to a pick, a pick alone, all but a final move to q_home), or no
+plan (the end). A look into a hiding region is a look(?o ?h ?v ?q) with ?h
+another region than ?o; its ?o is the goal object.
 `replay_stub.scripted_solution` serves them; no action is invented. Some
 scenarios add a test-level executor stub (pin 47 allows them;
 `tests/readable/executor_stubs.py`, set in the episode child by
@@ -343,21 +346,15 @@ call is a row of the pin's `stubs.json`.
 
 | scenario | source and rule | branch reached |
 |---|---|---|
-| `sense_still_blocked` | rp0's first plan, its sense alone at the start | sense_still_blocked |
-| `sense_missing_shadow` | the same sense, shadow `shadow_of_no_such_body` | sense_missing_shadow |
-| `sense_found_target` | the first live found_target sense, split off as a sense-only plan | sense_found_target |
-| `sense_clear_but_empty` | the first live clear_but_empty sense (br0 or br5), split off | sense_clear_but_empty |
-| `sense_contains_nontarget` | the found_target split; stub: outcome contains_nontarget, the moved occluder as the body | sense_contains_nontarget |
-| `sense_contains_unlocalizable` | the same with a body the render does not show | sense_contains_unlocalizable |
-| `empty_hand_place`, `_carry`, `_stack` | the first plan with a place, a move after a pick, a stack; stub: EmptyHandError at the place or stack entry, a carry loss | step_end empty_hand (three sites) |
-| `integrity_replan` | rp0's first plan; stub: a disturbed bystander after the first move | integrity_replan |
-| `knocked_off_table` | the same with the goal object knocked off | exit knocked_off_table |
+| `empty_hand_place`, `_carry`, `_stack` | the first plan of rp0_look or rp1o3_look with a place, a move after a pick, stack0_look's first plan with a stack; stub: EmptyHandError at the place or stack entry, a carry loss | step_end empty_hand (three sites) |
+| `integrity_replan` | the first plan of rp0_look or rp1o3_look that holds a look into a hiding region; stub: a disturbed bystander after the first move | integrity_replan |
+| `knocked_off_table` | the same with the look's object (the goal object) knocked off | exit knocked_off_table |
 | `integrity_after_place` | the first plan with a place that ended ok; stub: a disturbed bystander after that place (label `plan#N place(`) | integrity_replan at the place site |
-| `integrity_after_stack` | stack0; stub: a disturbed bystander after its stack | integrity_replan at the stack site (then success: the stack was the goal) |
-| `knocked_after_pick` | the first plan with a sense and a pick that ended ok; stub: the goal object knocked off after that pick, while holding | integrity_replan at the pick site, exit knocked_off_table |
-| `pick_giveup` | the found_target plan up to the target's pick, the pick alone twice; stub: the target's picks fail | pick_failure x3, exit pick_giveup |
-| `home_split` | the last bridge plan split before its final move to q_home | success one plan later (the at_home_ok path) |
-| `home_not_reached` | the last bridge plan, its final move twice more; stub: readback 0.01 rad off | home_not_reached |
+| `integrity_after_stack` | stack0_look; stub: a disturbed bystander after its stack | integrity_replan at the stack site (then success: the stack was the goal) |
+| `knocked_after_pick` | the first plan with a look into a hiding region and a pick that ended ok; stub: the goal object knocked off after that pick, while holding | integrity_replan at the pick site, exit knocked_off_table |
+| `pick_giveup` | the first plan whose look into a hiding region gave look_ok and went on, up to the pick of its object, the pick alone twice; stub: that object's picks fail | look_ok, pick_failure x3, exit pick_giveup |
+| `home_split` | the last plan of r140, r141, r204 or r293 that ends with a move to q_home after a pick, split before that move | success one plan later (the at_home_ok path) |
+| `home_not_reached` | the same plan, its final move twice more; stub: readback 0.01 rad off | home_not_reached |
 
 A tape set without a source for a rule makes the pin error with the rule's
 name. `READABLE_TFP_COPY=<file>` (planted-change checks of PLAN 24.3 (e)
@@ -467,11 +464,10 @@ patched.
   output), `terminal.txt`, `debug.txt`, `run.json`; per pin `inputs.json`;
   `INFO_tape.json` and `INFO_coverage.json` are not compared.
 
-Group `console` in `pin_outputs.py`: `p27_made_*` (the made tapes),
-`p27_run_*` (two archived bridge runs tracked in the repo), `p27_tape_*`
-(the live runs behind pin 47's tapes, with READABLE_TAPES). In WSL:
+Group `console` in `pin_outputs.py` (10 pins): `p27_made_*` (the eight made
+tapes), `p27_run_*` (two archived bridge runs tracked in the repo). In WSL:
 
-    READABLE_TAPES=<tapes> PYTHONHASHSEED=0 flock /root/sb_pipeline.lock \
+    PYTHONHASHSEED=0 flock /root/sb_pipeline.lock \
         /root/armO-venvA/bin/python tools/readable/pin_outputs.py --group console --out <folder>
     PYTHONHASHSEED=0 flock /root/sb_pipeline.lock /root/armO-venvA/bin/python \
         -m pytest -q tests/readable/test_pin_console.py

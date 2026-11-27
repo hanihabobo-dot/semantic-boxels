@@ -289,7 +289,10 @@ def test_declaration_needs_exactly_one_block(tmp_path):
 # The episode commands
 # ---------------------------------------------------------------------------
 
-def test_boxels_argv_is_eval_runners():
+PAPERS_SETUP = ["--look", "boxel", "--eye", "arm", "--interior-regions", "on"]
+
+
+def test_boxels_argv_is_eval_runners_with_the_papers_setup_named():
     sys.path.insert(0, str(ROOT))
     try:
         from evaluation import eval_runner  # no pybullet at import (json, os, world_counts)
@@ -297,11 +300,12 @@ def test_boxels_argv_is_eval_runners():
         sys.path.remove(str(ROOT))
     cell = {"scene": "random-pairs", "seed": 7, "goal": "holding", "baseline": "semantic",
             "unit_costs": False, "n_occluders": 2, "n_targets": 0, "n_hidden": 0}
-    want = eval_runner.cell_to_argv(cell, [])[1:]
+    want = eval_runner.cell_to_argv(cell, [])[1:] + PAPERS_SETUP
     d_cell = {k: cell[k] for k in ("scene", "goal", "baseline", "n_occluders", "unit_costs")}
     assert ps.boxels_argv(d_cell, 7) == want
     cell["unit_costs"] = True
-    assert ps.boxels_argv({**d_cell, "unit_costs": True}, 7) == eval_runner.cell_to_argv(cell, [])[1:]
+    assert ps.boxels_argv({**d_cell, "unit_costs": True}, 7) == \
+        eval_runner.cell_to_argv(cell, [])[1:] + PAPERS_SETUP
 
 
 def test_bridge_argv_is_run_ps1_headless_with_the_papers_setup_named():
@@ -310,8 +314,7 @@ def test_bridge_argv_is_run_ps1_headless_with_the_papers_setup_named():
     assert "$g19 = if ($Headless) { ' --allow-g19-mismatch 1' }" in run_ps1
     argv = ps.bridge_argv("/c", 5, "/s")
     assert argv == ["/c/tampura_bridge/run_bridge_on_finddice.py", "--global-seed", "5",
-                    "--vis", "0", "--save-dir", "/s", "--allow-g19-mismatch", "1",
-                    "--look", "boxel", "--eye", "arm", "--interior-regions", "on"]
+                    "--vis", "0", "--save-dir", "/s", "--allow-g19-mismatch", "1"] + PAPERS_SETUP
 
 
 def test_episode_scripts(tmp_path):
@@ -325,7 +328,8 @@ def test_episode_scripts(tmp_path):
     assert box.index("flock 9") < box.index("cp -f") < box.index("timeout -k 30 300")
     assert d["statistics_file"]["boxels"]["sha256"] in box
     assert "test_full_pipeline.py --no-gui --scene random-pairs --seed 0 --goal holding " \
-           "--baseline semantic --log-level quiet --no-telemetry --n-occluders 2 " in box
+           "--baseline semantic --log-level quiet --no-telemetry --n-occluders 2 " \
+           "--look boxel --eye arm --interior-regions on " in box
     assert "export PYTHONHASHSEED=0" in box and "unset " in box
     assert "-lt 4194304" in box                          # 4 GB in kB, rule 16
     br = ps.episode_script(d, [r for r in runs if r["world"] == "bridge"][0], ep)
@@ -838,8 +842,8 @@ def test_episode_scripts_run_for_real(tmp_path):
     assert f"cwd {tw}/tampura_environments" in stdout and "HASHSEED 0" in stdout
     box_out = (set_dir / by[("boxels", 0, "A")]["ep"] / "stdout.txt").read_text()
     assert ("argv: test_full_pipeline.py --no-gui --scene random-pairs --seed 0 --goal "
-            "holding --baseline semantic --log-level quiet --no-telemetry --n-occluders 2"
-            ) in box_out
+            "holding --baseline semantic --log-level quiet --no-telemetry --n-occluders 2 "
+            "--look boxel --eye arm --interior-regions on") in box_out
     restored = Path(d["arms"]["A"]["checkout"]) / ps.STATS_REL
     assert restored.read_bytes() == b"stats-copy"
     # memory under the limit: the episode does not start
