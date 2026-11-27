@@ -22,8 +22,9 @@ same name.  What the page shows reaches it the same ways as in our own run:
 Display only.  The page is started by --gui-page on in a run with the window
 (--vis 1) and by nothing else; without the flag this module starts nothing
 and loads nothing.  It is no switch of the episode: it is not in
-EpisodeConfig, not among the switches and not in bridge_episode.json (as
---draw is not).  Nothing here renders, steps, reads the simulator or draws a
+EpisodeConfig and not among the switches (as --draw is not); the driver
+names both in bridge_episode.json, beside the switches, so the record says
+what the window showed.  Nothing here renders, steps, reads the simulator or draws a
 random number; window() sets one flag of the window, the one their own setup
 sets.
 

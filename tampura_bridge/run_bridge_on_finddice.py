@@ -225,8 +225,10 @@ def main():
     # The page beside the window (bridge_page.py; run tampura asks for it in
     # a window run): the console, the camera's three pictures and the boxels
     # in a browser, and their window without the camera panes.  Display
-    # only, like --draw: no switch of the episode and in no record of it;
-    # nothing happens without --vis 1.
+    # only, like --draw: neither is a switch of the episode (the switches
+    # become the pipeline's arguments), and both are named in its record,
+    # bridge_episode.json, beside the switches; nothing happens without
+    # --vis 1.
     ap.add_argument('--gui-page', choices=('off', 'on'), default='off',
                     help='with --vis 1: serve the page beside the window '
                          '(console/gui_page.py); display only')
@@ -386,9 +388,14 @@ def main():
     with open(os.path.join(config['save_dir'], 'bridge_episode.json'), 'w') as f:
         # BF#41: the switches (M8 to M10, the aperture rule, the squeeze)
         # travel with the episode; bridge runs leave main()'s run_config
-        # empty, so this is the one record of them.
+        # empty, so this is the one record of them.  What the window showed
+        # stands beside them, written always, as our own pipeline's record
+        # names gui_page: "on" says the page ran (asked for and a window to
+        # stand beside), draw is the kinds drawn (none without a window).
         json.dump({'seed': a.global_seed, 'scene_file': scene.name_seen,
-                   'switches': dict(cfg.switches), **cfg.out}, f, indent=1,
+                   'switches': dict(cfg.switches),
+                   'gui_page': 'on' if page else 'off',
+                   'draw': ','.join(draw) if a.vis else '', **cfg.out}, f, indent=1,
                   default=str)
     if a.vis:
         # The overview below renders two views that are not the robot's,

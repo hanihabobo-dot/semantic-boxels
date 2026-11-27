@@ -432,6 +432,13 @@ def test_with_the_fixed_camera_main_makes_no_unseen_region_and_the_record_names_
     # __main__ block itself, one after the other, so none is under an inner if
     at = [main_block.body.index(n) for n in (literal, record, hide, page)]
     assert at == [at[0], at[0] + 1, at[0] + 2, at[0] + 3]
+    # then the region under a cover and the arm's start configuration, as the parser
+    # read them: plain statements too, so a default table record names both
+    (interior,) = _assigns(PIPELINE, "run_config['interior_regions']")
+    assert ast.unparse(interior.value) == "getattr(args, 'interior_regions', 'off')"
+    (start,) = _assigns(PIPELINE, "run_config['eye_start_joints']")
+    assert ast.unparse(start.value) == "getattr(args, 'eye_start_joints', '')"
+    assert [main_block.body.index(n) for n in (interior, start)] == [at[0] + 4, at[0] + 5]
 
 
 def test_the_arm_cameras_default_start_is_set_under_the_switch_alone():

@@ -3283,13 +3283,18 @@ if __name__ == "__main__":
     }
     # Every switch is in every record, at its default too (a record never
     # leaves a reader to guess a default).  A record from before this rule has
-    # no look, eye or gui_page key where they were off, fixed and off: a
-    # reader takes a missing key as that value.
+    # no look, eye or gui_page key where they were off, fixed and off, and no
+    # interior_regions or eye_start_joints key where they were off and empty:
+    # a reader takes a missing key as that value.
     run_config["eye"] = getattr(args, 'eye', 'fixed')                    # path 9
     run_config["hide_from"] = getattr(scene_cfg, 'hide_from', 'fixed')   # world/hide_from.py
     # "on" says the page ran: asked for and a window to stand beside.
     run_config["gui_page"] = ("on" if getattr(args, 'gui_page', 'off') == 'on'
                               and not args.no_gui else "off")
+    # The region under a cover, and the arm's start configuration as typed
+    # (empty: the default start, sensing/arm_eye.py).
+    run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
+    run_config["eye_start_joints"] = getattr(args, 'eye_start_joints', '')
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.

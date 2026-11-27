@@ -123,7 +123,9 @@ KNOWN_LIVE_DIFFERENCES = {}
 # test_paper_recordings_differ_from_live_only_by_accepted_off_entries.
 # The accepted entries, by the record that holds them:
 #   * the run record (run_config): gui_page 'off', the page beside the
-#     window.  A tabletop replay stores it in timing_summary.json (and prints
+#     window; the scene's hiding eye and its two counts; interior_regions
+#     'off' and eye_start_joints '' (the two tabletop recordings ran with
+#     both).  A tabletop replay stores it in timing_summary.json (and prints
 #     it into its console, which no test here compares: a replay's console
 #     differs from the live one for other reasons).  A find_dice replay
 #     stores no run record.
@@ -133,7 +135,8 @@ KNOWN_LIVE_DIFFERENCES = {}
 #     in these two tables, with the value.
 PAPER_RECORDINGS = ('r140', 'r141', 'r204', 'r293', 'rp1o3_look', 'stack0_look')
 ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 'hide_from_redraws': 0,
-                                       'hide_from_seen_refused': 0},
+                                       'hide_from_seen_refused': 0, 'interior_regions': 'off',
+                                       'eye_start_joints': ''},
                         'bridge_episode.json': {}, 'domain_row': {}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
 

@@ -335,24 +335,30 @@ def test_the_driver_starts_the_page_once_before_the_seeding_and_their_env():
         assert start.lineno < call.lineno, later
 
 
-def test_the_page_is_in_no_record_of_the_episode():
-    """As --draw is kept out: the page's switch is read in the one start
-    call, the started page in the one `if` under --vis; neither is a field
-    of EpisodeConfig, a switch, or an entry of bridge_episode.json, and the
-    episode (policy.py) knows neither module."""
+def test_the_page_is_in_the_record_and_nowhere_in_the_episode():
+    """The page's switch is read in the one start call, the started page in
+    the one `if` under --vis and in the record; neither it nor --draw is a
+    field of EpisodeConfig or a switch (the switches become the pipeline's
+    arguments), and the episode (policy.py) knows neither module.  The
+    record, bridge_episode.json, names both always: gui_page "on" only
+    when the page ran, draw the kinds drawn in the window."""
     tree, main = _main_of_the_driver()
     reads = [n for n in ast.walk(main) if isinstance(n, ast.Attribute)
              and ast.unparse(n) == 'a.gui_page']
     assert len(reads) == 1
     uses = [n for n in ast.walk(main) if isinstance(n, ast.Name) and n.id == 'page'
             and isinstance(n.ctx, ast.Load)]
-    assert len(uses) == 1
+    assert len(uses) == 2
     (config,) = _calls_in(main, 'bridge_policy.EpisodeConfig')
     for keyword in config.keywords:
         assert 'page' not in keyword.arg
         assert 'page' not in ast.unparse(keyword.value), keyword.arg
     (dump,) = _calls_in(main, 'json.dump')
-    assert 'page' not in ast.unparse(dump)
+    record = dump.args[0]
+    named = {k.value: ast.unparse(v) for k, v in zip(record.keys, record.values) if k is not None}
+    assert named['gui_page'] == "'on' if page else 'off'"
+    assert named['draw'] == "','.join(draw) if a.vis else ''"
+    assert 'page' not in named['switches'] and 'draw' not in named['switches']
     assigned = [ast.unparse(n) for n in ast.walk(main)
                 if isinstance(n, ast.Assign) and 'cfg.' in ast.unparse(n.targets[0])]
     assert assigned and not [text for text in assigned if 'page' in text]
