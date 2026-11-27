@@ -4,9 +4,10 @@ build brief 7.2 and 7.12 "every switch in every record").  No episode.
 
 1. modes_from_args: arm R's flags give lw1 'off' and arm R's file; each form
    gives its own file (the refusal of brief 7.2 point 1 came out with step 4).
-2. The records of an off run name no form: the ledger's 'domain' row, the
-   bridge's switches and run_config carry the key only when a form is on
-   (read from the syntax tree, in the manner of tests/test_eye_wiring.py).
+2. The records name lw1 always, 'off' too (main's rule): the ledger's
+   'domain' row, the bridge's switches and run_config write the key under no
+   condition (read from the syntax tree, in the manner of
+   tests/test_eye_wiring.py).
 3. G10r on hand-made ledger rows (in the manner of
    tampura_bridge/tests/test_ledger_reader.py): a row of arm R is judged as
    before, with no key `lw1` and with `lw1: 'off'`; a row that names a form
