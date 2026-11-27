@@ -224,7 +224,7 @@ class ConsoleNarration:
         self._observe_text = None
         if action not in ('deduce_at_by_elimination', 'deduce_not_elsewhere'):   # Plan A (R37): planned,
             self._dispatched += 1                                                # not executed, not counted
-        where =(f'step {idx} of {n}' if n else f'step {idx}') + f' in plan {pid}'
+        where = (f'step {idx} of {n}' if n else f'step {idx}') + f' in plan {pid}'
         text = self._describe(action, row.get('args'))
         head = ([(self.g('bullet') + ' ', 'cyan')] + _mark(text) + [(f' {self.g("ell")}', 'dim')])
         sprite = self._tw('sprite_for', action, row.get('args'))
