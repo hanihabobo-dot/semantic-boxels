@@ -243,13 +243,28 @@ def seen_xy_positions(env, rng, specs, occluder_info, reserved_xys) -> List[List
     between the camera and one of its corners.
 
     Each place is drawn by the generator's own rule, one at a time
-    (``_random_xy_positions``: the table window, the reach, the spacing), from
-    the targets' own random stream; a place that is not seen whole is drawn
-    again.  So a scene stays a function of its seed, and a seed whose first
-    places are all seen whole is what the plain draw gives.  A layout in which
-    a target finds no place starts again, up to ``REDRAW_LAYOUTS`` layouts.
-    The number of places refused is kept on the env
-    (``hide_from_seen_refused``)."""
+    (``_random_xy_positions`` for one place: the table window, the reach, the
+    spacing from the reserved places and from the places already taken), from
+    the targets' own random stream, with the rule's 400 tries for that place.
+    A place that is not seen whole is refused and the target draws again, up
+    to ``SEEN_DRAWS`` places in one layout.  A target finds no place in a
+    layout when that many of its places are refused, or when one of its draws
+    finds no place in its 400 tries (``_random_xy_positions`` raises
+    RuntimeError); the layout then starts again from the first target, up to
+    ``REDRAW_LAYOUTS`` layouts, after which the scene is refused
+    (RuntimeError).
+
+    The count kept on the env (``hide_from_seen_refused``, set when every
+    target has its place) adds the places refused and the draws that found no
+    place, over all layouts: 0 says that each target took the first place its
+    draw gave and that no layout started again.  A scene stays a function of
+    its seed, and a seed whose count is 0 is what the plain draw gives
+    (``_random_xy_positions`` for all the targets at once, with the same
+    reserved places): each place is then the first the rule accepts after the
+    place before it, from the same stream, and as each of the n targets took
+    at most 400 tries, all of them took at most n times 400, the tries the
+    plain draw shares among n targets.  A seed whose count is not 0 may stand
+    elsewhere."""
     from sensing import arm_eye   # here, not at the top: arm_eye imports world
     cfg = env.scene_config
     pose = arm_start_pose(env.plan_robot_id, env.plan_client_id, start_joints(cfg))
@@ -271,6 +286,9 @@ def seen_xy_positions(env, rng, specs, occluder_info, reserved_xys) -> List[List
                         1, rng, constrain_to_reach=cfg.constrain_to_reach,
                         reserved_xys=list(reserved_xys) + places)
                 except RuntimeError:
+                    # no place in the rule's tries: counted with the refused
+                    # places, and the layout starts again
+                    refused += 1
                     break
                 box = _box_on_table(float(x), float(y), half, table_z)
                 if (arm_eye.box_in_frame(pose, box[0], box[1], margin_px)
@@ -286,8 +304,9 @@ def seen_xy_positions(env, rng, specs, occluder_info, reserved_xys) -> List[List
         if len(places) == len(specs):
             env.hide_from_seen_refused = refused
             if refused:
-                print(f"  [scene] {refused} place(s) outside the arm camera's first image "
-                      f"were drawn again for the targets the scene shows (seed {cfg.seed})")
+                print(f"  [scene] {refused} draw(s) for the targets the scene shows gave no "
+                      f"place seen whole in the arm camera's first image and were drawn "
+                      f"again (seed {cfg.seed})")
             return places
     raise RuntimeError(
         f"Could not place {len(specs)} targets inside the arm camera's first image "

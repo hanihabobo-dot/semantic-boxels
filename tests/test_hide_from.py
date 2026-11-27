@@ -2,15 +2,19 @@
 
 "fixed" (the default) is our fixed camera and must leave every scene what it
 was, seed for seed: the reference is tests/data/hide_from_fixed_scenes.json,
-written from the code before the switch existed.  "arm" hides from the wrist
+written from the code before the switch existed, and for the scenes that show
+targets tests/data/hide_from_fixed_shown_scenes.jsonl, written from the code
+just before the switch existed.  "arm" hides from the wrist
 camera at the arm's start configuration
 (TAMPURA's home) with the same rule: rays from that point to the target's
 eight corners are all stopped by a block.  In that family the target's box
 also keeps the generator's 5 mm from every block's box (the centre-distance
 clearance is only exact along a box axis, and from the arm's point the blocks
-stand diagonally).
+stand diagonally).  The arm family's scenes are pinned in
+tests/data/hide_from_arm_scenes.jsonl, written from this code.
 
-No window, no episode, no planner: scenes are built and read.
+No window, no episode, no planner: scenes are built and read (one test runs
+the first-image placement on a stand-in instead).
 """
 import json
 import sys
@@ -28,9 +32,23 @@ from acting import robot_utils  # noqa: E402
 from sensing import arm_eye  # noqa: E402
 from world import hide_from  # noqa: E402
 from world.boxel_env import BoxelTestEnv  # noqa: E402
-from world.world_scenes import SceneConfig, random_pairs_scene, stack_scene  # noqa: E402
+from world.world_scenes import (ObjectShape, ObjectSpec, SceneConfig,  # noqa: E402
+                                random_pairs_scene, stack_scene)
 
 TABLE = Path(__file__).resolve().parent / 'data' / 'hide_from_fixed_scenes.json'
+# Two more tables, one line a scene and seed after a first line that names the
+# code which wrote the table, its family, its seeds and each case's builder
+# (CASES below):
+#   SHOWN_TABLE  the fixed family's scenes that show targets, written from the
+#                code just before the switch existed;
+#   ARM_TABLE    the arm family's scenes, written from this code with the two
+#                counts of each build: pinned, so that an edit which moves a
+#                block or a target of these scenes is noticed.
+# Twelve seeds a case: few, so the tables stay small, and among them seeds 5,
+# 8 and 11, whose blocks the arm family draws again.
+SHOWN_TABLE = Path(__file__).resolve().parent / 'data' / 'hide_from_fixed_shown_scenes.jsonl'
+ARM_TABLE = Path(__file__).resolve().parent / 'data' / 'hide_from_arm_scenes.jsonl'
+TABLE_SEEDS = list(range(12))
 BACKGROUND = ('plane', 'table', 'robot')
 # TAMPURA's hand camera at its home configuration, in our frame, as measured
 # off screen three times: 0.263 m over the table top.
@@ -65,11 +83,12 @@ def build(seed, hide=None):
 
 def objects_of(cfg, env):
     """Per object: the position the generator drew and the pose its body has
-    in the built world (the table's 'position' and 'body')."""
+    in the built world (the table's 'position' and 'body').  A tray is left
+    out: it stands at its one place, nothing draws it."""
     spec_of = {s.name: s for s in list(cfg.occluders) + list(cfg.targets)}
     out = []
     for name, info in env.objects.items():
-        if name in BACKGROUND:
+        if name in BACKGROUND or info.is_tray:
             continue
         pos, orn = p.getBasePositionAndOrientation(info.object_id,
                                                    physicsClientId=env.client_id)
@@ -78,6 +97,19 @@ def objects_of(cfg, env):
                     'position': [float(v) for v in info.position],
                     'body': [float(v) for v in pos] + [float(v) for v in orn]})
     return out
+
+
+def first_differences(now, ref, limit=5):
+    """Where two lists of objects_of's rows differ, at most ``limit`` of
+    them: (name, key, value now, value in the table)."""
+    if len(now) != len(ref):
+        return [('objects', 'count', len(now), len(ref))]
+    out = []
+    for a, b in zip(now, ref):
+        for key in sorted(set(a) | set(b)):
+            if a.get(key) != b.get(key):
+                out.append((a.get('name'), key, a.get(key), b.get(key)))
+    return out[:limit]
 
 
 def corners(position, half):
@@ -132,11 +164,13 @@ def test_an_unknown_viewpoint_is_refused():
 
 
 def test_switch_off_every_scene_is_what_it_was():
-    """Seeds 0 to 39 against the table written from the stable base's code."""
+    """Seeds 0 to 39 against the table written from the stable base's code,
+    number for number: the table's floats read back as they were written, and
+    the same draws in the same simulator give the same poses."""
     with open(TABLE) as f:
         table = json.load(f)['seeds']
     assert sorted(int(s) for s in table) == list(range(40))
-    worst = 0.0
+    differ = {}
     for seed in range(40):
         ref = table[str(seed)]
         cfg, env, err = build(seed)
@@ -151,11 +185,9 @@ def test_switch_off_every_scene_is_what_it_was():
             env.close()
         assert [(o['name'], o['role'], o['half']) for o in now] == \
                [(o['name'], o['role'], o['half']) for o in ref['objects']], seed
-        for a, b in zip(now, ref['objects']):
-            for key in ('position', 'body'):
-                worst = max(worst, float(np.abs(np.array(a[key])
-                                                - np.array(b[key])).max()))
-    assert worst <= 1e-9, f"largest difference in a position or body pose: {worst}"
+        if now != ref['objects']:
+            differ[seed] = first_differences(now, ref['objects'])
+    assert not differ, f"positions or body poses that differ from the table: {differ}"
 
 
 def test_the_arm_point_is_tampuras_hand_camera_at_its_home():
@@ -174,7 +206,7 @@ def test_the_arm_point_is_tampuras_hand_camera_at_its_home():
         assert np.allclose(eye, ARM_EYE, atol=1e-4), eye
         assert abs((eye[2] - env.table_surface_height) - 0.2633) < 1e-3
         env.scene_config.hide_from = 'arm'
-        assert np.allclose(hide_from.viewpoint(env), eye, atol=0.0)
+        assert np.array_equal(hide_from.viewpoint(env), eye)   # the same read again
     finally:
         env.close()
 
@@ -217,8 +249,8 @@ def test_arm_scenes_hide_each_hidden_target_from_the_arm_point():
                 if o['role'] != 'occluder':
                     continue
                 # the blocks' first draw does not read the viewpoint
-                d = np.abs(np.array(now[o['name']]['position']) - np.array(o['position']))
-                assert float(d.max()) <= 1e-12, (seed, o['name'], d)
+                assert now[o['name']]['position'] == o['position'], \
+                    (seed, o['name'], now[o['name']]['position'], o['position'])
     # seeds 5, 8 and 11 could not hide two targets behind the blocks as first drawn
     assert {5, 8, 11} <= set(redrawn), redrawn
 
@@ -240,7 +272,7 @@ def test_a_redrawn_scene_moves_its_blocks_in_both_clients_and_is_the_same_twice(
                                                           physicsClientId=env.client_id)
                 twin, _ = p.getBasePositionAndOrientation(env.plan_body_id(info.object_id),
                                                           physicsClientId=env.plan_client_id)
-                assert np.allclose(here, info.position, atol=1e-12), name
+                assert np.array_equal(here, info.position), name   # one body read twice
                 # The twin stands where the block was drawn, on the table top;
                 # the executing client's body has settled since (measured on
                 # seed 5: 85 micrometres down, under 10 sideways).
@@ -288,8 +320,9 @@ def test_a_stack_scene_stands_whole_in_the_arm_cameras_first_image():
     every cube's box (as drawn) lies in the image of the arm camera at its
     start configuration with the frame margin the checks after an action ask
     for, and no other cube stands between the camera and one of its corners
-    (the simulator's own rays).  A seed in which no place was refused stands
-    where the plain draw of the fixed family puts it."""
+    (the simulator's own rays).  A seed whose count of refused draws
+    (hide_from_seen_refused) is 0 stands where the plain draw of the fixed
+    family puts it."""
     for seed in range(20):
         cfg, env, err = build_stack(seed, hide='arm')
         assert env is not None, (seed, err)
@@ -319,7 +352,7 @@ def test_a_stack_scene_stands_whole_in_the_arm_cameras_first_image():
             try:
                 for n, i in plain.objects.items():
                     if n not in BACKGROUND:
-                        assert np.allclose(i.position, now[n], atol=1e-12), (seed, n)
+                        assert [float(v) for v in i.position] == now[n], (seed, n)
             finally:
                 plain.close()
 
@@ -336,3 +369,173 @@ def test_a_stack_scene_in_the_arm_family_is_the_same_twice():
         if first is None:
             first = scene
     assert first == scene
+
+
+class _ScriptedDraw:
+    """A stand-in for BoxelTestEnv in seen_xy_positions, with no world: the
+    scene, the table top, and a draw (``_random_xy_positions``) that hands out
+    the places of ``script`` in turn and raises RuntimeError for a None, as
+    the rule does when its tries find no place.  It keeps what each call of
+    the draw was given."""
+
+    table_surface_height = 0.33
+    plan_robot_id = plan_client_id = None   # arm_start_pose is replaced
+
+    def __init__(self, cfg, script):
+        self.scene_config = cfg
+        self.script = list(script)
+        self.calls = []
+
+    def _random_xy_positions(self, n, rng, constrain_to_reach=False, reserved_xys=None):
+        self.calls.append((n, [list(xy) for xy in reserved_xys or []]))
+        place = self.script.pop(0)
+        if place is None:
+            raise RuntimeError(f"Could not place {n} objects")
+        return [list(place)]
+
+
+def test_a_draw_that_finds_no_place_is_counted_with_the_refused_places(monkeypatch):
+    """seen_xy_positions on a stand-in: the arm camera's pose is replaced by a
+    point high over the table, from which neither of the two places below
+    hides the other; the image test by "the box lies right of x = -0.5"; the
+    draw by a script.  A draw that finds no place starts the layout again and
+    is counted with the places refused for not being seen whole, so a count of
+    0 means that each target took the first place its draw gave, as the plain
+    draw does."""
+    pose = np.eye(4)
+    pose[:3, 3] = [0.0, 0.0, 5.0]
+    monkeypatch.setattr(hide_from, 'arm_start_pose', lambda robot_id, client, joints: pose)
+    monkeypatch.setattr(arm_eye, 'box_in_frame',
+                        lambda camera_pose, lo, hi, margin_px: lo[0] > -0.5)
+    cube = [0.02, 0.02, 0.02]
+    cfg = SceneConfig(occluders=[], targets=[ObjectSpec(ObjectShape.BOX, cube, name='a'),
+                                             ObjectSpec(ObjectShape.BOX, cube, name='b')],
+                      seed=7, hide_from='arm')
+    seen_a, seen_b, unseen = [-0.3, 0.0], [0.3, 0.0], [-0.6, 0.0]
+    rng = np.random.RandomState(0)   # handed on to the draw, which does not read it
+
+    # nothing refused: each target takes the first place its draw gives
+    env = _ScriptedDraw(cfg, [seen_a, seen_b])
+    assert hide_from.seen_xy_positions(env, rng, cfg.targets, [], []) == [seen_a, seen_b]
+    assert env.hide_from_seen_refused == 0
+    # one place a draw, the places already taken reserved
+    assert env.calls == [(1, []), (1, [seen_a])]
+
+    # first layout: a takes its place, b's draw finds none (counted) and the
+    # layout starts again; second layout: a's first place is not seen whole
+    # (counted), its second is, and b takes its place
+    env = _ScriptedDraw(cfg, [seen_a, None, unseen, seen_a, seen_b])
+    assert hide_from.seen_xy_positions(env, rng, cfg.targets, [], []) == [seen_a, seen_b]
+    assert env.hide_from_seen_refused == 2
+    assert env.calls == [(1, []), (1, [seen_a]), (1, []), (1, []), (1, [seen_a])]
+    assert env.script == []
+
+    # a draw that never finds a place: every layout starts again, and after
+    # REDRAW_LAYOUTS layouts the scene is refused, with no count kept
+    env = _ScriptedDraw(cfg, [None] * hide_from.REDRAW_LAYOUTS)
+    with pytest.raises(RuntimeError, match="first image"):
+        hide_from.seen_xy_positions(env, rng, cfg.targets, [], [])
+    assert len(env.calls) == hide_from.REDRAW_LAYOUTS and env.script == []
+    assert not hasattr(env, 'hide_from_seen_refused')
+
+
+def tray_scene(seed):
+    """The scene of --goal find-and-tray-stack: random pairs with one target
+    shown beside the hidden ones, and the tray (test_full_pipeline turns it
+    on for that goal)."""
+    cfg = random_pairs_scene(n_occluders=2, extra_distractors=1, seed=seed)
+    cfg.enable_tray = True
+    return cfg
+
+
+# The cases of SHOWN_TABLE and ARM_TABLE: label -> (the builder as the tables
+# name it, the builder).
+CASES = {
+    'stack': ('stack_scene(n_objects=3, seed)',
+              lambda seed: stack_scene(n_objects=3, seed=seed)),
+    'pairs': ('random_pairs_scene(n_occluders=2, extra_distractors=0, seed)',
+              lambda seed: random_pairs_scene(n_occluders=2, extra_distractors=0, seed=seed)),
+    'pairs_tray': ('random_pairs_scene(n_occluders=2, extra_distractors=1, seed), '
+                   'enable_tray=True', tray_scene),
+}
+
+
+def table_row(label, seed, hide=None):
+    """(row, counts) of a case's scene as this code builds it: the row as the
+    tables hold it (an arm row with the two counts of its build), and the two
+    counts (hide_from_redraws, hide_from_seen_refused), None when the scene
+    is refused."""
+    cfg = CASES[label][1](seed)
+    if hide is not None:
+        cfg.hide_from = hide
+    row = {'case': label, 'seed': seed, 'n_hidden': int(cfg.n_hidden_targets)}
+    try:
+        env = BoxelTestEnv(gui=False, scene_config=cfg)
+    except RuntimeError as e:
+        row.update(builds=False, error=str(e)[:120])
+        return row, None
+    try:
+        row.update(builds=True, objects=objects_of(cfg, env))
+        counts = (int(getattr(env, 'hide_from_redraws', 0)),
+                  int(getattr(env, 'hide_from_seen_refused', 0)))
+    finally:
+        env.close()
+    if hide is not None:
+        row.update(redraws=counts[0], seen_refused=counts[1])
+    return row, counts
+
+
+def row_differences(now, ref, limit=5):
+    """Where a scene's row differs from the table's: its entries other than
+    the objects, then the objects (first_differences)."""
+    out = [(key, now.get(key), ref.get(key)) for key in sorted(set(now) | set(ref))
+           if key != 'objects' and now.get(key) != ref.get(key)]
+    return (out + first_differences(now.get('objects', []), ref.get('objects', [])))[:limit]
+
+
+def compare_with_table(path, family, labels, hide=None):
+    """Every row of a table (a first line naming the code, the family, the
+    seeds and each case's builder, then a line a case and seed) against this
+    code's build of the same scene, number for number.  Returns the two counts
+    of every build, by (case, seed)."""
+    with open(path, encoding='utf-8') as f:
+        header, *rows = [json.loads(line) for line in f if line.strip()]
+    assert header['family'] == family and header['seeds'] == TABLE_SEEDS, header
+    assert header['cases'] == {k: CASES[k][0] for k in labels}, header['cases']
+    assert [(r['case'], r['seed']) for r in rows] == \
+           [(k, s) for k in labels for s in TABLE_SEEDS]
+    differ, counts = {}, {}
+    for ref in rows:
+        now, n = table_row(ref['case'], ref['seed'], hide)
+        if n is not None:
+            counts[(ref['case'], ref['seed'])] = n
+        if now != ref:
+            differ[(ref['case'], ref['seed'])] = row_differences(now, ref)
+    assert not differ, f"scenes that differ from {path.name}: {differ}"
+    return counts
+
+
+def test_switch_off_scenes_that_show_targets_are_what_they_were():
+    """The fixed family's scenes that show targets against SHOWN_TABLE, number
+    for number: the stack scene (three cubes, all shown) and the scene of
+    --goal find-and-tray-stack (one target shown beside the hidden ones).
+    _create_targets draws the shown targets after the hidden ones, with the
+    blocks, the tray and the hidden places reserved, so this compares that
+    draw with what it was before the switch.  No build of the fixed family
+    draws its blocks again or draws a target into the first image: both
+    counts stay 0."""
+    counts = compare_with_table(SHOWN_TABLE, 'fixed', ('stack', 'pairs_tray'))
+    assert set(counts.values()) <= {(0, 0)}, counts
+
+
+def test_arm_scenes_stand_where_the_pinned_table_puts_them():
+    """The arm family's scenes against ARM_TABLE, number for number: random
+    pairs that hide every target, the scene of --goal find-and-tray-stack (its
+    shown target drawn by the plain draw, with the places hidden from the arm
+    camera reserved) and the stack scene (every cube drawn into the first
+    image); for each, the places of its blocks and of every target, hidden and
+    shown, and the two counts of its build.  An edit that moves any of them
+    fails here; a move that is meant writes the table again."""
+    counts = compare_with_table(ARM_TABLE, 'arm', ('pairs', 'pairs_tray', 'stack'), hide='arm')
+    # the table holds blocks drawn again: seeds 5, 8 and 11 of random pairs
+    assert all(counts[('pairs', s)][0] >= 1 for s in (5, 8, 11)), counts
