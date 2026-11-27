@@ -123,7 +123,7 @@ KNOWN_LIVE_DIFFERENCES = {}
 # any other difference fails
 # test_paper_recordings_differ_from_live_only_by_accepted_off_entries.
 # The accepted entries, by the record that holds them:
-#   * the run record (run_config), six entries:
+#   * the run record (run_config), seven entries:
 #       gui_page 'off': the page beside the window, a switch that is off;
 #       hide_from 'fixed': the eye point our table scene hides its targets
 #         from (world/hide_from.py) at its default, the fixed camera, under
@@ -136,8 +136,9 @@ KNOWN_LIVE_DIFFERENCES = {}
 #         repeats either draw, so both are always 0 there;
 #       interior_regions 'off' and eye_start_joints '': the region under a
 #         cover and the arm's start configuration as typed, written always;
-#         the two tabletop recordings ran with both at these values.
-#     The test accepts each of the six only as an entry that the replay's
+#         the two tabletop recordings ran with both at these values;
+#       lw1 'off': LW1's planning model (Plan A); the six ran our own arm.
+#     The test accepts each of the seven only as an entry that the replay's
 #     timing_summary.json holds and the live one lacks, and checks its value
 #     there against ACCEPTED_OFF_ENTRIES.  A tabletop replay stores them in
 #     timing_summary.json (and its console echoes the run record as it stands
@@ -145,17 +146,17 @@ KNOWN_LIVE_DIFFERENCES = {}
 #     from the live one for other reasons).  A find_dice replay stores no run
 #     record.
 #   * the bridge's switches (bridge_episode.json) and the ledger's domain row:
-#     nothing here.  The six already carry look and eye.  A branch that adds a
-#     switch which is off in the paper's setup (LW1's ``lw1: 'off'``) names it
-#     in these two tables, with the value.
+#     lw1 'off' (Plan A).  The six already carry look and eye.  A branch that
+#     adds a switch which is off in the paper's setup names it in these two
+#     tables, with the value.
 #   * the bridge's record beside its switches (bridge_episode.json's own
 #     entries): gui_page 'off' and draw '', what the window showed; a replay
 #     has no window.
 PAPER_RECORDINGS = ('r140', 'r141', 'r204', 'r293', 'rp1o3_look', 'stack0_look')
 ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 'hide_from_redraws': 0,
                                        'hide_from_seen_refused': 0, 'interior_regions': 'off',
-                                       'eye_start_joints': ''},
-                        'bridge_episode.json': {}, 'domain_row': {},
+                                       'eye_start_joints': '', 'lw1': 'off'},
+                        'bridge_episode.json': {'lw1': 'off'}, 'domain_row': {'lw1': 'off'},
                         'bridge_record': {'gui_page': 'off', 'draw': ''}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
 

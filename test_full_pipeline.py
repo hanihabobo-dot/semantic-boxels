@@ -3333,8 +3333,7 @@ if __name__ == "__main__":
     # (empty: the default start, sensing/arm_eye.py).
     run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
     run_config["eye_start_joints"] = getattr(args, 'eye_start_joints', '')
-    if lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off')) != 'off':     # Plan A
-        run_config["lw1"] = lw1_domain.lw1_form_of(args.lw1)
+    run_config["lw1"] = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # Plan A; 'off' is written too
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.

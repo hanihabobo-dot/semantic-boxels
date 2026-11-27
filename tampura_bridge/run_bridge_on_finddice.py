@@ -182,8 +182,8 @@ def main():
     ap.add_argument('--look', choices=('off', 'on', 'boxel', 'centred'), default='boxel')
     # Plan A (the arm "Boxels + LW1's planning model"): the boxel look planned
     # with LW1's planning model, written by hand as PDDL (pipeline_args'
-    # --lw1, same choices and default); passed through only when not off, so
-    # a run of arm R has the switches (and the record) it had before.
+    # --lw1, same choices and default); passed through and recorded always,
+    # 'off' (our own arm R) as well.
     ap.add_argument('--lw1', choices=('off', 'literals', 'fluents'), default='off')
     # Path 9, the arm camera only (arm_eye): every image from the arm camera
     # (main() refuses it without a look); passed through and recorded always,
@@ -354,8 +354,7 @@ def main():
                   'save_screenshots': a.save_screenshots,
                   'look': a.look})
     cfg.switches['eye'] = a.eye                           # path 9, the arm camera only
-    if a.lw1 != 'off':                                    # Plan A, LW1's planning model
-        cfg.switches['lw1'] = a.lw1
+    cfg.switches['lw1'] = a.lw1                           # Plan A, LW1's planning model; 'off' is written too
     cfg.driver = {'events': events, 'seed': config['global_seed'],
                   'rng_untouched': rng_untouched,
                   'pythonhashseed': os.environ.get('PYTHONHASHSEED')}

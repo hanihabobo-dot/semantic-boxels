@@ -86,16 +86,19 @@ def test_a_form_without_the_boxel_look_is_refused_first(tfp, monkeypatch):
         _modes(tfp, monkeypatch, ['--lw1', 'literals'])
 
 
-# ----- 2. the records of an off run -------------------------------------------
+# ----- 2. the records: lw1 is written always, 'off' too (main's rule) ----------
 
-def test_the_domain_row_names_lw1_only_when_a_form_is_on():
+def test_the_domain_row_names_lw1_always():
     tree = _tree('planning', 'planner_setup.py')
     spreads = [ast.unparse(d) for d in ast.walk(tree) if isinstance(d, ast.IfExp)
                and "'lw1'" in ast.unparse(d.body)]
-    assert spreads == ["{'lw1': st.setup.lw1_form} if st.setup.lw1_form != 'off' else {}"]
+    assert spreads == []
+    keywords = [ast.unparse(k.value) for c in ast.walk(tree) if isinstance(c, ast.Call)
+                for k in c.keywords if k.arg == 'lw1']
+    assert keywords == ['st.setup.lw1_form']
 
 
-def test_the_bridge_passes_lw1_only_when_not_off():
+def test_the_bridge_passes_lw1_always():
     tree = _tree('tampura_bridge', 'run_bridge_on_finddice.py')
     (flag,) = [c for c in ast.walk(tree) if isinstance(c, ast.Call)
                and ast.unparse(c.func).endswith('add_argument') and c.args
@@ -105,17 +108,16 @@ def test_the_bridge_passes_lw1_only_when_not_off():
     writes = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
               and "'lw1'" in ast.unparse(n.targets[0])]
     assert [ast.unparse(w) for w in writes] == ["cfg.switches['lw1'] = a.lw1"]
-    (guard,) = _ifs_with_test(tree, "a.lw1 != 'off'")
-    assert _inside(writes[0], guard)
+    assert _ifs_with_test(tree, "a.lw1 != 'off'") == []
 
 
-def test_run_config_names_lw1_only_when_a_form_is_on():
+def test_run_config_names_lw1_always():
     tree = _tree('test_full_pipeline.py')
     writes = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
               and ast.unparse(n.targets[0]) == "run_config['lw1']"]
     assert len(writes) == 1
-    guards = _ifs_with_test(tree, "lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off')) != 'off'")
-    assert len(guards) == 1 and _inside(writes[0], guards[0])
+    assert ast.unparse(writes[0].value) == "lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))"
+    assert _ifs_with_test(tree, "lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off')) != 'off'") == []
 
 
 # ----- 3. G10r on hand-made rows ----------------------------------------------

@@ -61,8 +61,8 @@ def build_planner(st, env, slip_fixes, args):
                                search_initial_complexity=st.setup.search_initial_complexity,
                                slip_fixes=slip_fixes.spec(),                  # BF#59
                                look=st.setup.look_mode,                       # path 9; 'off' is written too
-                               # Plan A: the form of LW1's planning model; no key in a run of arm R.
-                               **({'lw1': st.setup.lw1_form} if st.setup.lw1_form != 'off' else {})))
+                               # Plan A: the form of LW1's planning model; 'off' (arm R) is written too.
+                               lw1=st.setup.lw1_form))
     # #P4 B3(d): the scene's reach envelope (None: streams' constants),
     # and D7 (i) to (iii): the home joints, and with a declared goal
     # configuration its init facts and the goal conjunct.
