@@ -1328,7 +1328,7 @@ def plan_or_stop(st, env, execution):
     # never observed empty, and the run outcome discloses them.
     known_empty = (st.setup.belief.get_known_empty_shadows()
                    + st.setup.belief.get_parked_shadows())
-    if st.setup.lw1_form != 'off':      # Plan A: the form and each region's source for both plan calls
+    if getattr(st.setup, 'lw1_form', 'off') != 'off':      # Plan A: the form and each region's source for both plan calls
         st.setup.planner.lw1_knowledge = lw1_init.Lw1Knowledge(st.setup.lw1_form, st.setup.belief, st.counts.plan_count)
 
     # Giveup parole (2026-08-21): see the pick_giveup_marked_at
