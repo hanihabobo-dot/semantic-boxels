@@ -445,3 +445,117 @@ def test_outcome_field(tmp_path):
     out = bg.episode_outcome([0.0, 1.0], 'RuntimeError: x', bad)
     assert out['status'] == 'crashed' and not out['success']
     assert bg.episode_outcome([], None, ok)['status'] == 'failure'
+
+
+# ----- the look (path 9): G5's look rule and G15L -------------------------
+# The rows of a look step as the paper's setup writes them (taken from the
+# recorded run r140, plan 1 step 2): the belief changes of the regions the
+# look's facts name, on the channel planned_look_render; the step's
+# look_reveals row (what the plan named) and look_result row (what the
+# render did); the step ends as look_outcome.
+
+LOOK_PLAN = [['move', 'cfg:q_home', 'cfg:look_q', 'free_003', 'Trajectory@1'],
+             ['look', 'dice', 'shadow_of_b', 'free_003', 'cfg:look_q']]
+LOOK_NAMED = ['interior_of_b', 'shadow_of_b']
+
+
+def clean_look():
+    rows = [{'kind': 'ledger_open'},
+            {'kind': 'plan', 'plan_id': 1, 'call': 'mission',
+             'actions': LOOK_PLAN, 'plan_obj': 77}]
+    for k, a in enumerate(LOOK_PLAN, 1):
+        at = {'plan': 1, 'step': k}
+        rows.append(dict(at, kind='step', action=a[0], args=a[1:], plan_obj=77))
+        if a[0] == 'look':
+            rows.append(dict(at, kind='belief', region='shadow_of_b', op='status',
+                             status='not_here', channel='planned_look_render'))
+            rows.append(dict(at, kind='belief', region='shadow_of_b', op='remove',
+                             status=None, channel='planned_look_render'))
+            rows.append(dict(at, kind='look_reveals', config='look_q',
+                             named=list(LOOK_NAMED)))
+            rows.append(dict(at, kind='look_result', reason='look_not_found',
+                             obj='dice', region='shadow_of_b', config='look_q',
+                             outcomes={'shadow_of_b': 'contains_nontarget',
+                                       'interior_of_b': 'still_blocked'}))
+        rows.append(dict(at, kind='step_end',
+                         status='look_outcome' if a[0] == 'look' else 'ok'))
+    rows.append({'kind': 'ledger_close', 'write_errors': 0})
+    return rows
+
+
+def _edit_look(pred, change=None):
+    """clean_look() with every row pred picks changed, or left out when
+    change is None."""
+    out = []
+    for r in clean_look():
+        if pred(r):
+            if change is None:
+                continue
+            change(r)
+        out.append(r)
+    return out
+
+
+def test_clean_look_ledger_passes(tmp_path):
+    res = run(tmp_path, clean_look())
+    assert res['ledger'] == res['G3'] == res['G4'] == res['G5'] == \
+        res['G15'] == res['G15L'] == 'PASS'
+
+
+def test_a_ledger_without_a_look_has_no_look_row(tmp_path):
+    assert 'G15L' not in run(tmp_path, clean())
+
+
+_LOOK_BELIEF = lambda r: r['kind'] == 'belief'                    # noqa: E731
+_LOOK_REMOVE = lambda r: r['kind'] == 'belief' and r['op'] == 'remove'   # noqa: E731
+
+
+@pytest.mark.parametrize('name,rows,failing,passing', [
+    ('a region the look did not name',
+     _edit_look(_LOOK_REMOVE, lambda r: r.update(region='shadow_of_c')),
+     ('G5',), ('G15L',)),
+    ('a named region of another step',
+     _edit_look(_LOOK_REMOVE, lambda r: r.update(step=1)),
+     ('G5',), ('G15L',)),
+    ('no look_reveals row',
+     _edit_look(lambda r: r['kind'] == 'look_reveals'),
+     ('G5', 'G15L'), ()),
+    ('an empty named set',
+     _edit_look(lambda r: r['kind'] == 'look_reveals', lambda r: r.update(named=[])),
+     ('G5',), ('G15L',)),
+    ('no look_result row',
+     _edit_look(lambda r: r['kind'] == 'look_result'),
+     ('G15L',), ('G5',)),
+    ('a belief change without a channel',
+     _edit_look(_LOOK_BELIEF, lambda r: r.update(channel=None)),
+     ('G5',), ('G15L',)),
+    ('the sense channel on a look step',
+     _edit_look(_LOOK_BELIEF, lambda r: r.update(channel='planned_sense_render')),
+     ('G5',), ('G15L',)),
+    ('an unlabelled end of the look step',
+     _edit_look(lambda r: r['kind'] == 'step_end' and r['step'] == 2,
+                lambda r: r.update(status='unlabelled')),
+     ('G3',), ('G5', 'G15L')),
+])
+def test_look_tampering_fails(tmp_path, name, rows, failing, passing):
+    res = run(tmp_path, rows)
+    for gate in failing:
+        assert res[gate] == 'FAIL', (name, gate)
+    for gate in passing:
+        assert res[gate] == 'PASS', (name, gate)
+
+
+def test_a_park_of_a_blocked_view_passes_and_its_return_needs_a_suspension(tmp_path):
+    # A look whose view stays blocked parks the region on the channel
+    # strike_park: a named channel, so the ledger stays clean.
+    park = {'kind': 'belief', 'plan': 1, 'step': 2, 'region': 'interior_of_b',
+            'op': 'status', 'status': 'unresolved', 'channel': 'strike_park'}
+    rows = clean_look()
+    k = next(i for i, r in enumerate(rows) if r['kind'] == 'look_reveals')
+    parked = rows[:k] + [park] + rows[k:]
+    res = run(tmp_path, parked)
+    assert res['G5'] == res['G15L'] == 'PASS'
+    # ... but such a park is not a suspension: its return to unknown on the
+    # channel suspension_over has no open suspension and fails.
+    back = dict(park, status='unknown', channel='suspension_over')
+    assert run(tmp_path, rows[:k] + [park, back] + rows[k:])['G5'] == 'FAIL'
