@@ -37,6 +37,7 @@ def page():
     yield started
     gui_page.stop()
     assert boxel_data._watcher is None and run_logger._step_watcher is None
+    assert run_logger._run_end_watcher is None
     boxel_data.watch(None)
 
 
@@ -158,6 +159,7 @@ def test_a_steps_row_goes_to_the_log_when_the_dispatcher_ends_the_step(page, lin
     page_boxels.show_on_page(page, reg)
     report = page.shadow_report
     assert run_logger._step_watcher == report.step_over
+    assert run_logger._run_end_watcher == report.close
     step(1, 2, 'look')
     reg.remove_boxel('shadow_of_green_object')
     assert len(lines()) == 1                      # the step is under way: no line yet
@@ -455,3 +457,25 @@ def test_the_first_answer_the_page_can_give_already_has_the_starts_row(page, mon
     page_boxels.show_on_page(page, _registry())
     assert [r['when'] for r in first[0]['shadow_changes']] == ['the start']
     assert [r['when'] for r in _served(page)['shadow_changes']] == ['the start']
+
+
+def test_a_row_left_open_by_a_step_that_raised_reaches_the_run_log(tmp_path):
+    """The run log closes its handlers before the page lingers at the
+    process's end, so the report's open row is written when the log closes:
+    RunLogger.close() tells the watcher first, and a line logged there is in
+    the log file."""
+    import logging
+    from console import run_logger
+    logger = run_logger.RunLogger(verbosity='quiet', log_dir=str(tmp_path / 'logs'))
+    told = []
+
+    def last_row():
+        told.append(1)
+        logging.getLogger('shadows').info('change 9 at the end: the open row')
+    run_logger.watch_run_end(last_row)
+    try:
+        logger.close()
+    finally:
+        run_logger.watch_run_end(None)
+    assert told == [1] and run_logger._run_end_watcher is None
+    assert 'change 9 at the end: the open row' in open(logger.log_path, encoding='utf-8').read()

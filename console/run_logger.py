@@ -203,6 +203,11 @@ class RunLogger:
 
     def close(self):
         """Restore stdout, flush the log file, and remove handlers."""
+        if _run_end_watcher is not None:   # the page's shadow report: its open row, while the log is open
+            try:
+                _run_end_watcher()
+            except Exception:
+                pass
         ledger_close()
         logging.info('Run finished : %s',
                      datetime.now().strftime('%Y-%m-%d_%H-%M-%S'))
@@ -244,6 +249,7 @@ _dispatch = None
 _provenance = []
 _ledger_t0 = None     # time.perf_counter() at ledger_open (M7's suspension times)
 _step_watcher = None  # told when a dispatched step ends (watch_step_end); None without a page
+_run_end_watcher = None  # told when the run's log is about to close (watch_run_end); None without a page
 
 # The ways a dispatched step may end.  'ok' is the only one that lets the
 # dispatcher go on to the next step of the same plan; every other value is
@@ -368,6 +374,14 @@ def watch_step_end(fn) -> None:
     page).  Display and logging only: what it does never reaches the run."""
     global _step_watcher
     _step_watcher = fn
+
+
+def watch_run_end(fn) -> None:
+    """One function called with nothing when the run's log closes, before its
+    handlers go, so a line it logs is still written (None: nobody, as in
+    every run without a page).  Display and logging only."""
+    global _run_end_watcher
+    _run_end_watcher = fn
 
 
 def current_dispatch():

@@ -73,6 +73,8 @@ def show_on_page(page, registry, env=None) -> None:
         page.shadow_report = shadow_report.ShadowReport(registry, _label_for_boxel)
         from console import run_logger            # a step's row goes to the log when the step ends
         run_logger.watch_step_end(page.shadow_report.step_over)
+        # and a row still open when the run ends (a step that raised) while the log is open
+        run_logger.watch_run_end(page.shadow_report.close)
     except Exception:
         pass
     try:

@@ -284,6 +284,9 @@ class Page:
             if (rl is not None and self.shadow_report is not None
                     and getattr(rl, '_step_watcher', None) == self.shadow_report.step_over):
                 rl.watch_step_end(None)
+            if (rl is not None and self.shadow_report is not None
+                    and getattr(rl, '_run_end_watcher', None) == self.shadow_report.close):
+                rl.watch_run_end(None)
         except Exception:
             pass
         try:
