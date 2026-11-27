@@ -33,6 +33,7 @@ from world.world_scenes import (ObjectShape, OBJECT_COLORS, ObjectSpec, SceneCon
                           default_scene, mixed_shapes_scene, stack_scene,
                           scalability_scene, random_pairs_scene)
 from world.world_placement import WorldPlacement
+from world import hide_from
 
 # BF#59 solver_iters: the switch of the executing world's solver iterations
 # (robot_utils.SOLVER_ITERATIONS), read here for our own world and in
@@ -902,6 +903,11 @@ class BoxelTestEnv(WorldPlacement):
                     reserved_xys=reserved_xys,
                     constrain_to_reach=cfg.constrain_to_reach,
                 )
+                if result is None and hide_from.redraws_blocks(cfg):
+                    # Every family but "fixed": the blocks are drawn again
+                    # until the targets can be hidden behind them.
+                    result, occluder_info, reserved_xys = hide_from.redraw_blocks(
+                        self, rng, n_hidden, occluder_info, reserved_xys)
                 if result is None:
                     # Single-shot contract: if the raycast-verified
                     # placement helper cannot satisfy the request, fail

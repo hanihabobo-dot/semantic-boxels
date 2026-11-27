@@ -96,6 +96,71 @@ def box_clearance(scene_config) -> bool:
     return getattr(scene_config, 'hide_from', 'fixed') != 'fixed'
 
 
+# How often the blocks are drawn again before a scene is given up
+# (redraw_blocks).
+REDRAW_LAYOUTS = 200
+
+
+def redraws_blocks(scene_config) -> bool:
+    """Whether the blocks are drawn again when the targets cannot be hidden
+    behind them as first drawn (``redraw_blocks``): in every family but
+    ``fixed``, whose scenes stay what they were, seeds that cannot build
+    included."""
+    return getattr(scene_config, 'hide_from', 'fixed') != 'fixed'
+
+
+def redraw_blocks(env, rng, n_hidden: int, occluder_info, reserved_xys,
+                  hidden_margin: float = 0.10):
+    """Draw the blocks' places again until the scene's hidden targets can be
+    hidden behind them: ``(hidden_xys, occluder_info, reserved_xys)`` of the
+    first layout that works, with the blocks standing there in both clients;
+    ``(None, occluder_info, reserved_xys)`` as given when none of
+    ``REDRAW_LAYOUTS`` layouts works.
+
+    The first draw of the blocks does not ask whether anything can hide
+    behind them.  Each hidden target needs a place behind a block of its own,
+    as seen from the eye point, that lies on the table window, inside the
+    arm's reach and clear of the other bodies; a block near the far edge of
+    that window has no such place.  So a seed could end at "Could not place N
+    hidden targets" although the table has room.  Here the same seed goes on:
+    new places for the blocks from the targets' own random stream (``rng``),
+    the same rules as the first draw (``_random_xy_positions``), then the
+    hidden places again (``_hidden_xy_positions``).  A scene stays a function
+    of its seed, and a seed whose first draw works is what it was.  The
+    number of redraws is kept on the env (``hide_from_redraws``)."""
+    cfg = env.scene_config
+    blocks = [info for info in env.objects.values() if info.is_occluder]
+    tray = [list(env._tray_xy)] if env._tray_xy is not None else []
+    for redraw in range(1, REDRAW_LAYOUTS + 1):
+        try:
+            xys = env._random_xy_positions(
+                len(blocks), rng, constrain_to_reach=cfg.constrain_to_reach,
+                reserved_xys=tray or None)
+        except RuntimeError:
+            continue
+        for info, (x, y) in zip(blocks, xys):
+            # on the table top, as _create_occluders stands a block
+            pos = [float(x), float(y), float(env.table_surface_height) + float(info.size[2]) / 2.0]
+            p.resetBasePositionAndOrientation(info.object_id, pos, [0, 0, 0, 1],
+                                              physicsClientId=env.client_id)
+            p.resetBasePositionAndOrientation(env.plan_body_id(info.object_id), pos, [0, 0, 0, 1],
+                                              physicsClientId=env.plan_client_id)
+            info.position = np.array(pos)
+        new_info = [((float(x), float(y)), float(max(info.size[0], info.size[1]) / 2.0))
+                    for info, (x, y) in zip(blocks, xys)]
+        new_reserved = [list(xy) for xy, _ in new_info] + tray
+        found = env._hidden_xy_positions(
+            target_specs=cfg.targets[:n_hidden], occluder_info=new_info, rng=rng,
+            hidden_margin=hidden_margin, reserved_xys=new_reserved,
+            constrain_to_reach=cfg.constrain_to_reach)
+        if found is not None:
+            env.hide_from_redraws = redraw
+            print(f"  [scene] the blocks were drawn again {redraw} time(s) before the "
+                  f"targets could be hidden behind them (seed {cfg.seed})")
+            return found, new_info, new_reserved
+    return None, occluder_info, reserved_xys
+
+
 def boxes_apart(tx: float, ty: float, hx: float, hy: float,
                 occluder_info: Sequence[Tuple[Tuple[float, float], float]],
                 buffer: float) -> bool:
