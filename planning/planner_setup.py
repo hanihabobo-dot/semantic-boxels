@@ -147,5 +147,6 @@ def arm_observe_views(st, env):
             if st.setup.look_mode == 'boxel':
                 st.setup.planner.look_views = look_views.LookViews(
                     st.setup.planner.m8_views, reachable=st.setup.planner.streams.ee_reachable)
+                st.setup.planner.pick_blockers = st.setup.pick_blockers   # PLAN_BLOCKED_PICK.md Part A
             st.setup.planner.look_on = True
             st.setup.planner.look_mode = st.setup.look_mode

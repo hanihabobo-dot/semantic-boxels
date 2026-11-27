@@ -257,6 +257,9 @@ class PDDLStreamPlanner:
         self.look_mode = 'off'           # 'boxel' or 'centred' when look_on
         self.look_views = None
         self.last_look_stats: Dict[str, Any] = {}
+        # Part A of PLAN_BLOCKED_PICK.md (--pick-blockers on, set by main()
+        # with the boxel look): _build_init adds the pick-blocker facts.
+        self.pick_blockers = False
         # BF#53: further pddlstream solve() keyword arguments from main()'s
         # --search-effort-weight and --search-initial-complexity (see
         # run_logger); empty is pddlstream's own default for each.
@@ -737,6 +740,11 @@ class PDDLStreamPlanner:
             self.last_look_stats = _look_facts(
                 init, target_objects, shadows, held_obj, current_config,
                 _pose_known)
+        if look_on and self.pick_blockers:
+            # Part A: the hand's way down to every pick, tested in the plan
+            # twin; a fact for each body in the way (pick_blockers.py).
+            from planning import pick_blockers
+            pick_blockers.add_facts(self, init, held_obj, on_relations)
         self._facts_hand(init, held_obj)
 
         self._facts_stacking(init, on_relations, stackable_objects, held_obj)
