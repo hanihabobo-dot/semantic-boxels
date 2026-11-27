@@ -133,11 +133,15 @@ KNOWN_LIVE_DIFFERENCES = {}
 #     nothing here.  The six already carry look and eye.  A branch that adds a
 #     switch which is off in the paper's setup (LW1's ``lw1: 'off'``) names it
 #     in these two tables, with the value.
+#   * the bridge's record beside its switches (bridge_episode.json's own
+#     entries): gui_page 'off' and draw '', what the window showed; a replay
+#     has no window.
 PAPER_RECORDINGS = ('r140', 'r141', 'r204', 'r293', 'rp1o3_look', 'stack0_look')
 ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 'hide_from_redraws': 0,
                                        'hide_from_seen_refused': 0, 'interior_regions': 'off',
                                        'eye_start_joints': ''},
-                        'bridge_episode.json': {}, 'domain_row': {}}
+                        'bridge_episode.json': {}, 'domain_row': {},
+                        'bridge_record': {'gui_page': 'off', 'draw': ''}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
 
 needs_golden = pytest.mark.skipif(
@@ -666,8 +670,14 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
         rep = dict(rep, switches=_without(rep.get('switches'), ACCEPTED_OFF_ENTRIES['domain_row']))
         assert rep == live, f'{pin_id}: the domain row differs by more than the accepted entries: {d}'
     accepted = {f'/switches/{k}: only in replay' for k in ACCEPTED_OFF_ENTRIES['bridge_episode.json']}
+    beside = ACCEPTED_OFF_ENTRIES['bridge_record']
+    accepted |= {f'/{k}: only in replay' for k in beside}
     extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', []) if p not in accepted]
     assert not extra, f'{pin_id}: bridge_episode.json differs by more than the accepted entries: {extra}'
+    if vs.get('bridge_episode.json', {}).get('paths'):
+        stored = json.loads((fresh / pin_id / 'bridge_episode.json').read_text(encoding='utf-8'))
+        for k, v in beside.items():
+            assert stored[k] == v, f'{pin_id}: bridge_episode.json {k} is {stored[k]!r}'
     run = ACCEPTED_OFF_ENTRIES['run_config']
     extra = [p for p in vs.get('timing_summary.json', {}).get('paths', [])
              if p not in {f'/run_config/{k}: only in replay' for k in run}]
