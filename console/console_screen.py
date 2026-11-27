@@ -679,7 +679,7 @@ class ConsoleScreen:
                         else 'look')
             return 'carry' if self._holding else 'move'
         return {'pick': 'pick', 'place': 'place', 'place_hiding': 'hide', 'stack': 'stack',
-                'sense': 'sense', 'observe': 'observe'}.get(action, 'move')
+                'sense': 'sense', 'look': 'sense', 'observe': 'observe'}.get(action, 'move')
 
     def _ensure_animator(self):
         if self._anim is None and self._tty:
