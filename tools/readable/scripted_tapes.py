@@ -40,6 +40,9 @@ from pathlib import Path
 BOXELS = ('rp0_look', 'rp1o3_look')
 STACK = 'stack0_look'
 BRIDGE = ('r140', 'r141', 'r204', 'r293')
+# A scenario that needs a reached pick, place or carry tries the tabletop's
+# recordings first and then the bridge's: the first that holds one is its source.
+ANY = BOXELS + BRIDGE
 # The look's result a rule asks for (look_action.LookResult: the object is
 # where the plan named and its pose is known, the plan goes on).
 LOOK_OK = 'look_ok'
@@ -223,7 +226,7 @@ def build(scenario, tapes_root, out):
     if scenario in ('empty_hand_place', 'empty_hand_carry'):
         want = 'place' if scenario == 'empty_hand_place' else 'carry'
         found = None
-        for live in _sources(root, BOXELS):
+        for live in _sources(root, ANY):
             for plan in live.plans:
                 steps = plan['steps']
                 for step in sorted(steps):
@@ -241,7 +244,7 @@ def build(scenario, tapes_root, out):
             if found:
                 break
         if not found:
-            raise NoSource(f'no live plan with a reached {want} in {list(BOXELS)}')
+            raise NoSource(f'no live plan with a reached {want} in {list(ANY)}')
         live, plan = found
         b = Builder(out, live)
         for k in range(plan['k'] + 1):
@@ -272,7 +275,7 @@ def build(scenario, tapes_root, out):
     elif scenario in ('integrity_after_place', 'integrity_after_stack', 'knocked_after_pick'):
         want = {'integrity_after_place': ('place', 'place_hiding'),
                 'integrity_after_stack': ('stack',), 'knocked_after_pick': ('pick',)}[scenario]
-        names = (STACK,) if scenario == 'integrity_after_stack' else BOXELS
+        names = (STACK,) if scenario == 'integrity_after_stack' else ANY
         live, plan, step = _first_ok_step(root, names, want,
                                           need_look=scenario == 'knocked_after_pick')
         b = Builder(out, live)
@@ -287,7 +290,7 @@ def build(scenario, tapes_root, out):
             b.no_plan()
             stubs = {'stubs': [{'name': 'integrity_event', 'kind': 'disturbed', 'after': label}]}
     elif scenario == 'pick_giveup':
-        live, plan, i = _look_ok_plan(root, BOXELS)
+        live, plan, i = _look_ok_plan(root, ANY)
         target = plan['actions'][i][1]
         picks = [j for j in _steps(plan, 'pick') if j > i and plan['actions'][j][1] == target]
         if not picks:
