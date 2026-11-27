@@ -29,18 +29,27 @@ straight over the centre, and for a region also from a horizontal offset),
 effects as sense's, nothing about the rest of the view.
 generate(live, 'centred') writes CENTRED_FILE.  The paper speaks of the
 object-centred look and the boxel look.
+
+Part A of tracks/shadows/PLAN_BLOCKED_PICK.md (--pick-blockers on, the boxel
+look only): generate(live, 'boxel', pick_blockers=True) is the boxel look's
+text with pick_domain.py's delta (a pick needs no body in the hand's way
+down), written to PICKBLOCK_FILE.  With the switch off nothing changes.
 """
 
 import hashlib
 import os
 
 from planning import m8_domain
+from planning import pick_domain
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE_FILE = m8_domain.LIVE_FILE
 GENERATED_FILE = os.path.join(REPO, 'pddl', 'domain_pddlstream_look.pddl')
 CENTRED_FILE = os.path.join(REPO, 'pddl', 'domain_pddlstream_look_centred.pddl')
 GENERATED_FILES = {'boxel': GENERATED_FILE, 'centred': CENTRED_FILE}
+# Part A (--pick-blockers on): not in GENERATED_FILES, which every look run
+# and every pin reads; only a run with the switch on loads this one.
+PICKBLOCK_FILE = pick_domain.GENERATED_FILE
 MODES = ('boxel', 'centred')
 
 
@@ -278,12 +287,15 @@ def _once(text: str, marker: str, what: str) -> int:
     return text.index(marker)
 
 
-def generate(live_text: str, mode: str = 'boxel') -> str:
+def generate(live_text: str, mode: str = 'boxel', pick_blockers: bool = False) -> str:
     """The look-mode domain: M8's domain with the look delta applied
     (``mode`` 'boxel' or 'centred')."""
     mode = mode_of(mode)
     if mode == 'off':
         raise ValueError("generate: mode must be 'boxel' or 'centred'")
+    # Part A: the pick-blocker delta exists for the boxel look only.
+    if pick_blockers and mode != 'boxel':
+        raise ValueError("generate: the pick-blocker delta is for the boxel look only")
     header, file_comment, predicates, section = (
         (HEADER, FILE_COMMENT, PREDICATES, LOOK_SECTION) if mode == 'boxel'
         else (HEADER_CENTRED, FILE_COMMENT_CENTRED, PREDICATES_CENTRED,
@@ -313,6 +325,8 @@ def generate(live_text: str, mode: str = 'boxel') -> str:
 
     e = _once(body, _OBSERVE, "OBSERVE header")
     body = body[:e].rstrip() + "\n)\n"
+    if pick_blockers:
+        return pick_domain.apply(header + body, header)
     return header + body
 
 
@@ -324,22 +338,26 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
-def domain_file(look, m8_on: bool = True) -> str:
+def domain_file(look, m8_on: bool = True, pick_blockers: bool = False) -> str:
     """The domain file a run loads.  ``look`` is a --look value (or a bool,
     True meaning boxel).  Look mode needs M8's pose machinery (obj_pose_known
     gates the pick), so --look with --m8 off is refused; the generated file
     must equal generate(live)."""
     mode = mode_of(look)
+    # Part A: --pick-blockers on loads PICKBLOCK_FILE, for the boxel look only.
+    if pick_blockers and mode != 'boxel':
+        raise ValueError(f"--pick-blockers on needs --look boxel (got --look {mode})")
     if mode == 'off':
         return m8_domain.domain_file(m8_on)
     if not m8_on:
         raise ValueError(f"--look {mode} needs --m8 on (the look builds on "
                          f"M8's pose-gated pick)")
-    path = GENERATED_FILES[mode]
-    if not os.path.isfile(path) or read(path) != generate(read(LIVE_FILE), mode):
+    path = PICKBLOCK_FILE if pick_blockers else GENERATED_FILES[mode]
+    if not os.path.isfile(path) or read(path) != generate(read(LIVE_FILE), mode, pick_blockers):
         raise RuntimeError(f"{path} is missing or stale; run "
                            f"tools/gen_bridge_domain.py "
-                           f"{'--look' if mode == 'boxel' else '--look-centred'}")
+                           f"{'--look' if mode == 'boxel' else '--look-centred'}"
+                           f"{' --pick-blockers' if pick_blockers else ''}")
     return path
 
 

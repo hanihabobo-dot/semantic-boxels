@@ -592,6 +592,18 @@ def run_domain(report):
                        if have_l == want_l else
                        f'{rel(path)} is missing or not the regenerated live '
                        f'domain plus the {mode} look delta')
+        # Part A of PLAN_BLOCKED_PICK.md: the boxel look plus the pick-blocker
+        # delta, regenerated (a --pick-blockers on run loads this one).
+        if hasattr(look, 'PICKBLOCK_FILE'):
+            path = look.PICKBLOCK_FILE
+            want_p = look.generate(look.read(look.LIVE_FILE), 'boxel', pick_blockers=True)
+            have_p = look.read(path) if os.path.isfile(path) else None
+            report.add('G10', 'PASS' if have_p == want_p else 'FAIL',
+                       f'{rel(path)} {look.sha(want_p)[:16]} = regenerated (boxel look '
+                       f'+ pick-blocker delta); a --pick-blockers on run must load this one'
+                       if have_p == want_p else
+                       f'{rel(path)} is missing or not the regenerated boxel look '
+                       f'domain plus the pick-blocker delta')
 
 
 def ledger_domain(report, rows):
@@ -612,7 +624,14 @@ def ledger_domain(report, rows):
         if asked and _look_domain().mode_of(asked) != 'off':
             look = _look_domain()
             mode = look.mode_of(asked)
-            want = look.sha(look.generate(live, mode))
+            # Part A: a row without the key, or 'off', is a run without the
+            # pick-blocker delta (switch-off rows do not write the key).
+            pick = (r.get('switches') or {}).get('pick_blockers', 'off') == 'on'
+            try:
+                want = look.sha(look.generate(live, mode, pick_blockers=pick))
+            except ValueError as e:
+                bad.append(f"look {mode}, pick_blockers {'on' if pick else 'off'}: {e}")
+                continue
             if r.get('sha') != want:
                 bad.append(f"look {mode}: loaded {r.get('file')} "
                            f"{str(r.get('sha'))[:16]} != {want[:16]}")

@@ -650,8 +650,12 @@ def modes_from_args(st):
         elif st.setup.home_joints is None:
             st.setup.home_joints = list(arm_eye.TAMPURA_HOME_JOINTS)
         st.setup.eye_start = list(st.setup.home_joints)
+    # Part A of PLAN_BLOCKED_PICK.md: --pick-blockers on loads the boxel look's
+    # domain with the pick-blocker delta (look_domain.PICKBLOCK_FILE).
+    st.setup.pick_blockers = getattr(args, 'pick_blockers', 'off') == 'on'
     if st.setup.domain_file is None and st.setup.look_on:
-        st.setup.domain_file = look_domain.domain_file(st.setup.look_mode, True)
+        st.setup.domain_file = look_domain.domain_file(st.setup.look_mode, True,
+                                                       st.setup.pick_blockers)
     elif st.setup.domain_file is None and pose_belief.SWITCHES['M8']:
         st.setup.domain_file = m8_domain.domain_file(True)
     # BF#52: the fold (pddlstream_planner.over_region_facts) is offered
@@ -678,6 +682,13 @@ def check_domain_matches_switches(st):
                          f"M8 {'on' if pose_belief.SWITCHES['M8'] else 'off'}")
     _dom_look = {os.path.abspath(f): m
                  for m, f in look_domain.GENERATED_FILES.items()}.get(_dom, 'off')
+    # Part A: the pick-blocker domain is a boxel look domain, and it is loaded
+    # with --pick-blockers on and only then.
+    _dom_pick = _dom == os.path.abspath(look_domain.PICKBLOCK_FILE)
+    _dom_look = 'boxel' if _dom_pick else _dom_look
+    if _dom_pick != st.setup.pick_blockers:
+        raise ValueError(f"domain {os.path.basename(_dom)} does not match "
+                         f"--pick-blockers {'on' if st.setup.pick_blockers else 'off'}")
     if _dom_look != st.setup.look_mode:
         raise ValueError(f"domain {os.path.basename(_dom)} does not match "
                          f"--look {st.setup.look_mode}")
@@ -3262,6 +3273,7 @@ if __name__ == "__main__":
         "corridor_test": args.corridor_test,
         "m8": args.m8, "m9": args.m9, "m10": args.m10,
         "look": look_domain.mode_of(getattr(args, 'look', 'off')),      # path 9; written always
+        "pick_blockers": getattr(args, 'pick_blockers', 'off'),         # PLAN_BLOCKED_PICK.md Part A; written always
         "pick_aperture_from_pose": args.pick_aperture_from_pose,
         "grip_squeeze_mm": getattr(args, 'grip_squeeze_mm', '0.5'),
         "save_screenshots": getattr(args, 'save_screenshots', 'off'),   # BF#50

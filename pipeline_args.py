@@ -18,7 +18,7 @@ meanings are in the help text):
     M8 to M10               --m8  --m9  --m10  --pick-aperture-from-pose
                             --sense-over-region
     look, eye, interior     --look  --eye  --eye-start-joints
-      regions, M7           --interior-regions  --m7
+      regions, M7           --pick-blockers  --interior-regions  --m7
     optimistic search       --search-effort-weight  --search-initial-complexity
     die-slip fixes,         --slip-fixes  --grip-squeeze-mm  --save-screenshots
       squeeze, screenshots
@@ -36,6 +36,7 @@ The rules applied to the parsed arguments, one function each, in call order:
   _check_n_hidden                    what the hidden count needs, and its cap
   _apply_random_pairs_rules          random-pairs errors, auto seed, distractor
   _default_scene_for_stack_goal      stack goal on the default scene: stack
+  _check_pick_blockers               --pick-blockers on needs --look boxel
 """
 
 import argparse
@@ -273,6 +274,18 @@ def parse_pipeline_args(argv=None):
              "overview camera, every scene as it was; arm, the arm camera at "
              "the start configuration of --eye arm, so that a run with the "
              "arm camera starts with the target out of sight.")
+    # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md: before every plan the
+    # planner tests the hand's way down to each pick in the plan twin, and a
+    # body in that way blocks the pick until a plan moves it
+    # (planning/pick_blockers.py, planning/pick_domain.py).  Off by default:
+    # the domain, the init facts and the loop are as before.
+    parser.add_argument(
+        '--pick-blockers', choices=['off', 'on'], default='off',
+        help="Part A of the blocked-pick plan: on tests, before every plan, "
+             "whether the hand's way down to a pick meets another body, and "
+             "such a body blocks that pick until a plan moves it (the domain "
+             "pddl/domain_pddlstream_look_pickblock.pddl; needs --look boxel); "
+             "off (the default): as before.")
     # BF#65 option 1 (2026-11-12; the audit's D6, model tweak M2): a hiding
     # region under an object whose class declares a cavity that holds the
     # target class (interior_regions.py), unknown until the object is moved
@@ -474,6 +487,7 @@ def parse_pipeline_args(argv=None):
     _check_n_hidden(args, parser)
     _apply_random_pairs_rules(args, parser, argv)
     _default_scene_for_stack_goal(args)
+    _check_pick_blockers(args, parser)
 
     return args
 
@@ -580,3 +594,13 @@ def _default_scene_for_stack_goal(args):
     # cubes by default.  Explicit --scene overrides this for A/B tests.
     if args.goal == 'stack' and args.scene == 'default':
         args.scene = 'stack'
+
+
+def _check_pick_blockers(args, parser):
+    # Part A of PLAN_BLOCKED_PICK.md: the pick-blocker domain is the boxel
+    # look's domain plus its delta (look_domain.PICKBLOCK_FILE), so the
+    # switch needs that look.
+    if args.pick_blockers == 'on' and args.look not in ('on', 'boxel'):
+        parser.error(f"--pick-blockers on needs --look boxel (got --look "
+                     f"{args.look}): the pick-blocker domain is built on the "
+                     f"boxel look's domain.")

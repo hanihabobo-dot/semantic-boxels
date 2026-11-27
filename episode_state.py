@@ -100,7 +100,8 @@ class SetupState:
                  'goal', 'shadow_occluder_map', 'boxel_to_pybullet',
                  'object_body_ids', 'planner_support_body_ids',
                  'support_body_ids', 'body_id_to_name', 'belief', 'planner',
-                 'planner_target_objects', 'boxel_centers', '_target_body_id')
+                 'planner_target_objects', 'boxel_centers', '_target_body_id',
+                 'pick_blockers')
 
     # bound by: EpisodeState (the parameter of main), modes_from_args
     # read by: modes_from_args, check_domain_matches_switches, build_planner
@@ -238,6 +239,11 @@ class SetupState:
     # bound by: main
     # read by: _loop_done
     _target_body_id: object
+    # bound by: modes_from_args (Part A of PLAN_BLOCKED_PICK.md, True with
+    #   --pick-blockers on)
+    # read by: modes_from_args, check_domain_matches_switches, build_planner,
+    #   arm_observe_views, no_plan_ends_episode, do_look
+    pick_blockers: object
 
 
 class Counts:
