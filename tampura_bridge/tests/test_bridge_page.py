@@ -3,14 +3,17 @@ it is asked for (--gui-page on; bridge_page.py), as a window run of our own
 pipeline has.  The rule: the page only when asked, nothing of it otherwise,
 and in no record of the episode.
 
-No test here opens a window or starts a server: the page's start is stood in
-for, and where the driver's main() cannot run in a unit test (a whole TAMPURA
+No test here opens a window.  The page's start is stood in for, except in
+one test, which starts the real server on a free port of 127.0.0.1 and ends
+it; and where the driver's main() cannot run in a unit test (a whole TAMPURA
 world) its lines are pinned as written, as in test_gui_panes.py."""
 import ast
+import json
 import os
 import subprocess
 import sys
 import types
+import urllib.request
 
 import numpy as np
 import pybullet as p
@@ -115,6 +118,30 @@ def test_no_free_port_gives_no_page_and_the_window_keeps_its_panes(monkeypatch, 
     (line,) = capsys.readouterr().out.splitlines()
     assert line.startswith('--gui-page on: no page, no free port for it (')
     assert line.endswith('the window keeps its camera panes')
+
+
+def test_the_real_page_answers_with_the_launchers_word_and_port(monkeypatch, capsys):
+    """The start as the driver makes it, with the real server: the launcher's
+    word and port reach the page through gui_page.start itself (port 0: any
+    free one), the env's page is that page, and /state gives the word back."""
+    monkeypatch.setenv('SB_GUI_PAGE_PORT', '0')
+    monkeypatch.setenv('SB_GUI_PAGE_TOKEN', 'the-word-of-this-test')
+    monkeypatch.setattr(console_ui, 'installed', lambda: False)
+    assert gui_page.active() is None
+    page = bridge_page.start(True, True)
+    try:
+        assert page is not None and gui_page.active() is page
+        assert bridge_page.page_for(True) is page and bridge_page.page_for(False) is None
+        assert capsys.readouterr().out.splitlines() == [f'the page of this run: {page.url}']
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f'http://127.0.0.1:{page.port}/state', timeout=5) as reply:
+            state = json.load(reply)
+        assert state['run']['token'] == 'the-word-of-this-test'
+        assert state['run']['pid'] == os.getpid() and state['run']['port'] == page.port
+        assert state['camera'] is None and state['boxels'] is None
+    finally:
+        gui_page.stop()
+    assert gui_page.active() is None
 
 
 # ----- the env's page ----------------------------------------------------------
