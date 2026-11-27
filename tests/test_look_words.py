@@ -28,3 +28,9 @@ def test_a_look_in_the_plan_reads_like_a_sense_and_its_move_is_implied():
 
 def test_a_look_without_its_names_stays_as_it_was():
     assert console_ui.describe_step('look', ['blue_object']) == 'look blue_object'
+
+
+def test_a_look_that_ran_counts_as_done_and_says_so():
+    # it printed the raw status 'look_outcome' and counted the look as failed
+    assert 'look_outcome' in console_ui._COMPLETED
+    assert console_ui._STATUS_TEXT['look_outcome'] == 'replanning on what I saw'

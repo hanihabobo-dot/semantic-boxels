@@ -372,11 +372,12 @@ _SENSE_TEXT = {
 
 # How a dispatched step ended (run_logger.STEP_END_STATUSES), as the
 # console says it; the failure texts take the narration's reason.
-_COMPLETED = frozenset(('ok', 'sense_outcome', 'observe_ok', 'observe_incomplete',
+_COMPLETED = frozenset(('ok', 'sense_outcome', 'look_outcome', 'observe_ok', 'observe_incomplete',
                         'integrity_replan'))
 _STATUS_TEXT = {
     'ok': 'done',
     'sense_outcome': 'replanning on what I saw',
+    'look_outcome': 'replanning on what I saw',
     'observe_ok': 'seen',
     'observe_incomplete': 'I could not see it well, replanning',
     'integrity_replan': 'done, but something moved: replanning',
