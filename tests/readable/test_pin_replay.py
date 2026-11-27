@@ -144,6 +144,7 @@ KNOWN_LIVE_DIFFERENCES = {}
 #     at the start, which no test here compares: a replay's console differs
 #     from the live one for other reasons).  A find_dice replay stores no run
 #     record.
+#     pick_blockers 'off' (PLAN_BLOCKED_PICK.md Part A) is accepted the same way.
 #   * the bridge's switches (bridge_episode.json) and the ledger's domain row:
 #     nothing here.  The six already carry look and eye.  A branch that adds a
 #     switch which is off in the paper's setup (LW1's ``lw1: 'off'``) names it
@@ -154,7 +155,7 @@ KNOWN_LIVE_DIFFERENCES = {}
 PAPER_RECORDINGS = ('r140', 'r141', 'r204', 'r293', 'rp1o3_look', 'stack0_look')
 ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 'hide_from_redraws': 0,
                                        'hide_from_seen_refused': 0, 'interior_regions': 'off',
-                                       'eye_start_joints': ''},
+                                       'eye_start_joints': '', 'pick_blockers': 'off'},
                         'bridge_episode.json': {}, 'domain_row': {},
                         'bridge_record': {'gui_page': 'off', 'draw': ''}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
