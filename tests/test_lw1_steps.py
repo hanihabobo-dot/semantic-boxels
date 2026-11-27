@@ -8,6 +8,13 @@ look handler (through do_look, with look_none's own decision), and the
 at-home tuple.  The dispatcher runs for real (test_full_pipeline.
 dispatch_step) on a stand-in loop state, with the real ledger; only the
 snapshot, the telemetry and the look handler's render are stood in for.
+
+The fix round after review s3456 adds: a look_none whose planned region the
+executor's assumed set does not hold (never look_none_ok); look_none through
+the REAL look handler on the world of tests/test_look_views.py, with the
+gates of tools/bridge_gates.py run on the rows the dispatcher wrote; the
+action counts of tools/_bridge_campaign.py; tools/episode_metrics.py on a run
+of an LW1 form beside a run of arm R, in both orders.
 """
 import json
 import sys
@@ -189,6 +196,188 @@ def test_a_look_is_judged_by_the_handler_alone():
     assert lw1_steps.judge(res, Registry([])) is res and res.reason == 'look_not_found'
 
 
+def test_a_look_none_whose_region_is_not_assumed_ends_as_a_stale_look(tfp, monkeypatch, tmp_path,
+                                                                    capsys):
+    """Review s3456, optional 1.  The plan's region s3 is a candidate but the
+    executor's assumed set does not hold it (no reveals fact for it from qv),
+    so the executor's reading of the plan's state is not the planner's.  The
+    render clears the one assumed region, s1, and finds nothing: without the
+    rule this is look_none_ok and the plan goes on.  It ends the way a stale
+    look ends, with the handler's reason and no new one, and the deduction
+    step after it is never dispatched."""
+    q = Cfg('qv')
+    plan = [('look_none', 'die', 's3', 'v', q), ('deduce_at_by_elimination', 'die', 's2')]
+    reg = Registry(['s1', 's2', 's3', 'cup'])
+    st = _st(plan, _init(q), reg)
+
+    def handler(**kw):
+        reg.ids -= {'s1'}
+        return LookResult(False, 'look_not_found')
+    monkeypatch.setattr(tfp, 'handle_look_action', handler)
+
+    def run():
+        for i, action in enumerate(plan):
+            if tfp.dispatch_step(st, None, i, action):
+                return i
+    before = lw1_steps.COUNTS['deduce_at_by_elimination']
+    ended_at, rows = _ledger(tmp_path, run)
+    assert ended_at == 0
+    assert lw1_steps.COUNTS['deduce_at_by_elimination'] == before
+    assert [(r['step'], r['status']) for r in rows if r['kind'] == 'step_end'] == \
+        [(1, 'stale_precondition')]
+    (lr,) = [r for r in rows if r['kind'] == 'look_result']
+    assert lr['reason'] == 'look_stale_precondition' and lr['continue_'] is False
+    (row,) = [r for r in rows if r['kind'] == 'lw1_look_none']
+    assert row['reason'] == 'look_stale_precondition'
+    assert row['assumed'] == ['s1'] and row['planned'] == 's3'
+    out = capsys.readouterr().out
+    assert out.count("[lw1] look_none: stale precondition: the executor's assumed set ['s1'] "
+                     "does not hold the plan's region s3") == 1
+    assert 'look_none_ok' not in out and lw1_steps._CURRENT is None and lw1_steps._PLANNED is None
+
+
+# ----- look_none through the REAL look handler, and the gates on its rows ----------------
+# (review s3456, required change 3).  The world of tests/test_look_views.py: our Panda, an
+# occluder, the hidden region shadow_a behind it, no episode.  Nothing of the look is stood
+# in for: the planner's own look facts (LookViews.facts), the arm at a configuration that
+# reveals shadow_a, sensing.look_action.handle_look_action with its one wrist render, the
+# real registry and belief, the real dispatcher and ledger.  Stood in for: the snapshot and
+# the telemetry (the fixture tfp) and monitor rule M-1 (the fixture m1_calls of
+# tests/test_look_correspondence.py: this world's plane and robot have no boxel, so M-1
+# would register them).
+
+from test_look_correspondence import _add_body, _home, m1_calls  # noqa: E402,F401  (fixture)
+from test_look_views import _boxel, world  # noqa: E402,F401  (fixture)
+
+
+def _tool(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'tools' / f'{name}.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _real_look_none(tfp, world, run_dir, blue_xy):
+    """A plan `look_none(blue, shadow_a, v, q)` then
+    `deduce_at_by_elimination(blue, shadow_b)`, dispatched as the loop
+    dispatches a plan, with the body `blue` at `blue_xy`.  shadow_b is the
+    target's other candidate, far from the view and not revealed from q.
+    Returns (loop state, index of the step the plan ended at or None, the
+    ledger's rows)."""
+    from sensing.belief import BeliefState
+    from world.boxel_data import BoxelType
+    reg = world.reg
+    reg.add_boxel(_boxel('shadow_b', BoxelType.SHADOW, [0.9, 0.9, 0.0], [0.95, 0.95, 0.05]))
+    facts, _ = world.lv.facts(reg, [reg.get_boxel('shadow_a')], [], _home())
+    q = next(f[1] for f in facts if f[0] == 'reveals' and f[2] == 'shadow_a')
+    v = next(f[2] for f in facts if f[0] == 'config_for_boxel' and f[1] is q)
+    world.views._set_arm(q.joint_positions)
+    _add_body(world, 'blue', blue_xy)
+    init = list(facts) + [('look_for', 'blue', 'shadow_a'), ('look_for', 'blue', 'shadow_b')]
+    plan = [('look_none', 'blue', 'shadow_a', v, q),
+            ('deduce_at_by_elimination', 'blue', 'shadow_b')]
+    planner = SimpleNamespace(last_init=init, m8_views=None, look_views=None,
+                              streams=SimpleNamespace(GRASP_MAX_SPAN=0.076,
+                                                      GRASP_SQUARE_TOL=0.005))
+    setup = SimpleNamespace(
+        planner=planner, registry=reg, belief=BeliefState(['shadow_a', 'shadow_b'], 'blue'),
+        viz=None, robot_id=world.robot, support_body_ids=frozenset(),
+        shadows=['shadow_a', 'shadow_b'], occluders=['occluder', 'die'],
+        shadow_occluder_map={'shadow_a': ['occluder']},
+        boxel_centers={b.id: b.center for b in reg.boxels.values()}, boxel_to_pybullet={},
+        object_body_ids={}, target_name='blue', look_mode='boxel', body_id_to_name={},
+        on_relations={}, lw1_form='literals')
+    st = SimpleNamespace(
+        setup=setup, round=SimpleNamespace(plan=plan),
+        counts=SimpleNamespace(plan_count=3, look_count=0, observe_strikes={}),
+        strikes=SimpleNamespace(blocked_counts={}, blocked_giveup_shadows=set()),
+        hand=SimpleNamespace(held_body_id=None), arm=SimpleNamespace(at_home_ok=True),
+        opts=SimpleNamespace(gui=False))
+
+    def run():
+        # the plan row as the loop writes it, then the loop's own for and its closing call
+        run_logger.ledger_event('plan', plan_id=3, call='mission',
+                                actions=run_logger.ledger_plan(plan), plan_obj=id(plan))
+        ended_at = None
+        for i, action in enumerate(plan):
+            if tfp.dispatch_step(st, world.env, i, action):
+                ended_at = i
+                break
+        run_logger.dispatch_end('unlabelled')
+        return ended_at
+    run_dir.mkdir()
+    ended_at, rows = _ledger(run_dir, run)
+    return st, ended_at, rows
+
+
+def _gates(run_dir):
+    bg = _tool('bridge_gates')
+    rep = bg.Report()
+    bg.run_ledger(rep, str(run_dir), 'on')
+    return {g: (s, msg) for g, s, msg in rep.rows}
+
+
+def test_look_none_through_the_real_handler_sees_nothing_and_the_plan_goes_on(
+        tfp, world, m1_calls, tmp_path, capsys):
+    before = lw1_steps.COUNTS['deduce_at_by_elimination']
+    st, ended_at, rows = _real_look_none(tfp, world, tmp_path / 'run', (0.33, -0.25))  # out of view
+    assert ended_at is None                                # the plan went on to its end
+    assert world.reg.get_boxel('shadow_a') is None         # the render cleared it: gone
+    assert world.reg.get_boxel('shadow_b') is not None     # not in view: untouched
+    assert st.setup.belief.shadow_status['shadow_a'] != 'unknown'
+    assert len(m1_calls) == 1                              # one render, M-1 once
+    (lr,) = [r for r in rows if r['kind'] == 'look_result']
+    assert lr['reason'] == 'look_none_ok' and lr['continue_'] is True
+    assert lr['outcomes'] == {'shadow_a': 'clear_but_empty'} and lr['found_in'] is None
+    (row,) = [r for r in rows if r['kind'] == 'lw1_look_none']
+    assert (row['reason'], row['assumed'], row['planned'], row['left']) == \
+        ('look_none_ok', ['shadow_a'], 'shadow_a', [])
+    assert [(r['step'], r['status']) for r in rows if r['kind'] == 'step_end'] == \
+        [(1, 'ok'), (2, 'ok')]
+    assert lw1_steps.COUNTS['deduce_at_by_elimination'] == before + 1
+    assert [r['args'] for r in rows if r['kind'] == 'lw1_deduction'] == [['blue', 'shadow_b']]
+    assert st.counts.look_count == 1 and st.arm.at_home_ok is True
+    out = capsys.readouterr().out
+    assert 'look shadow_a: clear_but_empty' in out          # the handler's own line
+    assert "[lw1] look_none: assumed ['shadow_a'], still in the registry [], found in None" in out
+
+    # required change 3 b: the gates on the rows the dispatcher wrote
+    g = _gates(tmp_path / 'run')
+    assert g['ledger'][0] == 'PASS'
+    assert g['G3'] == ('PASS', '2 steps over 1 plans, all as planned; 0 labelled early ends')
+    assert g['G5'][0] == 'PASS' and 'planned_look_render' in g['G5'][1]
+    assert g['G15L'] == ('PASS', '1 looks, each with its named set and its result')
+    # the same ledger without the step's look_result row: G15L fails, G3 does not
+    cut = tmp_path / 'cut'
+    cut.mkdir()
+    (cut / 'ledger.jsonl').write_text(
+        '\n'.join(json.dumps(r) for r in rows if r['kind'] != 'look_result'), encoding='utf-8')
+    g = _gates(cut)
+    assert g['G15L'][0] == 'FAIL' and 'plan 3 step 1' in g['G15L'][1]
+    assert g['G3'][0] == 'PASS'
+
+
+def test_look_none_through_the_real_handler_sees_the_target_and_the_plan_ends(
+        tfp, world, m1_calls, tmp_path, capsys):
+    before = lw1_steps.COUNTS['deduce_at_by_elimination']
+    st, ended_at, rows = _real_look_none(tfp, world, tmp_path / 'run', (0.21, 0.0))   # in shadow_a
+    assert ended_at == 0                                   # the plan ended at the look
+    assert world.reg.get_boxel('shadow_a') is not None     # the region with the target stays
+    assert world.reg.get_boxel('blue') is not None         # the handler registered the target
+    (lr,) = [r for r in rows if r['kind'] == 'look_result']
+    assert lr['reason'] == 'look_none_found' and lr['continue_'] is False
+    assert lr['found_in'] == 'shadow_a' and lr['outcomes'] == {'shadow_a': 'found_target'}
+    assert [r['reason'] for r in rows if r['kind'] == 'lw1_look_none'] == ['look_none_found']
+    assert [(r['step'], r['status']) for r in rows if r['kind'] == 'step_end'] == \
+        [(1, 'look_outcome')]
+    assert lw1_steps.COUNTS['deduce_at_by_elimination'] == before      # never dispatched
+    assert not [r for r in rows if r['kind'] == 'lw1_deduction']
+    g = _gates(tmp_path / 'run')
+    assert g['G3'] == ('PASS', '1 steps over 1 plans, all as planned; 1 labelled early ends')
+    assert g['G5'][0] == 'PASS' and g['G15L'][0] == 'PASS'
+
+
 # ----- the metrics and G15L -------------------------------------------------------------
 
 def test_the_metrics_count_deduction_steps_apart(tmp_path):
@@ -237,3 +426,4 @@ def test_the_metrics_of_arm_R_get_no_lw1_key(tmp_path):
 def test_G15L_takes_look_none():
     src = (ROOT / 'tools' / 'bridge_gates.py').read_text(encoding='utf-8')
     assert "look_steps = [s for s in steps if s['action'] in ('look', 'look_none')]" in src
+

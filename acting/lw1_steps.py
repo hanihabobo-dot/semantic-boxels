@@ -20,15 +20,39 @@ Two kinds of plan step exist only in the LW1 forms:
        and (look_clear ?q r) in the PLAN's state at that step: (reveals ?q r)
        in the init, and no (blocks_look_at x b ?q r) whose body x the plan
        believes standing at b at that step (the init's "known at" facts,
-       changed by the plan's own steps before this one);
+       changed by the plan's own steps before this one).  "Believes" is our
+       reading of "in clear view" (Hani R55, as the domain text's
+       look_blocked has it): only a body KNOWN at a place blocks; a body
+       nobody knows of does not, in the plan's state or here;
      the plan goes on when (i) the target was found in no region (read from
        found_in, not from registered), (ii) every region of A left the
        registry (the render cleared it, or it had left before), and (iii)
        nothing was registered (R's rule; the dispatcher's own branch);
      otherwise the plan ends with the new reason look_none_found (the target
        was seen) or look_none_blocked (a region of A stayed blocked or
-       unlocalizable).  A stale precondition stays the handler's.
+       unlocalizable).  A stale precondition stays the handler's;
+     when A does not hold the plan's own region ?h, the executor's reading
+       of the plan's state differs from the planner's (the planner needed
+       (look_clear ?q ?h) for the step).  The step then never ends
+       look_none_ok: it ends as a stale precondition, through the handler's
+       own field and the dispatcher's own lines (status 'stale_precondition',
+       reason look_stale_precondition; no new reason), with one log line, and
+       the plan ends there.  The render was made before this is judged, so
+       what it saw is written as for every look.
    R's strike rules key on R's reason strings and cannot fire on these.
+
+   Two things the handler does that look_none takes as they are:
+   - found_in is the handler's, and the handler judges every named region
+     for the MISSION target, whatever ?o is (look_action._judged_body).
+     look_none_found therefore means "the mission target was seen".  That is
+     ?o on find_dice (one hidden object).  On a task with more than one
+     hidden object a look_none for another ?o would be judged by the mission
+     target's sighting, not by ?o's.
+   - the handler's strike rule treats the planned region ?h apart
+     (look_action._struck: an interior region whose cover still stands over
+     it takes a strike only when it is ?h).  For look_none ?h is one region
+     of A, whichever the planner bound, so which region of A can take that
+     strike follows the binding.
 
 MODEL and IMPLEMENTATION (Hani R50): the two deduction steps and look_none
 are LW1's model; this module is how our executor treats them.
@@ -48,8 +72,11 @@ LOOK_NONE_OK = 'look_none_ok'
 COUNTS = {name: 0 for name in DEDUCE}
 
 # The look_none step being dispatched: (assumed regions) while do_look runs
-# for it, else None.  Set and cleared by do_look_none only.
+# for it, else None, and the plan's own region ?h of that step.  Set and
+# cleared by do_look_none only.
 _CURRENT = None
+_PLANNED = None
+STALE = 'look_stale_precondition'      # the handler's own reason (look_action._stale)
 
 
 def _name(x):
@@ -97,14 +124,15 @@ def do_look_none(st, env, i, params, do_look):
     """Dispatch a look_none: look's handler through the dispatcher's own
     do_look, with look_none's decision (judge, below).  Returns what do_look
     returns (True: the plan ends here)."""
-    global _CURRENT
+    global _CURRENT, _PLANNED
     q_name = _name(params[3])
     _CURRENT = assumed_regions(st.setup.planner.last_init, st.round.plan, i,
                                str(params[0]), q_name)
+    _PLANNED = str(params[1])
     try:
         return do_look(st, env, params)
     finally:
-        _CURRENT = None
+        _CURRENT = _PLANNED = None
 
 
 def judge(look_result, registry):
@@ -115,14 +143,25 @@ def judge(look_result, registry):
         return look_result
     assumed = _CURRENT
     left = [r for r in assumed if registry.get_boxel(r) is not None]
-    if look_result.found_in is not None:
+    if _PLANNED not in assumed:
+        # The executor's reading of the plan's state is not the planner's:
+        # never look_none_ok.  A stale precondition by the handler's own
+        # field, so the dispatcher's own lines end the step and the plan.
+        look_result.continue_, look_result.reason = False, STALE
+        look_result.stale = (f"look_none: the executor's assumed set {assumed} does not "
+                             f"hold the plan's region {_PLANNED}")
+        print(f"    [lw1] look_none: stale precondition: the executor's assumed set "
+              f"{assumed} does not hold the plan's region {_PLANNED}; the plan ends here "
+              f"(what the render saw is written as for every look)")
+    elif look_result.found_in is not None:
         look_result.continue_, look_result.reason = False, LOOK_NONE_FOUND
     elif left:
         look_result.continue_, look_result.reason = False, LOOK_NONE_BLOCKED
     else:
         look_result.continue_, look_result.reason = True, LOOK_NONE_OK
-    print(f"    [lw1] look_none: assumed {assumed}, still in the registry {left}, "
-          f"found in {look_result.found_in}: {look_result.reason}")
-    ledger_event('lw1_look_none', assumed=assumed, left=left,
+    if not look_result.stale:
+        print(f"    [lw1] look_none: assumed {assumed}, still in the registry {left}, "
+              f"found in {look_result.found_in}: {look_result.reason}")
+    ledger_event('lw1_look_none', assumed=assumed, planned=_PLANNED, left=left,
                  found_in=look_result.found_in, reason=look_result.reason)
     return look_result
