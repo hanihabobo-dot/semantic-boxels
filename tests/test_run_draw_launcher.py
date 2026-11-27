@@ -53,6 +53,7 @@ CALLS = {
     'boxels_plain': 'boxels -Seed 0 -DryRun',
     'bare': '-DryRun',
     'tampura_noseed': 'tampura -DryRun',
+    'tampura_bare_seeds': 'tampura 118 102 -Headless -DryRun',
     'draw': 'tampura -Seed 0 -Draw boxels -DryRun',
     'case': 'tampura -Seed 0 -Draw Boxels,boxels -DryRun',
     'headless': 'tampura -Seed 0 -Draw boxels -Headless -DryRun',
@@ -164,6 +165,10 @@ def test_without_seed_a_seed_is_drawn_at_random_said_and_run(out):
     (cmd,) = _commands(out['bare'])
     assert 'test_full_pipeline.py --scene random-pairs --seed ' in cmd and cmd.count(' --look boxel --eye arm') == 1
     assert 'drawn at random' not in out['plain'], out['plain']     # a given seed is not drawn
+    # Seeds typed as bare words are given seeds: exactly these two run, none is drawn.
+    assert 'drawn at random' not in out['tampura_bare_seeds'], out['tampura_bare_seeds']
+    seeds = [re.search(r'--global-seed (\d+) ', c).group(1) for c in _commands(out['tampura_bare_seeds'])]
+    assert seeds == ['118', '102'], out['tampura_bare_seeds']
 
 
 @needs_pwsh

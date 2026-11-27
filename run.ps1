@@ -108,12 +108,11 @@ if ($What -notin 'tampura', 'boxels', 'wumpus') {
 }
 # No seed runs that the command does not name (Hani, 2026-11-27: "the default is random if no
 # seed is given"): without -Seed one is drawn at random (find_dice's generated scenes: 100 to
-# 339) and printed first, so the run can be started again with it.
-if (-not $PSBoundParameters.ContainsKey('Seed')) {
-    $drawn = if ($What -eq 'tampura' -and $Gen) { Get-Random -Minimum 100 -Maximum 340 } else { Get-Random -Minimum 0 -Maximum 1000 }
-    $Seed = @([string]$drawn)
-    Write-Host "run: seed $drawn, drawn at random (no -Seed given); -Seed $drawn runs it again" -ForegroundColor Cyan
-}
+# 339) and printed first, so the run can be started again with it.  Seeds typed as bare
+# words (run tampura 118 102) are given seeds too: they are taken below, and one is drawn
+# only when neither form named any.
+$seedNamed = $PSBoundParameters.ContainsKey('Seed')
+if (-not $seedNamed) { $Seed = @() }
 
 # -Seed takes one seed or a list, run one after another: 7, 118,102 or
 # [118, 102, 103] as typed (PowerShell hands the brackets over as text).
@@ -122,6 +121,11 @@ if (-not $PSBoundParameters.ContainsKey('Seed')) {
 while ($Rest.Count -gt 0 -and "$($Rest[0])" -match '^[\[\]\d,\s]+$') {
     $Seed += $Rest[0]
     $Rest = @($Rest | Select-Object -Skip 1)
+}
+if (-not $seedNamed -and $Seed.Count -eq 0) {
+    $drawn = if ($What -eq 'tampura' -and $Gen) { Get-Random -Minimum 100 -Maximum 340 } else { Get-Random -Minimum 0 -Maximum 1000 }
+    $Seed = @([string]$drawn)
+    Write-Host "run: seed $drawn, drawn at random (no -Seed given); -Seed $drawn runs it again" -ForegroundColor Cyan
 }
 # -Draw (BF#68) takes the same: kinds with only spaces between them
 # (-Draw boxels cameras) land in $Rest and join from there, when they are
