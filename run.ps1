@@ -1,7 +1,9 @@
 # run: the pipeline in one word, flags optional (PowerShell).  Pointer
 # scripts in ~/.local/bin (on the PATH) call this one, so `run` and `boxels`
 # work from anywhere; from the repository root `.\run` works as well.
-#   run                        the bridge episode on TAMPURA's find_dice, seed 0, in the GUI
+#   run                        our own boxels scene (random pairs, seed 0) in the GUI, the page beside it
+#                              and the boxels drawn: the same as run boxels
+#   run tampura                the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn
 #   run tampura -Seed 7        another seed
 #   run tampura -Seed [118, 102, 103] -Gen   several seeds (also 118,102,103 or 118 102 103),
 #                              one run after another, then a line for each; closing a GUI
@@ -29,8 +31,9 @@
 #                              -Look off -Eye fixed (the look needs M8)
 #   run tampura -Screenshots   also save the eye PNGs at every snapshot (debugging only; off since BF#50)
 #   run tampura -Draw boxels   the GUI also draws the boxels (lines and labels, changing as the registry
-#                              changes); adds nothing to the world and nothing to a camera image; with
-#                              -Headless it is ignored (nothing is drawn); run boxels draws them as is
+#                              changes), the default of a window run (-Draw none: nothing drawn); adds
+#                              nothing to the world and nothing to a camera image; with -Headless nothing
+#                              is drawn; run boxels draws them as is
 #   run tampura -Draw cameras  its own window (flush right; move it) with what each of our cameras (eye,
 #                              wrist) saw at its latest render (image, depth, segmentation); the GUI also
 #                              draws each view volume; the world is not touched; -Draw boxels,cameras: both
@@ -51,7 +54,7 @@
 # as SIGINT, which the console makes lethal at once (wsl.exe holds the console in raw
 # mode, so nothing on this side ever sees the key).
 param(
-    [Parameter(Position = 0)][string]$What = 'tampura',
+    [Parameter(Position = 0)][string]$What = 'boxels',
     [string[]]$Seed = '0',
     [switch]$Headless,
     [int]$Size = 5,
@@ -85,7 +88,7 @@ $PY = '/root/armO-venvA/bin/python'
 $PROCS = "tr -d '\r' < $S/tools/run_procs.sh | bash -s --"
 
 if ($What -in 'help', '-h', '--help', '/?', '?') {
-    Get-Content $PSCommandPath | Select-Object -First 43 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath | Select-Object -First 46 | ForEach-Object { $_ -replace '^# ?', '' }
     return
 }
 if ($What -in 'ps', 'status') {
@@ -170,13 +173,23 @@ if ($Screenshots) { $sw += ' --save-screenshots on' }
 # -Draw (BF#68): what the GUI draws besides the scene, one word or a comma
 # list, any case (kinds: $drawKinds above).  The bridge driver takes it as --draw;
 # it draws nothing without the GUI and run boxels has its own display.
+# A window run of tampura draws the boxels when -Draw is not given (Hani, 2026-11-27: "also
+# draw boxles should be default on"); -Draw none draws nothing.  A headless run draws nothing
+# and says nothing, so its command stays as it was.
 $draws = @($Draw | ForEach-Object { $_ -split '[\s,]+' } | Where-Object { $_ } |
            ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
-$badDraw = @($draws | Where-Object { $_ -notin $drawKinds })
-if ($badDraw.Count -gt 0) {
-    Write-Host "run: -Draw takes $($drawKinds -join ', ') (several: a comma list), not '$($badDraw -join ' ')'" -ForegroundColor Yellow
+$drawNone = 'none' -in $draws
+if ($drawNone -and $draws.Count -gt 1) {
+    Write-Host "run: -Draw none stands alone (it draws nothing), not with '$((@($draws | Where-Object { $_ -ne 'none' })) -join ',')'" -ForegroundColor Yellow
     exit 2
 }
+if ($drawNone) { $draws = @() }
+$badDraw = @($draws | Where-Object { $_ -notin $drawKinds })
+if ($badDraw.Count -gt 0) {
+    Write-Host "run: -Draw takes $($drawKinds -join ', ') or none (several: a comma list), not '$($badDraw -join ' ')'" -ForegroundColor Yellow
+    exit 2
+}
+if ($Draw.Count -eq 0 -and $What -eq 'tampura' -and -not $Headless) { $draws = @('boxels') }
 if ($draws.Count -gt 0 -and $What -ne 'tampura') {
     $own = if ($What -eq 'wumpus') { 'run wumpus paints what the robot knows' } else { 'run boxels has its own display' }
     Write-Host "run: -Draw ($($drawKinds -join ', ')) is for run tampura; $own and ignores it" -ForegroundColor Yellow

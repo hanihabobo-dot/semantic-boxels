@@ -7,8 +7,13 @@ command instead of running it, so nothing starts).
                              both, in the order typed
   -Draw boxels cameras       kinds with only spaces between them join like a
                              comma list does
-  without -Draw              no `--draw` anywhere: the command is the stable
-                             base's
+  without -Draw              a window run of tampura draws the boxels (Hani,
+                             2026-11-27): the same command as -Draw boxels;
+                             a headless run gets no `--draw` and no note
+  -Draw none                 nothing drawn: the command without the flag;
+                             with another kind beside it exit 2
+  no target                  run boxels (Hani, 2026-11-27: plain `run` starts a
+                             boxels run)
   -Headless / run boxels     the flag is dropped with a note
   a kind it does not know    exit 2 and no command
   a dry run                  starts no camera window (no process names the dry
@@ -41,6 +46,11 @@ needs_pwsh = pytest.mark.skipif(
 
 CALLS = {
     'plain': 'tampura -Seed 0 -DryRun',
+    'none': 'tampura -Seed 0 -Draw none -DryRun',
+    'none_mix': 'tampura -Seed 0 -Draw None,cameras -DryRun',
+    'plain_headless': 'tampura -Seed 0 -Headless -DryRun',
+    'no_target': '-Seed 0 -DryRun',
+    'boxels_plain': 'boxels -Seed 0 -DryRun',
     'draw': 'tampura -Seed 0 -Draw boxels -DryRun',
     'case': 'tampura -Seed 0 -Draw Boxels,boxels -DryRun',
     'headless': 'tampura -Seed 0 -Draw boxels -Headless -DryRun',
@@ -97,19 +107,45 @@ def _own(cmd):
     return m.group(1).replace("'\\''", "'") if m else cmd
 
 
-@needs_pwsh
-def test_without_draw_the_command_has_no_draw_flag(out):
-    assert _commands(out['plain']) and '--draw' not in out['plain'], out['plain']
+_STAMP = re.compile(r'(watch|headless)_s\d+_[\d_-]+')
 
 
 @needs_pwsh
-def test_draw_boxels_reaches_the_driver_and_only_there(out):
-    (cmd,) = _commands(out['draw'])
+def test_a_window_run_of_tampura_draws_the_boxels_without_draw(out):
+    (cmd,) = _commands(out['plain'])
     assert _own(cmd).endswith(' --draw boxels') and '--vis 1' in cmd, cmd
-    # the base command and the drawing one differ by that flag alone
-    (base,) = _commands(out['plain'])
-    stamp = re.compile(r'(watch|headless)_s\d+_[\d_-]+')
-    assert stamp.sub('X', cmd.replace(' --draw boxels', '')) == stamp.sub('X', base)
+    # the same command as -Draw boxels typed
+    (typed,) = _commands(out['draw'])
+    assert _STAMP.sub('X', cmd) == _STAMP.sub('X', typed)
+    assert 'ignores it' not in out['plain'] and 'ignored' not in out['plain']
+
+
+@needs_pwsh
+def test_draw_none_draws_nothing_and_stands_alone(out):
+    (cmd,) = _commands(out['none'])
+    assert '--draw' not in cmd and 'exit=0' in out['none'], out['none']
+    # the drawing command and this one differ by that flag alone
+    (plain,) = _commands(out['plain'])
+    assert _STAMP.sub('X', plain.replace(' --draw boxels', '')) == _STAMP.sub('X', cmd)
+    assert not _commands(out['none_mix']) and 'exit=2' in out['none_mix']
+    assert '-Draw none stands alone' in out['none_mix'], out['none_mix']
+
+
+@needs_pwsh
+def test_a_headless_run_draws_nothing_and_says_nothing(out):
+    (cmd,) = _commands(out['plain_headless'])
+    assert '--draw' not in cmd and '--vis 0' in cmd, cmd
+    assert 'ignored' not in out['plain_headless'] and 'Draw' not in out['plain_headless']
+
+
+@needs_pwsh
+def test_no_target_is_a_boxels_run(out):
+    (cmd,) = _commands(out['no_target'])
+    (boxels,) = _commands(out['boxels_plain'])
+    token = re.compile(r'SB_GUI_PAGE_TOKEN=\w+')
+    assert 'test_full_pipeline.py' in cmd and '--gui-page on' in cmd, cmd
+    assert token.sub('T', cmd) == token.sub('T', boxels)
+    assert '--draw' not in cmd and 'ignores it' not in out['no_target']
 
 
 @needs_pwsh

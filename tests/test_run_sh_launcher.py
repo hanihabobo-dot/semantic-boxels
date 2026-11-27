@@ -10,7 +10,9 @@ the command instead of running it, so nothing starts).
   both spellings           --seed 7 and -Seed 7, --dry-run and -DryRun
   a seed list              118,102 or "[118, 102]" or 118 102: one command each
   --draw                   the kinds of policy.DRAW_KINDS that run.ps1 takes;
-                           dropped with a note for --headless and run boxels
+                           dropped with a note for --headless and run boxels;
+                           boxels by default in a GUI run of tampura, none for
+                           nothing; no target is run boxels
   a flag it does not know  goes to the pipeline as it is
   wrong input              exit 2 and no command
 
@@ -57,8 +59,23 @@ def test_tampura_plain_uses_only_the_given_paths():
     assert (f'PYTHONPATH={ROOT}:{ROOT}/pddlstream_lib:/opt/tw/tampura:/opt/tw/tampura_environments '
             f'PYTHONHASHSEED=0 /opt/py/bin/python {ROOT}/tampura_bridge/run_bridge_on_finddice.py '
             f'--global-seed 7 --vis 1 --save-dir {ROOT}/archive/tampura_bridge_plan_2026-10-25/bf/gui_runs/watch_s7_') in cmd
-    assert '--draw' not in cmd and '--allow-g19-mismatch' not in cmd
+    # a GUI run of tampura draws the boxels without --draw (Hani, 2026-11-27)
+    assert cmd.rstrip("'").endswith(' --draw boxels') and '--allow-g19-mismatch' not in cmd
     assert '/root/' not in cmd
+
+
+def test_no_target_is_a_boxels_run_and_draw_none_draws_nothing():
+    """Hani, 2026-11-27: plain `run` starts a boxels run; --draw none leaves
+    a GUI run of tampura without drawing, and stands alone."""
+    bare, _ = dry('--seed', '3')
+    boxels, _ = dry('boxels', '--seed', '3')
+    assert bare == boxels and 'test_full_pipeline.py' in bare[0]
+    lines, note = dry('tampura', '--seed', '7', '--draw', 'None')
+    assert '--draw' not in lines[0] and not note
+    proc = run('tampura', '--draw', 'none,cameras', '--dry-run')
+    assert proc.returncode == 2 and not proc.stdout and '--draw none stands alone' in proc.stderr
+    lines, note = dry('tampura', '--seed', '7', '--headless')
+    assert '--draw' not in lines[0] and not note
 
 
 def test_tampura_gen_list_headless():

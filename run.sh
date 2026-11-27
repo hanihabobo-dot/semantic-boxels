@@ -2,7 +2,8 @@
 # run.sh: the pipeline in one word on Linux (bash), the twin of run.ps1.  It
 # starts the same commands as run.ps1 does inside WSL, without Windows or
 # PowerShell, on a plain Linux machine or inside WSL.
-#   ./run.sh                          the bridge episode on TAMPURA's find_dice, seed 0, in the GUI
+#   ./run.sh                          our own boxels scene (random pairs, seed 0) in the GUI: ./run.sh boxels
+#   ./run.sh tampura                  the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn
 #   ./run.sh tampura --seed 7         another seed
 #   ./run.sh tampura --seed 118,102,103 --gen   several seeds (also "[118, 102, 103]" or 118 102 103),
 #                                     one run after another, then a line for each; closing a GUI
@@ -21,7 +22,8 @@
 #                                     '--interior-regions off');  --eye fixed alone starts the look with the
 #                                     fixed camera;  --off needs --look off --eye fixed (the look needs M8)
 #   ./run.sh tampura --screenshots    also save the eye PNGs at every snapshot (debugging only)
-#   ./run.sh tampura --draw boxels    the GUI also draws the boxels;  --draw cameras  draws each view
+#   ./run.sh tampura --draw boxels    the GUI also draws the boxels, the default of a GUI run (--draw none:
+#                                     nothing drawn);  --draw cameras  draws each view
 #                                     volume and saves what each camera saw into the run's cameras
 #                                     folder (the separate camera window is Windows only)
 #   ./run.sh boxels --args '--n-extra-distractors 1'   more pipeline flags, one quoted string, as is
@@ -73,7 +75,7 @@ else LOCK=${XDG_RUNTIME_DIR:-/tmp}/sb_pipeline.lock; fi
 export RUN_PROCS_LOCK=$LOCK      # tools/run_procs.sh reads the lock's name from here
 procs() { bash "$S/tools/run_procs.sh" "$@"; }
 
-what=tampura
+what=boxels
 case "${1:-}" in
     '') ;;
     -*) ;;
@@ -194,15 +196,24 @@ if [ -n "$squeeze" ]; then
     [[ "$squeeze" =~ ^0+([.]0+)?$ ]] || sw+=" --grip-squeeze-mm $squeeze"
 fi
 [ $screenshots = 1 ] && sw+=' --save-screenshots on'
-# --draw: what the GUI draws besides the scene, one word or a comma list, any case.
+# --draw: what the GUI draws besides the scene, one word or a comma list, any case.  A GUI
+# run of tampura draws the boxels when --draw is not given; --draw none draws nothing.  A
+# headless run draws nothing and says nothing, so its command stays as it was.
 draws=()
+draw_none=0
 for one in $(printf '%s ' "${draw_words[@]}" | tr ',[:upper:]' ' [:lower:]'); do
+    if [ "$one" = none ]; then draw_none=1; continue; fi
     if [[ " $DRAW_KINDS " != *" $one "* ]]; then
-        say "run: --draw takes ${DRAW_KINDS// /, } (several: a comma list), not '$one'"
+        say "run: --draw takes ${DRAW_KINDS// /, } or none (several: a comma list), not '$one'"
         exit 2
     fi
     [[ " ${draws[*]} " == *" $one "* ]] || draws+=("$one")
 done
+if [ $draw_none = 1 ] && [ ${#draws[@]} -gt 0 ]; then
+    say "run: --draw none stands alone (it draws nothing), not with '$(IFS=,; echo "${draws[*]}")'"
+    exit 2
+fi
+if [ ${#draw_words[@]} -eq 0 ] && [ "$what" = tampura ] && [ $headless = 0 ]; then draws=(boxels); fi
 if [ ${#draws[@]} -gt 0 ] && [ "$what" != tampura ]; then
     own='run boxels has its own display'
     [ "$what" = wumpus ] && own='run wumpus paints what the robot knows'
