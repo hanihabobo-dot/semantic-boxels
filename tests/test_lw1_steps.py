@@ -15,6 +15,11 @@ the REAL look handler on the world of tests/test_look_views.py, with the
 gates of tools/bridge_gates.py run on the rows the dispatcher wrote; the
 action counts of tools/_bridge_campaign.py; tools/episode_metrics.py on a run
 of an LW1 form beside a run of arm R, in both orders.
+
+Its second part (REVIEW_fix_s3456, required change 1) adds the two cases of
+design 7.2's rule that the plan's own region ?h alone cannot show: an assumed
+set of two regions of which ?h is cleared and the other stays, and the target
+found in a named region other than ?h.
 """
 import json
 import sys
@@ -127,9 +132,13 @@ def test_the_assumed_set_follows_the_plan_state():
     assert lw1_steps.assumed_regions(init, plan, 2, 'die', 'qv') == ['s2']
 
 
-def _look_none_through_dispatch(tfp, monkeypatch, tmp_path, result, left_after):
+def _look_none_through_dispatch(tfp, monkeypatch, tmp_path, result, left_after, before=()):
+    """Dispatch `look_none(die, s1, v, q)` as the last step of a plan whose
+    earlier steps are `before`.  Only the look_none is dispatched: the
+    executor reads the steps before it from the plan (lw1_steps.believed_at)."""
     q = Cfg('qv')
-    plan = [('look_none', 'die', 's1', 'v', q)]
+    plan = list(before) + [('look_none', 'die', 's1', 'v', q)]
+    i = len(plan) - 1
     reg = Registry(['s1', 's2', 'cup'])
     st = _st(plan, _init(q), reg)
     seen = {}
@@ -141,7 +150,7 @@ def _look_none_through_dispatch(tfp, monkeypatch, tmp_path, result, left_after):
         reg.ids -= set(left_after)          # the render clears these regions
         return result
     monkeypatch.setattr(tfp, 'handle_look_action', handler)
-    ended, rows = _ledger(tmp_path, lambda: tfp.dispatch_step(st, None, 0, plan[0]))
+    ended, rows = _ledger(tmp_path, lambda: tfp.dispatch_step(st, None, i, plan[i]))
     return st, seen, ended, rows
 
 
@@ -173,6 +182,45 @@ def test_look_none_with_a_region_left_ends_the_plan(tfp, monkeypatch, tmp_path):
     _st_, _seen, ended, rows = _look_none_through_dispatch(tfp, monkeypatch, tmp_path, res, [])
     assert ended
     assert [r['reason'] for r in rows if r['kind'] == 'look_result'] == ['look_none_blocked']
+
+
+def test_look_none_with_another_assumed_region_left_ends_the_plan(tfp, monkeypatch, tmp_path):
+    """REVIEW_fix_s3456, required change 1 a (design 7.2: EVERY region of the
+    assumed set left the registry).  The plan takes the cup away before it
+    looks, so the assumed set at the look is two regions: s1, the plan's own
+    ?h, and s2.  The render clears s1 alone; s2 stays in the registry.  The
+    plan ends, although the plan's own region was cleared.  (judge does not
+    read the handler's reason, only found_in and the registry.)"""
+    before = [('pick', 'cup', 'cup', 'g', Cfg('qk')), ('place', 'cup', 'f2', 'g', Cfg('qk'))]
+    res = LookResult(False, 'look_blocked', blocked=['s2'])
+    _st_, seen, ended, rows = _look_none_through_dispatch(tfp, monkeypatch, tmp_path, res, ['s1'],
+                                                         before=before)
+    assert seen['assumed'] == ['s1', 's2']
+    assert ended
+    assert [r['reason'] for r in rows if r['kind'] == 'look_result'] == ['look_none_blocked']
+    assert [(e['step'], e['status']) for e in rows if e['kind'] == 'step_end'] == \
+        [(3, 'look_outcome')]
+    (row,) = [r for r in rows if r['kind'] == 'lw1_look_none']
+    assert (row['assumed'], row['planned'], row['left']) == (['s1', 's2'], 's1', ['s2'])
+    assert row['reason'] == 'look_none_blocked'
+
+
+def test_look_none_that_sees_the_target_in_another_region_ends_the_plan(tfp, monkeypatch,
+                                                                       tmp_path):
+    """REVIEW_fix_s3456, required change 1 b (design 7.2: the target found in
+    NO region).  The assumed set is the plan's own region s1 alone and the
+    render clears it, but the handler found the target in s2, a named region
+    that is not ?h.  A sighting in any region ends the plan."""
+    res = LookResult(False, 'look_not_found', found_in='s2')
+    _st_, seen, ended, rows = _look_none_through_dispatch(tfp, monkeypatch, tmp_path, res, ['s1'])
+    assert seen['assumed'] == ['s1']
+    assert ended
+    assert [r['reason'] for r in rows if r['kind'] == 'look_result'] == ['look_none_found']
+    assert [e['status'] for e in rows if e['kind'] == 'step_end'] == ['look_outcome']
+    (row,) = [r for r in rows if r['kind'] == 'lw1_look_none']
+    assert (row['assumed'], row['planned'], row['left'], row['found_in']) == \
+        (['s1'], 's1', [], 's2')
+    assert row['reason'] == 'look_none_found'
 
 
 def test_look_none_that_registered_a_body_ends_the_plan_by_R_rule(tfp, monkeypatch, tmp_path):
