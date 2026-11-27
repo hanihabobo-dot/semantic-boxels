@@ -589,11 +589,11 @@ def report_run_outcome(
                   + (f"; suspended at the F9 give-up (M7): {_susp}" if _susp
                      else "") + ")")
         elif exit_reason == "pick_blocked":
-            # PLAN_BLOCKED_PICK.md Part A (--pick-blockers on): no plan, and a
-            # body the robot could not move stood in the hand's way down to a
+            # PLAN_BLOCKED_PICK.md Part A (--pick-blockers on): no plan, and in
+            # the last start state a body stood in the hand's way down to a
             # goal object's pick (the ERROR line above names it).
-            print(f"FAILED: No plan: a goal object's pick is blocked by a body "
-                  f"in the hand's way down that no plan could move "
+            print(f"FAILED: No plan, and a goal object's pick was blocked by a "
+                  f"body in the hand's way down in the last start state "
                   f"(pick_blocked; {len(remaining)} unsearched shadows remaining)")
         elif exit_reason == "no_plan_binding_death":
             # #P1 F7 (2026-08-22): FastDownward found action skeletons

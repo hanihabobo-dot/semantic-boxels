@@ -1579,8 +1579,8 @@ def no_plan_ends_episode(st):
         binding_death = getattr(st.setup.planner,
                                 'last_no_plan_binding_death', None)
         # Part A of PLAN_BLOCKED_PICK.md (--pick-blockers on): the goal objects
-        # whose own pick a fact of the last init blocks, {object: [bodies]}.
-        # After a binding death a skeleton existed, so that reason comes first.
+        # whose own pick a fact of the last init blocks, {object: [bodies]}; not
+        # checked as the no-plan's cause.  A binding death's reason comes first.
         pick_blocked = {}
         if getattr(st.setup, 'pick_blockers', False):
             from planning import pick_blockers

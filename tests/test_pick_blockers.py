@@ -423,26 +423,28 @@ def _body(cid, centre, half, mass=0.0):
                              basePosition=[float(v) for v in centre], physicsClientId=cid)
 
 
-def _object(name, centre, half, on_table=True):
-    """The registered OBJECT boxel of a body: its true box, RADIUS as its
+def _object(name, centre, half, on_table=True, radius=RADIUS):
+    """The registered OBJECT boxel of a body: its true box, ``radius`` as its
     pose radius."""
     c, h = np.asarray(centre, dtype=float), np.asarray(half, dtype=float)
     return BoxelData(id=name, boxel_type=BoxelType.OBJECT, min_corner=c - h, max_corner=c + h,
                      object_name=name, on_surface='table' if on_table else None,
-                     surface_z=0.0, pose_radius=RADIUS)
+                     surface_z=0.0, pose_radius=radius)
 
 
 @contextlib.contextmanager
-def _twin():
+def _twin(aperture=False):
     """A plan twin of our own: a DIRECT client with the plane and
-    pybullet_data's Panda at BASE, the fingers open, the pose switches off.
-    The twin puts every body at its believed box; here the boxes are the
+    pybullet_data's Panda at BASE, the fingers open, the pose switches off
+    (``aperture``: execute_pick's aperture rule on, as the table runs have
+    it).  The twin puts every body at its believed box; here the boxes are the
     true ones, so the twin is exact.  ``w.add`` puts a box on the plane (or
     at a height) and registers it, ``w.cell`` registers a free cell on the
     table, ``w.planner`` is what add_facts reads of the planner."""
     cid = p.connect(p.DIRECT)
     saved = dict(pose_belief.SWITCHES)
     pose_belief.SWITCHES.update({k: False for k in saved})
+    pose_belief.SWITCHES['pick_aperture_from_pose'] = bool(aperture)
     try:
         p.setAdditionalSearchPath(pybullet_data.getDataPath(), physicsClientId=cid)
         plane = p.loadURDF('plane.urdf', physicsClientId=cid)
@@ -459,11 +461,11 @@ def _twin():
                             streams=s,
                             planner=SimpleNamespace(streams=s, registry=reg, tray_name=None))
 
-        def add(name, xy, half, z=None, registered=True):
+        def add(name, xy, half, z=None, registered=True, radius=RADIUS):
             centre = (float(xy[0]), float(xy[1]), half[2] if z is None else z)
             bodies[name] = _body(cid, centre, half)
             if registered:
-                reg.add_boxel(_object(name, centre, half, on_table=z is None))
+                reg.add_boxel(_object(name, centre, half, on_table=z is None, radius=radius))
             return bodies[name]
 
         def cell(name, xy, half_xy=(0.03, 0.03)):
@@ -501,16 +503,17 @@ def _beside(axis, gap, half, target_half=TARGET_HALF):
     return tuple(xy)
 
 
-def _hand_case(direction, height, gap):
+def _hand_case(direction, height, gap, r_target=RADIUS, r_block=RADIUS, aperture=False):
     """One case of the hand test: the target and one block ``gap`` from its
-    face, along the grip or across it.  The block's own pick is not this
-    test's (given up on), it stays a body in the way."""
+    face, along the grip or across it, with the two pose radii given.  The
+    block's own pick is not this test's (given up on), it stays a body in the
+    way."""
     half = LOW_HALF if height == 'low' else TALL_HALF
-    with _twin() as w:
-        w.add('target', TARGET_XY, TARGET_HALF)
+    with _twin(aperture) as w:
+        w.add('target', TARGET_XY, TARGET_HALF, radius=r_target)
         along = _grip_axis(w)
         xy = _beside(along if direction == 'along' else 1 - along, gap, half)
-        w.add('block', xy, half)
+        w.add('block', xy, half, radius=r_block)
         w.streams.ungraspable_objects.add('block')
         facts, stats = _run(w)
         _r, ways = stats['ways']['target']
@@ -622,7 +625,7 @@ def test_a_pick_is_blocked_only_when_every_grip_direction_is():
 def test_the_target_its_support_the_held_body_and_the_tray_are_left_out(monkeypatch):
     seen = []
     monkeypatch.setattr(pick_blockers, '_run_way',
-                        lambda robot, cid, rm, links, way, candidates:
+                        lambda robot, cid, rm, links, way, candidates, gaps=None:
                         seen.append((way, sorted(c[0] for c in candidates))))
     with _twin() as w:
         w.add('target', TARGET_XY, TARGET_HALF)
@@ -920,6 +923,46 @@ def test_simulator_the_real_hand_meets_a_block_5_mm_along_the_grip(hand_table):
     assert r['blocked']
 
 
+# The pose radii of real table runs (27 Nov 2026), (target, block): the target
+# 3.6 mm from an arm camera view and 1.4 mm after a wrist view (the
+# pose_radius_keep lines of the count's logs); a hiding block about 5.5 mm
+# after a whole view (pose_belief.pose_radius, estimated, not logged) and at
+# most its commit margin, 12.5 mm for a 50 mm block; the target at most its
+# own, 10 mm.
+RUN_RADII = [(0.0036, 0.0055), (0.0014, 0.0055), (0.0036, 0.0125), (0.010, 0.0125)]
+
+
+@pytest.mark.simulator
+@pytest.mark.parametrize('r_target,r_block', RUN_RADII,
+                         ids=[f'target{t * 1e3:.1f}-block{b * 1e3:.1f}mm' for t, b in RUN_RADII])
+def test_simulator_at_the_runs_radii_a_touch_means_blocked_and_both_ways_are_reported(
+        r_target, r_block):
+    """The same 16 descents with the pose radii of real runs and execute_pick's
+    aperture rule on, as the table runs have it.  Asserted: wherever the real
+    hand touches the block or pushes it 3 mm or more, the twin said blocked.
+    Reported, not asserted: where the twin says blocked and the real hand
+    stays clear, which is what the margin costs."""
+    missed, cautious = [], []
+    for case in CASES:
+        r = _hand_case(*case, r_target=r_target, r_block=r_block, aperture=True)
+        assert r['ways'], f'{case}: the target has no way down (no IK)'
+        configs, opening = r['ways'][0]
+        touched, moved = _real_descent(r['block'], configs, opening)
+        met = touched or moved >= PUSH_M
+        print(f"  target {r_target * 1e3:.1f} mm, block {r_block * 1e3:.1f} mm, {case}: twin "
+              f"{'blocked' if r['blocked'] else 'clear'}; the real hand "
+              f"{'touched' if touched else 'did not touch'} the block, which moved "
+              f"{moved * 1000:.1f} mm; fingers open {opening * 1e3:.1f} mm")
+        if met and not r['blocked']:
+            missed.append(case)
+        if r['blocked'] and not met:
+            cautious.append(case)
+    print(f"  target {r_target * 1e3:.1f} mm, block {r_block * 1e3:.1f} mm: twin clear where "
+          f"the real hand met the block: {missed}; twin blocked where the real hand stayed "
+          f"clear: {cautious}")
+    assert not missed
+
+
 # ----- 5. the loop and the outcome --------------------------------------------------
 
 class _CountingLoop(_Loop):
@@ -988,8 +1031,10 @@ def test_active_blockers_needs_both_bodies_where_the_fact_says():
 
 def test_the_sentence_names_the_blocker():
     s = pick_blockers.no_plan_sentence({'t': ['a', 'b']})
-    assert s.startswith('ERROR: No plan found: the pick of t is blocked by a, b, ')
+    assert s.startswith('ERROR: No plan found, and in the last start state the pick of t '
+                        'is blocked by a, b ')
     assert s.endswith('(--pick-blockers on).')
+    assert 'could' not in s                               # it names a state, not a cause
     assert chr(0x2014) not in s and ' - ' not in s       # no dash as punctuation
 
 
@@ -1032,7 +1077,7 @@ def test_the_run_summary_names_the_outcome(tmp_path, capsys):
         total_plan_time=0.5, physical_failures=[], physics_failures=[], run_config={'seed': 1},
         run_logger=SimpleNamespace(run_dir=tmp_path, log_path=None))
     out = capsys.readouterr().out
-    assert ("FAILED: No plan: a goal object's pick is blocked by a body in the hand's way down "
-            "that no plan could move (pick_blocked; 2 unsearched shadows remaining)") in out
+    assert ("FAILED: No plan, and a goal object's pick was blocked by a body in the hand's way "
+            "down in the last start state (pick_blocked; 2 unsearched shadows remaining)") in out
     summary = json.loads((tmp_path / 'timing_summary.json').read_text(encoding='utf-8'))
     assert summary['exit_reason'] == 'pick_blocked' and summary['success'] is False

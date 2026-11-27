@@ -69,8 +69,8 @@ A target without a box (still hidden) gets no fact.  No simulator object is
 read: the plan twin stands where the belief says (sync_to_plan_client).
 Every joint and body moved is put back in a finally.  The global random
 generator is not drawn from, and the grasp stream's name counter is put
-back, so with the switch on and no fact given the search sees what it saw
-before.
+back.  The search with the switch on is still not the switch-off search:
+the domain file is another, and a look that finds the target ends the plan.
 """
 
 import math
@@ -165,6 +165,19 @@ def _near(robot, body, cid, distance, links) -> bool:
     return False
 
 
+# How far beyond its distance a body's nearest approach to the hand is still
+# measured, for the log's near misses (it decides nothing).
+NEAR_LOG_M = 0.03
+
+
+def _gap(robot, body, cid, reach, links):
+    """The smallest distance between a gripper link and ``body``, or None
+    when no gripper link is within ``reach`` of it."""
+    gaps = [c[8] for c in p.getClosestPoints(bodyA=robot, bodyB=body, distance=float(reach),
+                                             physicsClientId=cid) if c[3] in links]
+    return min(gaps) if gaps else None
+
+
 # ----- the margins ------------------------------------------------------------
 
 def grown_radius(bd) -> float:
@@ -247,9 +260,12 @@ def aperture(bd, grasp, r_o) -> float:
     return min(full, pinch_half + EXECUTOR_APERTURE_CLEARANCE_M)
 
 
-def _run_way(robot, cid, rm, links, way, candidates):
+def _run_way(robot, cid, rm, links, way, candidates, gaps=None):
     """Runs ``way`` against ``candidates`` [(name, body, distance, (lo, hi))]:
-    fills way.hits and way.swept."""
+    fills way.hits and way.swept.  A body is hit when a gripper link comes
+    within its distance of it at a sample.  ``gaps`` (a dict, for the log)
+    gets each body's nearest approach on the way, {name: metres}, for the
+    bodies that come within their distance plus NEAR_LOG_M."""
     _set_joints(robot, rm.finger_joints, [way.opening] * len(rm.finger_joints), cid)
     lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
     for q in way.configs:
@@ -257,8 +273,15 @@ def _run_way(robot, cid, rm, links, way, candidates):
         g_lo, g_hi = _box(robot, cid, links)
         lo, hi = np.minimum(lo, g_lo), np.maximum(hi, g_hi)
         for name, body, dist, (b_lo, b_hi) in candidates:
-            if (name not in way.hits and _meet(g_lo - dist, g_hi + dist, b_lo, b_hi)
-                    and _near(robot, body, cid, dist, links)):
+            reach = dist + NEAR_LOG_M
+            if not _meet(g_lo - reach, g_hi + reach, b_lo, b_hi):
+                continue
+            gap = _gap(robot, body, cid, reach, links)
+            if gap is None:
+                continue
+            if gaps is not None:
+                gaps[name] = min(float(gap), gaps.get(name, math.inf))
+            if gap <= dist:
                 way.hits.add(name)
     way.swept = (lo, hi)
 
@@ -292,7 +315,7 @@ def add_facts(planner, init, held_obj=None, on_relations=None) -> dict:
                if b.boxel_type == BoxelType.OBJECT and b.id != tray]
     body_of = {b.id: streams._resolve_body_id(b.id) for b in objects}
     stats = dict(objects=0, directions=0, no_ik=0, blocked=[], now=0,
-                 placement=0, cells_tested=0, cells_skipped=0, ways={})
+                 placement=0, cells_tested=0, cells_skipped=0, ways={}, gaps={})
     facts = []
     joints = list(rm.arm_joints) + list(rm.finger_joints)
     saved = [p.getJointState(robot, j, physicsClientId=cid)[:2] for j in joints]
@@ -329,8 +352,9 @@ def add_facts(planner, init, held_obj=None, on_relations=None) -> dict:
             left_out = {o, held_obj, on_relations.get(o)}
             candidates = [(x, body_of[x], r_o + radius_of[x], box_of[x])
                           for x in box_of if x not in left_out]
-            for way in ways:
-                _run_way(robot, cid, rm, links, way, candidates)
+            stats['gaps'][o] = [dict() for _ in ways]
+            for way, gaps in zip(ways, stats['gaps'][o]):
+                _run_way(robot, cid, rm, links, way, candidates, gaps)
             if ways and all(w.hits for w in ways):
                 stats['blocked'].append(o)
                 for x in sorted(set().union(*(w.hits for w in ways))):
@@ -382,7 +406,37 @@ def add_facts(planner, init, held_obj=None, on_relations=None) -> dict:
           f"{stats['placement']} placement ({stats['cells_tested']} cells tested, "
           f"{stats['cells_skipped']} skipped by their boxes); total "
           f"{stats['build_s']:.2f}s")
+    _log_ways(stats, objects, radius_of, streams)
     return stats
+
+
+def _log_ways(stats, objects, radius_of, streams):
+    """One line per object with a body near one of its ways (within the
+    body's distance plus NEAR_LOG_M): the radii the test used and, per way,
+    each such body's nearest approach against the distance that blocks.
+    For the measurement only; nothing reads it."""
+    limit = robot_model().finger_limits[0][1]
+    by_id = {b.id: b for b in objects}
+
+    def mm(v):
+        return 'none' if v is None else f"{float(v) * 1e3:.1f}" if math.isfinite(float(v)) else 'inf'
+
+    for o, per_way in stats['gaps'].items():
+        if not any(per_way):
+            continue
+        r_o = stats['ways'][o][0]
+        margin = pose_belief.believed_margin(by_id[o], limit, streams.GRASP_MAX_SPAN,
+                                             streams.GRASP_SQUARE_TOL)
+        ways = []
+        for i, gaps in enumerate(per_way):
+            near = [f"{x} nearest {mm(g)} of {mm(r_o + radius_of[x])} mm (its radius "
+                    f"{mm(radius_of[x])} of pose radius {mm(getattr(by_id[x], 'pose_radius', math.inf))})"
+                    f"{' BLOCKS' if g <= r_o + radius_of[x] else ''}"
+                    for x, g in sorted(gaps.items())]
+            ways.append(f"way {i + 1}: " + (', '.join(near) if near else 'no body near'))
+        print(f"  [pick] {o}: radius used {mm(r_o)} mm (pose radius "
+              f"{mm(getattr(by_id[o], 'pose_radius', math.inf))}, commit margin {mm(margin)}); "
+              + '; '.join(ways))
 
 
 def _placement_tests(ways_of, x, lo, hi) -> list:
@@ -423,8 +477,10 @@ def active_blockers(init, objects) -> dict:
 
 
 def no_plan_sentence(blocked) -> str:
-    """The console's one sentence for a no-plan a blocked pick explains."""
+    """The console's one sentence for a no-plan that ends as pick_blocked: no
+    plan was found, and in the last start state a goal object's pick was
+    blocked.  That the blocked pick is why no plan exists is not checked."""
     parts = '; '.join(f"the pick of {o} is blocked by {', '.join(xs)}"
                       for o, xs in blocked.items())
-    return (f"ERROR: No plan found: {parts}, and no plan could move the blocking "
-            f"body out of the hand's way (--pick-blockers on).")
+    return (f"ERROR: No plan found, and in the last start state {parts} "
+            f"(--pick-blockers on).")
