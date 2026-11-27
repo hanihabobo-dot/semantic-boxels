@@ -70,6 +70,11 @@ def test_no_target_is_a_boxels_run_and_draw_none_draws_nothing():
     bare, _ = dry('--seed', '3')
     boxels, _ = dry('boxels', '--seed', '3')
     assert bare == boxels and 'test_full_pipeline.py' in bare[0]
+    # without --seed: boxels is seed 3 (the target behind an occluder), tampura seed 0
+    noseed, _ = dry()
+    assert noseed == boxels
+    lines, _ = dry('tampura')
+    assert '--global-seed 0 ' in lines[0]
     lines, note = dry('tampura', '--seed', '7', '--draw', 'None')
     assert '--draw' not in lines[0] and not note
     proc = run('tampura', '--draw', 'none,cameras', '--dry-run')

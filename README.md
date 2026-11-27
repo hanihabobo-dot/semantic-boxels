@@ -27,7 +27,7 @@ python3 -u test_full_pipeline.py --no-gui --scene random-pairs --seed 0 --goal h
 `run.sh` is the same launcher in bash, for a plain Linux machine (it also works inside WSL). It starts the same commands as `run.ps1`, takes the same words and flags, in Linux spelling or in `run.ps1`'s (`--seed 7` and `-Seed 7` both work), and finds the checkout from its own place. Three environment variables tell it about the machine, each with a default: `SB_PYTHON` (the Python that has the packages above; default `.venv/bin/python` in the checkout, then `python3`), `SB_TAMPURA` (the TAMPURA workspace holding `tampura/` and `tampura_environments/`, needed for `run tampura` only; default `~/tampura-work`) and `SB_LOCK` (the lock file that keeps episodes one at a time; default under `$XDG_RUNTIME_DIR` or `/tmp`). It needs `flock` (util-linux) and, to notice a closed GUI window, `xwininfo` (x11-utils).
 
 ```bash
-./run.sh                           # our own boxels scene, seed 0, in the GUI (the same as ./run.sh boxels)
+./run.sh                           # our own boxels scene, seed 3, in the GUI (the same as ./run.sh boxels)
 ./run.sh tampura                   # the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn
 ./run.sh tampura --seed 118,102 --gen --headless   # several seeds, one run after another
 ./run.sh boxels --seed 3 --headless
@@ -43,7 +43,7 @@ Two things of `run.ps1` are Windows only: the separate camera window of `-Draw c
 `run.ps1` starts the pipeline inside WSL in one word, from PowerShell 7 (`pwsh`). Two short pointer scripts, `run.ps1` and `boxels.ps1`, kept outside the repository in a folder on the PATH, call the repository's script, so `run` and `boxels` work from anywhere; without them, `.\run.ps1` and `.\run.ps1 boxels` from the repository root do the same. The paths at the top of `run.ps1` (the checkout as WSL sees it, the Python interpreter) and the TAMPURA workspace path in its `tampura` command are those of the development machine; set them for another one.
 
 ```powershell
-run                          # our own boxels scene, seed 0, in the GUI with the page beside it (the same as run boxels)
+run                          # our own boxels scene, seed 3 (the target behind an occluder), in the GUI with the page beside it (run boxels)
 run tampura                  # the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn (-Draw none: not)
 run tampura -Seed 7          # another seed
 run tampura -Seed [118, 102, 103] -Gen   # several seeds, one run after another (also 118,102,103 or 118 102 103)

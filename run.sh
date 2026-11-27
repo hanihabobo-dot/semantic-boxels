@@ -2,7 +2,7 @@
 # run.sh: the pipeline in one word on Linux (bash), the twin of run.ps1.  It
 # starts the same commands as run.ps1 does inside WSL, without Windows or
 # PowerShell, on a plain Linux machine or inside WSL.
-#   ./run.sh                          our own boxels scene (random pairs, seed 0) in the GUI: ./run.sh boxels
+#   ./run.sh                          our own boxels scene (random pairs, seed 3) in the GUI: ./run.sh boxels
 #   ./run.sh tampura                  the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn
 #   ./run.sh tampura --seed 7         another seed
 #   ./run.sh tampura --seed 118,102,103 --gen   several seeds (also "[118, 102, 103]" or 118 102 103),
@@ -10,7 +10,7 @@
 #                                     window goes on with the next seed, Ctrl-C stops the list
 #   ./run.sh tampura --headless       no GUI: the console only (a diagnostic run, never scored)
 #   ./run.sh tampura --seed 118 --gen a scene from their own generator (BF#63's seeds 100 to 139)
-#   ./run.sh boxels                   our own random-pairs holding scene, seed 0, in the GUI
+#   ./run.sh boxels                   our own random-pairs holding scene, seed 3, in the GUI
 #   ./run.sh boxels --seed 3 --headless
 #   ./run.sh boxels --scene stack --goal stack --occluders 0
 #   ./run.sh tampura --off            without M8-M10;  --squeeze 1   a pick squeeze in mm
@@ -135,7 +135,8 @@ while [ $# -gt 0 ]; do
 done
 
 # --seed takes one seed or a list, run one after another: 7, 118,102 or "[118, 102, 103]".
-[ ${#seed_words[@]} -eq 0 ] && seed_words=(0)
+# boxels without --seed is seed 3 (Hani, 2026-11-27): there the robot has to search behind an occluder
+if [ ${#seed_words[@]} -eq 0 ]; then if [ "$what" = boxels ]; then seed_words=(3); else seed_words=(0); fi; fi
 read -r -a seeds <<< "$(printf '%s ' "${seed_words[@]}" | tr ',[]' '   ')"
 bad=0
 for one in "${seeds[@]}"; do [[ "$one" =~ ^[0-9]+$ ]] || bad=1; done

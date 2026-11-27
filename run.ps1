@@ -1,8 +1,8 @@
 # run: the pipeline in one word, flags optional (PowerShell).  Pointer
 # scripts in ~/.local/bin (on the PATH) call this one, so `run` and `boxels`
 # work from anywhere; from the repository root `.\run` works as well.
-#   run                        our own boxels scene (random pairs, seed 0) in the GUI, the page beside it
-#                              and the boxels drawn: the same as run boxels
+#   run                        our own boxels scene (random pairs, seed 3: the target hidden behind an
+#                              occluder) in the GUI, the page beside it, the boxels drawn: run boxels
 #   run tampura                the bridge episode on TAMPURA's find_dice, seed 0, in the GUI, the boxels drawn
 #   run tampura -Seed 7        another seed
 #   run tampura -Seed [118, 102, 103] -Gen   several seeds (also 118,102,103 or 118 102 103),
@@ -11,7 +11,7 @@
 #   run tampura -Headless      no GUI: the console only (a diagnostic run, never scored;
 #                              it goes on past a G19 scene mismatch like a GUI run)
 #   run tampura -Seed 118 -Gen a scene from their own generator (seeds 100 to 339 are committed)
-#   run boxels                 our own random-pairs holding scene, seed 0, in the GUI, the
+#   run boxels                 our own random-pairs holding scene, seed 3, in the GUI, the
 #                              same console and planner;  `boxels` alone is the same word
 #   run boxels -Seed 3 -Headless
 #   run boxels -NoPage         PyBullet's own window as it was (its panels and three camera panes) and no page;
@@ -106,6 +106,9 @@ if ($What -notin 'tampura', 'boxels', 'wumpus') {
     Write-Host "run: unknown target '$What' (tampura, boxels or wumpus; run help)" -ForegroundColor Yellow
     exit 2
 }
+# run boxels without -Seed is seed 3 (Hani, 2026-11-27, for plain `run`: a default that makes
+# sense): there the robot has to search behind an occluder for its target.
+if ($What -eq 'boxels' -and -not $PSBoundParameters.ContainsKey('Seed')) { $Seed = @('3') }
 
 # -Seed takes one seed or a list, run one after another: 7, 118,102 or
 # [118, 102, 103] as typed (PowerShell hands the brackets over as text).

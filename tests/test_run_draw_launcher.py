@@ -51,6 +51,8 @@ CALLS = {
     'plain_headless': 'tampura -Seed 0 -Headless -DryRun',
     'no_target': '-Seed 0 -DryRun',
     'boxels_plain': 'boxels -Seed 0 -DryRun',
+    'bare': '-DryRun',
+    'tampura_noseed': 'tampura -DryRun',
     'draw': 'tampura -Seed 0 -Draw boxels -DryRun',
     'case': 'tampura -Seed 0 -Draw Boxels,boxels -DryRun',
     'headless': 'tampura -Seed 0 -Draw boxels -Headless -DryRun',
@@ -146,6 +148,16 @@ def test_no_target_is_a_boxels_run(out):
     assert 'test_full_pipeline.py' in cmd and '--gui-page on' in cmd, cmd
     assert token.sub('T', cmd) == token.sub('T', boxels)
     assert '--draw' not in cmd and 'ignores it' not in out['no_target']
+
+
+@needs_pwsh
+def test_plain_run_is_boxels_seed_3_and_tampura_keeps_seed_0(out):
+    """Hani, 2026-11-27: plain `run` with defaults that make sense: seed 3 of
+    our scene, where the robot searches behind an occluder."""
+    (cmd,) = _commands(out['bare'])
+    assert 'test_full_pipeline.py --scene random-pairs --seed 3 --goal holding' in cmd, cmd
+    (cmd,) = _commands(out['tampura_noseed'])
+    assert '--global-seed 0 ' in cmd, cmd
 
 
 @needs_pwsh
