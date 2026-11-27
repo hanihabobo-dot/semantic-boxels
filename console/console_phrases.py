@@ -131,10 +131,13 @@ def describe_step(action, args):
                 else 'Sensing ' + ' '.join(s))
     if action == 'observe':
         return f"Taking a closer look at `{s[0] if s else '?'}`"
-    if action == 'look' and len(s) > 1:
+    if action in ('look', 'look_none') and len(s) > 1:
         # look ?o ?h ?v ?q: the target, the hidden space, the boxel the camera
-        # looks from (the look from a boxel; the centred look has no ?v)
+        # looks from (the look from a boxel; the centred look has no ?v).  LW1's
+        # look_none (--lw1) is the same look planned with the other outcome.
         tail = f' from {_place(s[2])}' if len(s) > 2 else ''
+        if action == 'look_none':
+            tail += '; the plan assumes it is not there'
         return f'Looking into {_place(s[1])} for `{s[0]}`{tail}'
     return ' '.join([str(action)] + s)
 
@@ -153,7 +156,8 @@ def intention(actions):
         name, s = str(a[0]), _symbols(a[1:])
         nxt = str(actions[i + 1][0]) if i + 1 < n else None
         if name == 'move':
-            if nxt in ('pick', 'place', 'place_hiding', 'stack', 'sense', 'look', 'observe'):
+            if nxt in ('pick', 'place', 'place_hiding', 'stack', 'sense', 'look', 'look_none',
+                       'observe'):
                 continue
             dest = s[0] if s else ''
             phrases.append('come home' if _is_home(dest) else f'go to {_place(dest)}')
@@ -171,6 +175,10 @@ def intention(actions):
             phrases.append(f'stack {ref(obj)} on `{s[1]}`' if len(s) > 1
                            else f'stack {ref(obj)}')
             last = obj
+        elif name == 'look_none' and len(s) > 1:
+            m = _SHADOW_OF.match(s[1])
+            where = f'behind {ref(m.group(1))}' if m else f'in {_place(s[1])}'
+            phrases.append(f'check that `{s[0]}` is not {where}')
         elif name in ('sense', 'look'):
             if len(s) > 1:
                 m = _SHADOW_OF.match(s[1])
