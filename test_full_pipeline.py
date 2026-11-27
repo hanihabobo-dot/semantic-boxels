@@ -727,6 +727,14 @@ def choose_target_and_goal(st, env):
     if st.opts.oracle_phases:
         visible_now, _ = env.oracle_detect_objects()
         st.setup.hidden_targets_set = set(all_targets) - set(visible_now)
+        # --eye arm: the ray check asks only whether a ray reaches a corner,
+        # not whether the object is in the first image.  A target the first
+        # image registered no boxel for (outside the image, or cut by its
+        # edge) is as unknown to the robot as one behind a block: it has to
+        # be searched for.
+        if arm_eye.following(env):
+            _registered = {b.object_name for b in st.setup.registry.boxels.values()}
+            st.setup.hidden_targets_set |= set(all_targets) - _registered
     for tname in st.setup.hidden_targets_set:
         tpos = np.array(env.objects[tname].position)
         t_min, t_max = p.getAABB(env.objects[tname].object_id)
@@ -3210,6 +3218,12 @@ if __name__ == "__main__":
         ),
     }
     scene_cfg = scene_builders[args.scene]()
+    # The eye point the scene hides its hidden targets from (world/hide_from.py):
+    # fixed leaves the config as its builder made it.
+    if getattr(args, 'hide_from', 'fixed') != 'fixed':
+        scene_cfg.hide_from = args.hide_from
+        scene_cfg.hide_from_joints = arm_eye.parse_joints(
+            getattr(args, 'eye_start_joints', ''))
 
     # audit #49 — find-and-tray-stack is the only goal that needs the
     # tray entity; enable it on whatever scene was selected (default,
@@ -3270,6 +3284,7 @@ if __name__ == "__main__":
     # no look, eye or gui_page key where they were off, fixed and off: a
     # reader takes a missing key as that value.
     run_config["eye"] = getattr(args, 'eye', 'fixed')                    # path 9
+    run_config["hide_from"] = getattr(scene_cfg, 'hide_from', 'fixed')   # world/hide_from.py
     # "on" says the page ran: asked for and a window to stand beside.
     run_config["gui_page"] = ("on" if getattr(args, 'gui_page', 'off') == 'on'
                               and not args.no_gui else "off")

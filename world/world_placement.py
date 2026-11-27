@@ -12,6 +12,7 @@ import pybullet as p
 from typing import List, Tuple, Optional
 
 from world.world_scenes import ObjectSpec
+from world import hide_from
 
 
 class WorldPlacement:
@@ -197,8 +198,9 @@ class WorldPlacement:
         """
         if not occluder_info or not target_specs:
             return None
-        cam = [float(v) for v in self.camera_position]
+        cam = [float(v) for v in hide_from.viewpoint(self)]
         cam_x, cam_y = cam[0], cam[1]
+        box_clearance = hide_from.box_clearance(self.scene_config)
         # Match _random_xy_positions: bound spawns to the actual table
         # mesh, not the wider voxelization workspace.  Otherwise a
         # candidate placed at x < ~-0.25 would tip off the table edge
@@ -323,6 +325,9 @@ class WorldPlacement:
                         too_close_occ = True
                         break
                 if too_close_occ:
+                    continue
+                if box_clearance and not hide_from.boxes_apart(
+                        tx, ty, hx, hy, occluder_info, OVERLAP_BUFFER):
                     continue
                 # Spacing margin against non-occluder reserved points
                 # and already-accepted hidden targets.

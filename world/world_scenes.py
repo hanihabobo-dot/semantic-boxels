@@ -136,6 +136,12 @@ class SceneConfig:
     # auto_cell.  None: not declared, each target counts its own size
     # (stack and other scenes without occluders: every target in view).
     target_extent: Optional[float] = None
+    # The eye point the hidden targets are hidden from (world/hide_from.py):
+    # "fixed", the world's own camera, every scene as it was; "arm", the arm
+    # camera at the arm's start configuration (hide_from_joints, None: the
+    # start configuration of --eye arm).
+    hide_from: str = "fixed"
+    hide_from_joints: Optional[List[float]] = None
 
 
 # ---------------------------------------------------------------------------

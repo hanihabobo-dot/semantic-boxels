@@ -265,6 +265,14 @@ def parse_pipeline_args(argv=None):
              "joint in radians, comma separated; it becomes q_home.  Empty: "
              "the caller's home joints (find_dice: TAMPURA's DEFAULT_ARM_POS), "
              "else TAMPURA's home joints (arm_eye.TAMPURA_HOME_JOINTS).")
+    # The eye point a scene hides its hidden targets from (world/hide_from.py).
+    parser.add_argument(
+        '--hide-from', choices=['fixed', 'arm'], default='fixed',
+        help="The eye point the scene hides its hidden targets from "
+             "(scalability and random-pairs): fixed (default), the fixed "
+             "overview camera, every scene as it was; arm, the arm camera at "
+             "the start configuration of --eye arm, so that a run with the "
+             "arm camera starts with the target out of sight.")
     # BF#65 option 1 (2026-11-12; the audit's D6, model tweak M2): a hiding
     # region under an object whose class declares a cavity that holds the
     # target class (interior_regions.py), unknown until the object is moved
