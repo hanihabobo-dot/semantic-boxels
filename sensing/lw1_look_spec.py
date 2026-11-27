@@ -25,8 +25,16 @@ _NONE_CLEARED = ('write', "a region of the assumed set the render clears of ?o: 
                           "belief.mark_sensed(r, not found) and the fragment leaves the "
                           "registry (the handler's write for every named region); the "
                           "plan goes on only when every region of the set left the "
-                          "registry, the target was found nowhere and nothing was "
-                          "registered (acting/lw1_steps.judge)")
+                          "registry, the target was found nowhere, nothing was "
+                          "registered and the set holds the plan's own region ?h; ?h "
+                          "outside the set ends the step as a stale precondition, after "
+                          "the render (acting/lw1_steps.judge)")
+# look_none's own entry for (look_clear ?q ?h); look keeps arm R's entry.
+_NONE_LOOK_CLEAR = ('render', "judged by the one render, as for look; for look_none the "
+                              "executor also replays the plan's state "
+                              "(acting/lw1_steps.assumed_regions) and ends the step as "
+                              "stale_precondition, after the render, when its set does "
+                              "not hold ?h")
 
 LW1_LOOK_SPECS = {
     'literals': {
@@ -38,7 +46,8 @@ LW1_LOOK_SPECS = {
         },
         'look_none': {
             'parameters': list(LOOK_SPEC['parameters']),
-            'pre': {**_R_PRE, ('K_at', False): _MODEL},
+            'pre': {**_R_PRE, ('look_clear', True): _NONE_LOOK_CLEAR,
+                    ('K_at', False): _MODEL},
             'eff': {('Kn_at', True, True): _NONE_CLEARED},
             'eff_cond': {'K_at', 'look_clear', 'look_for'},
         },
@@ -53,7 +62,8 @@ LW1_LOOK_SPECS = {
         },
         'look_none': {
             'parameters': list(LOOK_SPEC['parameters']),
-            'pre': {**_R_PRE, ('obj_at_boxel', False): _MODEL},
+            'pre': {**_R_PRE, ('look_clear', True): _NONE_LOOK_CLEAR,
+                    ('obj_at_boxel', False): _MODEL},
             'eff': {('obj_at_boxel_KIF', True, True): _NONE_CLEARED},
             'eff_cond': {'look_clear', 'look_for'},
         },
