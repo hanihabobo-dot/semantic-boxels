@@ -6,7 +6,8 @@
 #                                     look from a boxel, the arm camera, interior regions on, --hide-from arm
 #   ./run.sh tampura                  the bridge episode on TAMPURA's find_dice in the GUI, the boxels drawn
 #   ./run.sh tampura --seed 7         that seed; without --seed every target draws one at random and prints it
-#   ./run.sh tampura --seed 118,102,103 --gen   several seeds (also "[118, 102, 103]" or 118 102 103),
+#   ./run.sh tampura --seed 118,102,103 --gen   several seeds (also "[118, 102, 103]" or 118 102 103, with or
+#                                     without --seed in front: ./run.sh tampura 118 102),
 #                                     one run after another, then a line for each; closing a GUI
 #                                     window goes on with the next seed, Ctrl-C stops the list
 #   ./run.sh tampura --headless       no GUI: the console only (a diagnostic run, never scored)
@@ -29,11 +30,15 @@
 #   ./run.sh help                     this text;  --dry-run prints the command instead of running it
 # Flags are case-blind and one or two dashes both work, so run.ps1's spellings do too
 # (-Seed 7 -Headless -Gen).  A flag run.sh does not know goes to the pipeline as it is.
-# One thing is run.ps1's alone: for a GUI run of boxels it asks for the page of our own
-# beside the simulator's window, opens it and holds the two together (Windows' browser
-# and windows); here such a run has PyBullet's own panels, and run.ps1's -NoPage and
-# -LoosePage are not known.  ./run.sh boxels --gui-page on asks the pipeline for the
-# page all the same: the run prints its address, to be opened in a browser by hand.
+# One thing is run.ps1's alone: for a GUI run, of boxels and of tampura alike, it asks
+# for the page of our own beside the simulator's window, opens it and holds the two
+# together (Windows' browser and windows); here such a run has PyBullet's own panels,
+# and run.ps1's -NoPage and -LoosePage are not known.  ./run.sh boxels --gui-page on
+# and ./run.sh tampura --gui-page on ask the run for the page all the same: it prints
+# its address, to be opened in a browser by hand.
+# The tray goal (--goal find-and-tray-stack) is not ready for this setup: its check
+# before the run still counts shown and hidden targets from the fixed camera, so it
+# refuses nearly every seed.
 # Three settings come from the environment, each with a default:
 #   SB_PYTHON    the Python that has numpy, pybullet and the rest (default: .venv/bin/python
 #                in the checkout, then /root/armO-venvA/bin/python, then python3)
@@ -96,6 +101,8 @@ seed_words=() draw_words=() extra=()
 headless=0 size=5 gen=0 scene=random-pairs goal=holding occluders=2 off=0
 look='' eye='' squeeze='' screenshots=0 music=0 sfx=0 voice=0 dry=0
 taking=''        # the list a bare word joins: seed or draw (as -Seed 118 102 does in run.ps1)
+# Seeds typed as bare words ahead of any pipeline flag (./run.sh tampura 118 102) are given
+# seeds too, as in run.ps1: a flag's value never comes first, so a number there is a seed.
 need() { [ "$1" -ge 2 ] || { say "run: $2 needs a value"; exit 2; }; }
 while [ $# -gt 0 ]; do
     arg=$1
@@ -122,7 +129,8 @@ while [ $# -gt 0 ]; do
         -args|--args) need $# "$arg"; extra+=("$2"); shift ;;
         --) shift; extra+=("$@"); break ;;
         *)
-            if [ "$taking" = seed ] && [[ "$arg" =~ ^[][0-9,[:space:]]+$ ]]; then seed_words+=("$arg")
+            if [[ "$arg" =~ ^[][0-9,[:space:]]+$ ]] && { [ "$taking" = seed ] || [ ${#extra[@]} -eq 0 ]; }; then
+                seed_words+=("$arg"); taking=seed
             elif [ "$taking" = draw ] && [[ " $DRAW_KINDS " == *" $key "* ]]; then draw_words+=("$arg")
             else extra+=("$arg"); taking=''; fi
             shift; continue ;;

@@ -96,10 +96,25 @@ def test_tampura_gen_list_headless():
         assert 'ln -s /opt/tw/tampura_environments/env_configs' in cmd and "trap '\\''rm -rf " in cmd
 
 
-@pytest.mark.parametrize('words', [('--seed', '118,102'), ('--seed', '118', '102'), ('-Seed', '118', '-Seed', '102')])
+@pytest.mark.parametrize('words', [('--seed', '118,102'), ('--seed', '118', '102'), ('-Seed', '118', '-Seed', '102'),
+                                   ('118', '102'), ('118,102',), ('[118,', '102]')])
 def test_seed_lists(words):
     lines, _ = dry('boxels', *words, '--headless')
     assert [re.search(r'--seed (\d+)', ln).group(1) for ln in lines] == ['118', '102']
+
+
+@pytest.mark.parametrize('what, flag', [('tampura', '--global-seed'), ('boxels', '--seed')])
+def test_bare_seed_words_are_given_seeds_and_no_seed_is_drawn(what, flag):
+    """./run.sh tampura 118 102 runs exactly 118 and 102, as run.ps1 does: no
+    seed is drawn in front of them and none of them reaches the command as an
+    extra word.  A number behind a flag run.sh does not know stays that
+    flag's value."""
+    lines, note = dry(what, '118', '102', '--headless')
+    assert 'drawn at random' not in note
+    assert [re.search(flag + r' (\d+)', ln).group(1) for ln in lines] == ['118', '102']
+    assert not [ln for ln in lines if ln.rstrip("'").endswith(' 118 102')]
+    lines, note = dry('boxels', '--seed', '3', '--n-extra-distractors', '1')
+    assert len(lines) == 1 and lines[0].endswith("--n-extra-distractors 1'")
 
 
 def test_boxels_flags_in_both_spellings():
@@ -131,6 +146,12 @@ def test_the_page_beside_the_window_is_run_ps1s_and_its_flag_goes_through():
     assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm --gui-page on'")
     head = RUN_SH.read_text().split('\n\n')[0]
     assert "One thing is run.ps1's alone" in head and '--gui-page on' in head
+    # the page is run.ps1's for tampura as for boxels, and the header says so
+    assert 'of boxels and of tampura alike' in head and './run.sh tampura --gui-page on' in head
+    lines, _ = dry('tampura', '--seed', '5')
+    assert '--gui-page' not in lines[0] and 'SB_GUI_PAGE_TOKEN' not in lines[0]
+    lines, _ = dry('tampura', '--seed', '5', '--gui-page', 'on')
+    assert ' --gui-page on' in lines[0]
     ps1 = (ROOT / 'run.ps1').read_text(encoding='utf-8')
     assert "' --gui-page on'" in ps1 and '[switch]$NoPage' in ps1 and '[switch]$LoosePage' in ps1
 
