@@ -161,3 +161,36 @@ def test_g10r_judges_a_form_against_its_own_file(tmp_path, form):
 def test_g10r_fails_a_value_that_is_no_form(tmp_path):
     status, msg = _g10r(tmp_path, {'M8': True, 'look': 'boxel', 'lw1': 'derived'}, R_SHA)
     assert status == 'FAIL' and "no form of LW1's planning model" in msg
+
+
+# ----- 4. G10 static: a raise of the LW1 generator (review s3456, optional 4) ---
+
+def _g10_static(monkeypatch, moved_anchor):
+    """The rows of bridge_gates.run_domain, the gate arm R's static check
+    runs.  With `moved_anchor` the gate's own copy of planning/lw1_domain.py
+    sees arm R's text with one more line at the end of look's precondition,
+    so the real _lw1_swap raises for both forms; arm R's generator (the
+    gate's own copy of look_domain) is not touched."""
+    if moved_anchor:
+        gate_lw1 = bg._lw1_domain()
+        real = gate_lw1.generate
+        monkeypatch.setattr(gate_lw1, 'generate', lambda live, mode='boxel': real(live, mode).replace(
+            "      (look_clear ?q ?h)\n    )\n", "      (look_clear ?q ?h)\n      (handempty)\n    )\n"))
+        monkeypatch.setattr(bg, '_lw1_domain', lambda: gate_lw1)
+    rep = bg.Report()
+    bg.run_domain(rep)
+    return rep.rows
+
+
+def test_g10_static_makes_a_fail_row_of_a_raise_of_the_lw1_generator(monkeypatch):
+    whole = _g10_static(monkeypatch, moved_anchor=False)
+    n_forms = len(lw1_domain.LW1_FORMS)
+    assert [s for _g, s, _m in whole] == ['INFO'] + ['PASS'] * (3 + n_forms)
+    moved = _g10_static(monkeypatch, moved_anchor=True)     # no raise out of the gate
+    # arm R's rows (the info row, M8, the boxel look, the centred look) are
+    # the rows of the untouched gate, word for word
+    assert moved[:-n_forms] == whole[:-n_forms]
+    for form, (gate, status, msg) in zip(lw1_domain.LW1_FILES, moved[-n_forms:]):
+        assert (gate, status) == ('G10', 'FAIL')
+        assert Path(lw1_domain.LW1_FILES[form]).name in msg and f'the LW1 {form} delta' in msg
+        assert 'ValueError: LW1 delta anchor occurs 0 times' in msg

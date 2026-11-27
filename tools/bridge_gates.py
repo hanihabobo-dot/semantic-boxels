@@ -611,7 +611,12 @@ def run_domain(report):
         # form's delta, regenerated.  Arm R's rows above are not touched.
         lw1 = _lw1_domain()
         for form, path in (lw1.LW1_FILES.items() if lw1 else ()):
-            want_l = lw1.generate_lw1(look.read(look.LIVE_FILE), form)
+            try:
+                want_l = lw1.generate_lw1(look.read(look.LIVE_FILE), form)
+            except Exception as e:      # a moved anchor: this form's row fails, the rows above stand
+                report.add('G10', 'FAIL', f'{rel(path)}: the LW1 {form} delta cannot be '
+                                          f'regenerated ({type(e).__name__}: {e})')
+                continue
             have_l = look.read(path) if os.path.isfile(path) else None
             report.add('G10', 'PASS' if have_l == want_l else 'FAIL',
                        f'{rel(path)} {look.sha(want_l)[:16]} = '
