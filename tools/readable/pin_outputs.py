@@ -4784,8 +4784,158 @@ def p21_pick_record(out):
         _set_switches(False)
 
 
-# ----- pin 35: bridge pure parts -------------------------------------------
+def _scripted_pick(env, registry, s, obj):
+    """The pick of pin 21, not recorded: the first grasp, the first approach
+    configuration, the move to it, execute_pick.  Returns (grasp, the held
+    body's id, the configuration after the pick, the object's boxel)."""
+    from acting import robot_utils
+    from acting import execution
+    bd = registry.get_boxel(obj)
+    grasp = next(s.sample_grasp(obj))[0]
+    config = next(s.compute_kin_solution(obj, obj, grasp))[0]
+    rid = env.objects['robot'].object_id
+    with captured():
+        robot_utils.move_robot_smooth(rid, config.joint_positions, steps=60, settle=True)
+        res = execution.execute_pick(rid, env, obj, bd.center, grasp, config, False,
+                                     obj_aabb=(bd.min_corner, bd.max_corner), pose=bd)
+    return grasp, res[0], res[1], bd
 
+
+def _scripted_streams(env, registry):
+    from acting.execution import pick_contact_floor
+    from planning.streams import BoxelStreams
+    obj_ids = {n: env.plan_body_id(i.object_id) for n, i in env.objects.items() if n not in STATIC_NAMES}
+    support = frozenset({env.plan_body_id(env.objects['plane'].object_id),
+                         env.plan_body_id(env.objects['table'].object_id)})
+    s = BoxelStreams(registry, robot_id=env.plan_robot_id, physics_client=env.plan_client_id,
+                     object_body_ids=obj_ids, support_body_ids=support)
+    s.contact_floor = pick_contact_floor(env)
+    s.surface_z_default = float(env.table_surface_height)
+    return s
+
+
+def _body_poses(env, names):
+    pb = _pb()
+    return {n: list(pb.getBasePositionAndOrientation(env.objects[n].object_id, physicsClientId=env.client_id))
+            for n in names}
+
+
+def _release_record(out, fname, env, rec, box, extra):
+    from acting import robot_utils
+    rid = env.objects['robot'].object_id
+    seq = rec.seq
+    doc = dict(extra)
+    doc.update({
+        'state': _module_state(),
+        'after_arm': robot_utils.arm_joint_positions(rid, env.client_id),
+        'call_counts': {k: rec.counts[k] for k in sorted(rec.counts)},
+        'sequence_len': len(seq), 'sequence_sha256': text_digest(dumps(seq)),
+        'sequence_first': seq[:60], 'sequence_last': seq[-60:],
+        'stdout_sha256': text_digest(box['out'].getvalue())})
+    out.json(fname, doc)
+
+
+@pin('world', 'p21b_place_record', 'K4: one scripted place of red_object in the default scene, motor calls and step runs recorded',
+     timeout=1200)
+def p21b_place_record(out):
+    from acting import robot_utils
+    from acting import execution
+    from world.boxel_env import default_scene
+    _set_switches(True)
+    robot_utils.GRIP_SQUEEZE = 0.5 / 1000.0
+    out.note('default_scene, switches on, GRIP_SQUEEZE 0.0005, slip fixes default; _first_registry; BoxelStreams as '
+             'main; the pick of pin 21 (red_object, first grasp, first approach configuration), not recorded; the '
+             'destination is the first free-space boxel on the surface, in id order, that test_boxel_fits accepts and '
+             'compute_kin_solution(red_object, boxel, grasp) answers; move_robot_smooth(config, steps 60, settle '
+             'True) to its approach; then the recorder and execute_place(..., place_pos=boxel centre, held_aabb=the '
+             'picked boxel) as main calls it (do_place)')
+    out.note('no planner and no motion planner: the move between the two approach configurations is one joint '
+             'interpolation; sequence as pin 21: [name, args, kwargs] and stepSimulation runs as ["steps", n], '
+             'written as its sha256 and the first and last 60 entries')
+    env, _ = _make_env(default_scene())
+    try:
+        with captured():
+            obs, registry, _ = _first_registry(env)
+        env.sync_to_plan_client(registry=registry)
+        s = _scripted_streams(env, registry)
+        obj = 'red_object'
+        grasp, held, after_pick, bd = _scripted_pick(env, registry, s, obj)
+        held_aabb = (bd.min_corner.copy(), bd.max_corner.copy())
+        dest, config, tried = None, None, []
+        for b in sorted(registry.get_free_space_boxels(), key=lambda x: x.id):
+            if not b.on_surface:
+                continue
+            with captured():
+                fits = bool(s.test_boxel_fits(obj, b.id))
+                config = next(s.compute_kin_solution(obj, b.id, grasp), (None,))[0] if fits else None
+            tried.append([b.id, fits, config is not None])
+            if config is not None:
+                dest = b
+                break
+        if dest is None:
+            raise RuntimeError(f'no free-space boxel takes the place: {tried}')
+        rid = env.objects['robot'].object_id
+        with captured():
+            robot_utils.move_robot_smooth(rid, config.joint_positions, steps=60, settle=True)
+        before = {'arm': robot_utils.arm_joint_positions(rid, env.client_id), 'poses': _body_poses(env, [obj])}
+        with _CallRecorder() as rec, captured() as box:
+            res = execution.execute_place(rid, env, obj, dest.center, grasp, config, held, False,
+                                          held_aabb=held_aabb)
+        _release_record(out, 'place.json', env, rec, box, {
+            'grasp': _grasp_rec(grasp), 'held_body_id': held, 'after_pick': _config_rec(after_pick),
+            'destination': [dest.id, dest.min_corner.tolist(), dest.max_corner.tolist()],
+            'destinations_tried': tried, 'config': _config_rec(config), 'before': before,
+            'result': _config_rec(res), 'after_poses': _body_poses(env, [obj])})
+    finally:
+        env.close()
+        _set_switches(False)
+
+
+@pin('world', 'p21c_stack_record', 'K4: one scripted stack of red_object on green_object in the default scene, motor calls and step runs recorded',
+     timeout=1200)
+def p21c_stack_record(out):
+    from acting import robot_utils
+    from acting import execution
+    from world.boxel_env import default_scene
+    _set_switches(True)
+    robot_utils.GRIP_SQUEEZE = 0.5 / 1000.0
+    out.note('default_scene, switches on, GRIP_SQUEEZE 0.0005, slip fixes default; _first_registry; BoxelStreams as '
+             'main; the pick of pin 21 (red_object), not recorded; config = the first of '
+             'compute_stack_kin_solution(red_object, green_object, grasp); move_robot_smooth(config, steps 60, '
+             'settle True); then the recorder and execute_stack(..., held_aabb=the picked boxel, support_aabb='
+             "green_object's boxel) as main calls it (do_stack)")
+    out.note('no planner and no motion planner; sequence as pin 21')
+    env, _ = _make_env(default_scene())
+    try:
+        with captured():
+            obs, registry, _ = _first_registry(env)
+        env.sync_to_plan_client(registry=registry)
+        s = _scripted_streams(env, registry)
+        obj, on = 'red_object', 'green_object'
+        grasp, held, after_pick, bd = _scripted_pick(env, registry, s, obj)
+        sup = registry.get_boxel(on)
+        held_aabb = (bd.min_corner.copy(), bd.max_corner.copy())
+        sup_aabb = (sup.min_corner.copy(), sup.max_corner.copy())
+        with captured():
+            config = next(s.compute_stack_kin_solution(obj, on, grasp))[0]
+        rid = env.objects['robot'].object_id
+        with captured():
+            robot_utils.move_robot_smooth(rid, config.joint_positions, steps=60, settle=True)
+        before = {'arm': robot_utils.arm_joint_positions(rid, env.client_id), 'poses': _body_poses(env, [obj, on])}
+        with _CallRecorder() as rec, captured() as box:
+            res = execution.execute_stack(rid, env, obj, on, grasp, config, held, False,
+                                          held_aabb=held_aabb, support_aabb=sup_aabb)
+        _release_record(out, 'stack.json', env, rec, box, {
+            'grasp': _grasp_rec(grasp), 'held_body_id': held, 'after_pick': _config_rec(after_pick),
+            'support': [on, sup.min_corner.tolist(), sup.max_corner.tolist()],
+            'config': _config_rec(config), 'before': before,
+            'result': _config_rec(res), 'after_poses': _body_poses(env, [obj, on])})
+    finally:
+        env.close()
+        _set_switches(False)
+
+
+# ----- pin 35: bridge pure parts -------------------------------------------
 @pin('world', 'p35_bridge_pure', 'R35: symbol_names, task_spec hash and constants, search_options_from, episode_outcome')
 def p35_bridge_pure(out):
     import types
