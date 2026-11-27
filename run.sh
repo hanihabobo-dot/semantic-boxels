@@ -14,6 +14,12 @@
 #   ./run.sh boxels --scene stack --goal stack --occluders 0
 #   ./run.sh tampura --off            without M8-M10;  --squeeze 1   a pick squeeze in mm
 #   ./run.sh boxels --look boxel --eye arm   one look action, every image from the arm camera
+#   ./run.sh tampura                  starts the paper's setup with no option (the look from a boxel, the
+#                                     arm camera, interior regions on);  --look off --eye fixed   sense and
+#                                     observe with the fixed camera (arm F's switches: interior regions stay
+#                                     on; the earlier defaults of run tampura also need --args
+#                                     '--interior-regions off');  --eye fixed alone starts the look with the
+#                                     fixed camera;  --off needs --look off --eye fixed (the look needs M8)
 #   ./run.sh tampura --screenshots    also save the eye PNGs at every snapshot (debugging only)
 #   ./run.sh tampura --draw boxels    the GUI also draws the boxels;  --draw cameras  draws each view
 #                                     volume and saves what each camera saw into the run's cameras
@@ -153,20 +159,36 @@ fi
 sw=''
 [ $off = 1 ] && sw=' --m8 off --m9 off --m10 off --pick-aperture-from-pose off'
 case "$look" in
-    ''|boxel|centred|on) ;;
-    *) say "run: --look takes boxel, centred or on, not '$look'"; exit 2 ;;
+    ''|off|boxel|centred|on) ;;
+    *) say "run: --look takes off, boxel, centred or on, not '$look'"; exit 2 ;;
 esac
 [ -n "$look" ] && sw+=" --look $look"
 case "$eye" in
-    ''|fixed) ;;
-    arm)
-        if [ -z "$look" ]; then
-            say "run: --eye arm needs --look boxel or --look centred (sense is the fixed camera's action)"
-            exit 2
-        fi
-        sw+=' --eye arm' ;;
+    ''|fixed|arm) ;;
     *) say "run: --eye takes fixed or arm, not '$eye'"; exit 2 ;;
 esac
+# The driver's own defaults are the look from a boxel and the arm camera, so
+# tampura needs neither option for them.  Its --look off --eye fixed (both: the
+# arm camera has no sense action) is sense and observe with the fixed camera
+# (arm F's switches: interior regions stay on; the earlier defaults of run
+# tampura also need --args '--interior-regions off').  --off (without M8 to
+# M10) runs only there: the look needs M8, so until the old mode is removed
+# tampura refuses --off without --look off --eye fixed.
+if [ "$what" = tampura ]; then
+    if [ $off = 1 ] && { [ "$look" != off ] || [ "$eye" != fixed ]; }; then
+        say "run: --off needs --look off --eye fixed (run tampura starts the look, which needs M8)"; exit 2
+    fi
+    if [ "$eye" != fixed ] && [ "$look" = off ]; then
+        say "run: --look off needs --eye fixed (sense is the fixed camera's action)"; exit 2
+    fi
+    [ -n "$eye" ] && sw+=" --eye $eye"
+elif [ "$eye" = arm ]; then
+    if [ -z "$look" ] || [ "$look" = off ]; then
+        say "run: --eye arm needs --look boxel or --look centred (sense is the fixed camera's action)"
+        exit 2
+    fi
+    sw+=' --eye arm'
+fi
 if [ -n "$squeeze" ]; then
     [[ "$squeeze" =~ ^[0-9]+([.][0-9]+)?$ ]] || { say "run: --squeeze takes millimetres (1 or 0.5), not '$squeeze'"; exit 2; }
     [[ "$squeeze" =~ ^0+([.]0+)?$ ]] || sw+=" --grip-squeeze-mm $squeeze"

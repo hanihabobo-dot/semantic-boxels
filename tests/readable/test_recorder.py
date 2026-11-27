@@ -93,10 +93,12 @@ def test_config_entry_is_the_harness_command_then_the_declared_string(tmp_path, 
     assert want[:2] == ['<python>', os.path.join('<SNAP>', 'tampura_bridge', 'run_bridge_on_finddice.py')]
     save = want[want.index('--save-dir') + 1]
     got = [save if x == '<SAVE>' else x for x in spec['argv']]
-    assert got == want[2:] + ['--log-level', 'normal']
+    old_mode = rec.OLD_MODE_F if arm == 'F' else []
+    assert got == want[2:] + ['--log-level', 'normal'] + old_mode
     assert spec['kind'] == 'bridge' and spec['gen'] is True and spec['config'] == arm
     assert spec['m7'] == 'default' and '--m7' not in spec['argv']
-    assert got[-2 - len(shlex.split(declared['value'])):-2] == shlex.split(declared['value'])
+    tail = 2 + len(old_mode)
+    assert got[-tail - len(shlex.split(declared['value'])):-tail] == shlex.split(declared['value'])
 
 
 def test_declared_strings_of_wave_2_are_read_by_text():
@@ -167,10 +169,23 @@ def test_twin_puts_m7_off_after_the_command_before_the_departures():
         i = on['argv'].index('--log-level')
         assert off['argv'] == on['argv'][:i] + ['--m7', 'off'] + on['argv'][i:]
         assert (off['m7'], off['twin_of'], on['m7']) == ('off', base, 'default')
-    assert rec.entry('f204_m7off')['argv'][-6:] == ['--interior-regions', 'on', '--m7', 'off',
-                                                   '--log-level', 'normal']
+    assert rec.entry('f204_m7off')['argv'][-10:] == ['--interior-regions', 'on', '--m7', 'off',
+                                                    '--log-level', 'normal'] + rec.OLD_MODE_F
     with pytest.raises(rec.EntryError):
         rec.entry('f204_m7off_m7off')
+
+
+def test_old_mode_entries_name_the_old_mode():
+    """The driver starts the paper's setup with no option, so every bridge
+    entry recorded in the old mode names it (its tape holds that mode): D all
+    three switches, F the look and the camera after its declared
+    --interior-regions on; an R entry adds nothing."""
+    assert rec.OLD_MODE_D == ['--look', 'off', '--eye', 'fixed', '--interior-regions', 'off']
+    for name in ('br0', 'br5', 'br100'):
+        assert rec.entry(name)['argv'][-8:] == ['--log-level', 'normal'] + rec.OLD_MODE_D
+    assert rec.entry('f140')['argv'][-6:] == ['--log-level', 'normal', '--look', 'off', '--eye', 'fixed']
+    r = rec.entry('r140')['argv']
+    assert r[-2:] == ['--log-level', 'normal'] and r.count('--look') == 1 and 'off' not in r[r.index('--look') + 1]
 
 
 def test_tabletop_look_entry_is_run_boxels_look_boxel_eye_arm():

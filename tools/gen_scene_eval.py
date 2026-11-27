@@ -482,7 +482,10 @@ def run_one(a, arm, seed, rep, attempt, scene, order):
                              cwd=cwd, cap=a.cap)
         shots_on = a.shots != 'none'
         # --o-args (paper_jobs 2026-11-19): pipeline flags for arm O and O2, e.g. the camera
-        # ('--look boxel --eye arm') and BF#65's '--interior-regions on'; recorded in metadata.json
+        # ('--look boxel --eye arm') and BF#65's '--interior-regions on'; recorded in metadata.json.
+        # An empty string starts the paper's setup (the driver's defaults).  Wave 2's string for
+        # arm F ('--interior-regions on') alone no longer starts arm F: until the old mode's
+        # removal arm F's words are '--interior-regions on --look off --eye fixed'.
         o_extra = tuple(shlex.split(getattr(a, 'o_args', '') or ''))
         rec = se.run_episode(ns, ARM_O, seed, rep,
                              extra_args=o_extra + (('--save-screenshots', 'on') if shots_on else ()),
@@ -1297,7 +1300,10 @@ def main(argv=None):
                     help="rule 16: a peak RSS over this is flagged peak_over_6gb (default 6; 0 only records)")
     ap.add_argument('--o-args', default='',
                     help="extra pipeline flags for arm O and O2, one quoted string (e.g. "
-                         "'--interior-regions on --look boxel --eye arm'); recorded in metadata.json")
+                         "'--interior-regions on --look boxel --eye arm'); recorded in metadata.json. "
+                         "Empty starts the paper's setup (the driver's defaults); '--interior-regions on' "
+                         "alone no longer starts arm F, whose words until the old mode's removal are "
+                         "'--interior-regions on --look off --eye fixed'")
     ap.add_argument('--t-headline', choices=('standard', 'reward'), default='standard',
                     help="--report only: arm T's headline criterion, the standard test (default, DV-1) or their own "
                          "reward; both are printed per episode and counted either way (T_HEADLINE)")

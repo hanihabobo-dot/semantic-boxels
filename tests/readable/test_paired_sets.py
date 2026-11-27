@@ -253,7 +253,7 @@ def test_crlf_declaration_reads_like_lf(tmp_path):
     (lambda d: d["statistics_file"]["bridge"].update(sha256="ab" * 32), "statistics_file.bridge"),
     (lambda d: d.update(order="AB"), "order"),
     (lambda d: d["worlds"]["boxels"].update(seeds=[0, 0]), "seeds"),
-    (lambda d: d["worlds"]["bridge"].update(max_plan_time=100), "launcher defaults"),
+    (lambda d: d["worlds"]["bridge"].update(max_plan_time=100), "worlds.bridge: only seeds and cap_s"),
     (lambda d: d["arms"]["A"].update(role="new"), "role"),
     (lambda d: d.update(runs=[{"pos": 1}]), "runs"),
     (lambda d: d["machine"].update(pythonhashseed="1"), "pythonhashseed"),
@@ -304,13 +304,14 @@ def test_boxels_argv_is_eval_runners():
     assert ps.boxels_argv({**d_cell, "unit_costs": True}, 7) == eval_runner.cell_to_argv(cell, [])[1:]
 
 
-def test_bridge_argv_is_run_ps1_headless():
+def test_bridge_argv_is_run_ps1_headless_with_the_papers_setup_named():
     run_ps1 = (ROOT / "run.ps1").read_text(encoding="utf-8")
     assert "--global-seed $seedNo --vis $vis --save-dir $save$g19" in run_ps1
     assert "$g19 = if ($Headless) { ' --allow-g19-mismatch 1' }" in run_ps1
     argv = ps.bridge_argv("/c", 5, "/s")
     assert argv == ["/c/tampura_bridge/run_bridge_on_finddice.py", "--global-seed", "5",
-                    "--vis", "0", "--save-dir", "/s", "--allow-g19-mismatch", "1"]
+                    "--vis", "0", "--save-dir", "/s", "--allow-g19-mismatch", "1",
+                    "--look", "boxel", "--eye", "arm", "--interior-regions", "on"]
 
 
 def test_episode_scripts(tmp_path):

@@ -247,7 +247,10 @@ whole generation takes about 100 s in WSL (pin 1b about 35 s).
 
 `record_episode.py` runs one whole episode (or an episode start) headless
 in a child interpreter, with the cwd, environment and argv that
-`run boxels -Headless` and `run tampura -Headless` build (run.ps1:149-171),
+`run boxels -Headless` and `run tampura -Headless -Look off -Eye fixed`
+build (run.ps1:149-171; the bridge entries also pass `--interior-regions
+off`, for which the launcher has no switch: together the old mode, which
+their tapes hold),
 `--log-level normal` (no console takes over) and, for boxels,
 `--no-telemetry` (as the eval runner passes it). It never takes the
 pipeline lock: its caller runs it under `flock /root/sb_pipeline.lock`, and
@@ -266,7 +269,9 @@ Episodes: `rp0` to `rp4` (random-pairs, holding, 2 occluders: `run boxels`),
 `rp1o3` (seed 1 with 3 occluders; seed 1 with 2 is a pre-flight rejection),
 `stack0`, `br0`, `br1`, `br5` (shipped scenes, `--allow-g19-mismatch 1` as
 `-Headless` passes it), `br100` (generated scene, its own directory as
-`run tampura -Gen` builds it).
+`run tampura -Gen` builds it). The br entries are `run tampura -Headless
+-Look off -Eye fixed` plus `--interior-regions off`, not the bare command,
+which starts the paper's setup.
 
 Modes, all patching inside the child only (an import hook sets them right
 after the module has been executed, so the entry's import order is kept):

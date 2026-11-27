@@ -34,7 +34,14 @@ The episode of each world, as the launchers build it:
 - bridge: cwd `$TW/tampura_environments`, `PYTHONPATH=<checkout>:<lib>:
   $TW/tampura:$TW/tampura_environments`, `PYTHONHASHSEED=0`,
   `tampura_bridge/run_bridge_on_finddice.py --global-seed S --vis 0
-  --save-dir <fresh folder> --allow-g19-mismatch 1` (run.ps1 -Headless). The
+  --save-dir <fresh folder> --allow-g19-mismatch 1` (run.ps1 -Headless), then
+  the paper's setup by name, `--look boxel --eye arm --interior-regions on`:
+  the two arms are two checkouts, and a checkout from before the driver's
+  defaults became the paper's setup would otherwise run another mode under
+  the same command (an older driver that does not know the three switches
+  refuses the command, a crash in that arm). The tool cannot tell a mixed
+  set: its rows hold no switches, so a bridge set's two arms and its noise
+  set are checked by hand against each bridge_episode.json's switches. The
   episode makes its own fresh `work/` folder (policy.py:185-189) and starts
   from no statistics file: the row's sha256 is null (R's note 3).
 - both: `timeout -k 30 <cap>` around the child (GNU timeout signals the
@@ -254,7 +261,8 @@ def validate_declaration(d) -> list[str]:
                     e.append("worlds.boxels.cell.scene: random-pairs (the "
                              "argv is eval_runner's random-pairs form)")
         elif set(spec) - {"seeds", "cap_s"}:
-            e.append("worlds.bridge: only seeds and cap_s (launcher defaults)")
+            e.append("worlds.bridge: only seeds and cap_s (the paper's setup, "
+                     "named on the command)")
     order = d.get("world_order")
     if not isinstance(order, list) or sorted(order) != sorted(worlds):
         e.append("world_order: every declared world once")
@@ -263,8 +271,9 @@ def validate_declaration(d) -> list[str]:
     if d.get("order") != "ABBA":
         e.append("order: ABBA")
     if d.get("switches") != []:
-        e.append("switches: [] (launcher defaults, PLAN 8); another switch "
-                 "is a change of the plan")
+        e.append("switches: [] (boxels: launcher defaults; bridge: the "
+                 "paper's setup, named on the command; PLAN 8); another "
+                 "switch is a change of the plan")
     m = d.get("machine")
     need = {"python": str, "pythonhashseed": str, "lock": str, "gate_script": str,
             "gate_max_minutes": int, "mem_available_min_gb": (int, float),
@@ -341,10 +350,13 @@ def boxels_argv(cell: dict, seed: int) -> list[str]:
 
 
 def bridge_argv(checkout_wsl: str, seed: int, save_dir_wsl: str) -> list[str]:
-    """run.ps1:149-151 with -Headless (`--vis 0`, `--allow-g19-mismatch 1`)."""
+    """run.ps1:149-151 with -Headless (`--vis 0`, `--allow-g19-mismatch 1`),
+    then the paper's setup by name (the driver's defaults since they became
+    the paper's setup; named so that both checkouts of a set run one mode)."""
     return [f"{checkout_wsl}/tampura_bridge/run_bridge_on_finddice.py",
             "--global-seed", str(seed), "--vis", "0",
-            "--save-dir", save_dir_wsl, "--allow-g19-mismatch", "1"]
+            "--save-dir", save_dir_wsl, "--allow-g19-mismatch", "1",
+            "--look", "boxel", "--eye", "arm", "--interior-regions", "on"]
 
 
 _UNSET = ("FORCE_COLOR", "NO_COLOR", "SB_CONSOLE_ASCII", "SB_AUDIO", "SB_VOICE",

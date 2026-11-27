@@ -175,15 +175,18 @@ def main():
         ap.add_argument(flag, choices=('off', 'on'), default='on')
     # Path 9 (BF#68): one look action from a free-space boxel in place of
     # sense and observe; passed through and recorded always, 'off' as well.
-    ap.add_argument('--look', choices=('off', 'on', 'boxel', 'centred'), default='off')
+    # The paper's setup is the default: the look from a boxel, the arm
+    # camera, interior regions on.  The old mode is asked for by name
+    # (--look off --eye fixed --interior-regions off).
+    ap.add_argument('--look', choices=('off', 'on', 'boxel', 'centred'), default='boxel')
     # Path 9, the arm camera only (arm_eye): every image from the arm camera
     # (main() refuses it without a look); passed through and recorded always,
     # 'fixed' as well.
-    ap.add_argument('--eye', choices=('fixed', 'arm'), default='fixed')
+    ap.add_argument('--eye', choices=('fixed', 'arm'), default='arm')
     # BF#65 option 1 (D6, model tweak M2): the hiding region under a cup
     # (interior_regions.py; task_spec.HOLLOW_CAVITY declares the cavities),
-    # passed through like the switches; off unless asked.
-    ap.add_argument('--interior-regions', choices=('off', 'on'), default='off')
+    # passed through like the switches; on unless asked.
+    ap.add_argument('--interior-regions', choices=('off', 'on'), default='on')
     # M7 (TB-46, BF#15): on by default, passed through like the switches.
     ap.add_argument('--m7', choices=('off', 'on'), default='on')
     # GF10 (BF#38): the pick close's squeeze (0.5 mm since BF#44), passed through like the switches.

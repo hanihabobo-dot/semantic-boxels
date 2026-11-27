@@ -20,7 +20,13 @@
 #   run tampura -Off           without M8-M10 (the old pipeline);  -Squeeze 1   a pick squeeze in mm
 #   run boxels -Look boxel     one look action from a free-space boxel instead of sense and observe (path 9)
 #   run boxels -Look centred   the object-centred look instead (no boxel model in the look; path 9's reference)
-#   run boxels -Look boxel -Eye arm   every image from the arm camera (path 9; run tampura takes it too)
+#   run boxels -Look boxel -Eye arm   every image from the arm camera (path 9)
+#   run tampura                starts the paper's setup with no option: the look from a boxel, the arm camera,
+#                              interior regions on (the driver's defaults);  -Look off -Eye fixed   sense and
+#                              observe with the fixed camera (arm F's switches: interior regions stay on; the
+#                              earlier defaults of run tampura also need -Args '--interior-regions off');
+#                              -Eye fixed alone starts the look with the fixed camera;  -Off needs
+#                              -Look off -Eye fixed (the look needs M8)
 #   run tampura -Screenshots   also save the eye PNGs at every snapshot (debugging only; off since BF#50)
 #   run tampura -Draw boxels   the GUI also draws the boxels (lines and labels, changing as the registry
 #                              changes); adds nothing to the world and nothing to a camera image; with
@@ -54,7 +60,7 @@ param(
     [string]$Goal = 'holding',
     [int]$Occluders = 2,
     [switch]$Off,
-    [ValidateSet('', 'boxel', 'centred', 'on')][string]$Look = '',
+    [ValidateSet('', 'off', 'boxel', 'centred', 'on')][string]$Look = '',
     [ValidateSet('', 'fixed', 'arm')][string]$Eye = '',
     [double]$Squeeze = 0,
     [switch]$Screenshots,
@@ -79,7 +85,7 @@ $PY = '/root/armO-venvA/bin/python'
 $PROCS = "tr -d '\r' < $S/tools/run_procs.sh | bash -s --"
 
 if ($What -in 'help', '-h', '--help', '/?', '?') {
-    Get-Content $PSCommandPath | Select-Object -First 37 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath | Select-Object -First 43 | ForEach-Object { $_ -replace '^# ?', '' }
     return
 }
 if ($What -in 'ps', 'status') {
@@ -135,13 +141,27 @@ $sw = if ($Off) { ' --m8 off --m9 off --m10 off --pick-aperture-from-pose off' }
 if ($Look) { $sw += " --look $Look" }
 # -Eye arm (path 9): every image from the arm camera.  It needs a look (sense is
 # the fixed camera's action); run boxels passes it to the pipeline, run tampura
-# to the bridge's driver.
-if ($Eye -eq 'arm') {
-    if (-not $Look) {
-        Write-Host "run: -Eye arm needs -Look boxel or -Look centred (sense is the fixed camera's action)" -ForegroundColor Yellow
+# to the bridge's driver.  The driver's own defaults are the look from a boxel
+# and the arm camera, so run tampura needs neither option for them.  Its
+# -Look off -Eye fixed (both: the arm camera has no sense action) is sense and
+# observe with the fixed camera (arm F's switches: interior regions stay on; the
+# earlier defaults of run tampura also need -Args '--interior-regions off').
+# -Off (without M8 to M10) runs only there: the look needs M8, so until the
+# old mode is removed run tampura refuses -Off without -Look off -Eye fixed.
+if ($What -eq 'tampura' -and $Off -and -not ($Look -eq 'off' -and $Eye -eq 'fixed')) {
+    Write-Host "run: -Off needs -Look off -Eye fixed (run tampura starts the look, which needs M8)" -ForegroundColor Yellow
+    exit 2
+}
+$noLook = if ($What -eq 'tampura') { $Look -eq 'off' } else { -not $Look -or $Look -eq 'off' }
+if ($Eye -eq 'arm' -or ($What -eq 'tampura' -and -not $Eye)) {
+    if ($noLook) {
+        $say = if ($What -eq 'tampura') { 'run: -Look off needs -Eye fixed' } else { 'run: -Eye arm needs -Look boxel or -Look centred' }
+        Write-Host "$say (sense is the fixed camera's action)" -ForegroundColor Yellow
         exit 2
     }
-    $sw += ' --eye arm'
+    if ($Eye -eq 'arm') { $sw += ' --eye arm' }
+} elseif ($What -eq 'tampura') {
+    $sw += ' --eye fixed'
 }
 if ($Squeeze -gt 0) {
     $sw += ' --grip-squeeze-mm ' + $Squeeze.ToString([cultureinfo]::InvariantCulture)

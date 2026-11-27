@@ -132,11 +132,24 @@ def _rp(seed):
                                        '--log-level', 'normal', '--no-telemetry']}
 
 
+# The old mode by name.  The bridge's driver starts the paper's setup with no
+# option (the look from a boxel, the arm camera, interior regions on), so an
+# entry of an episode that was recorded in the old mode names that mode, after
+# the recorder's other additions.  The driver parses the same values as when
+# the episode was recorded, so its tape stays valid.  D on the bridge (what
+# run tampura's defaults were): all three switches.  F (the declared string
+# holds --interior-regions on): the look and the camera.  These words go with
+# the old mode's removal.
+OLD_MODE_D = ['--look', 'off', '--eye', 'fixed', '--interior-regions', 'off']
+OLD_MODE_F = ['--look', 'off', '--eye', 'fixed']
+
+
 def _br(seed, gen=False):
-    # run.ps1:142-166 (run tampura -Headless [-Gen]).
+    # run.ps1:142-166 (run tampura -Headless [-Gen] -Look off -Eye fixed, and
+    # --interior-regions off, for which the launcher has no switch).
     return {'kind': 'bridge', 'gen': gen,
             'argv': ['--global-seed', str(seed), '--vis', '0', '--save-dir', '<SAVE>',
-                     '--allow-g19-mismatch', '1', '--log-level', 'normal']}
+                     '--allow-g19-mismatch', '1', '--log-level', 'normal'] + OLD_MODE_D}
 
 
 EPISODES = {f'rp{s}': _rp(s) for s in range(5)}
@@ -344,8 +357,13 @@ def _config_entry(cfg, seed):
     h = harness_arm_o()
     d = declared_string(CONFIG_ARMS[cfg])
     sub = {'<SEED>': str(seed), '<FIXES>': h['slip_fixes']}
-    argv = ([sub.get(x, x) for x in h['template']] + h['arm_args'] + shlex.split(d['value'])
-            + [DEPARTURE_FLAG, 'normal'])
+    declared = shlex.split(d['value'])
+    old_mode = OLD_MODE_F if cfg == 'f' else []
+    if [x for x in old_mode[::2] if x in declared]:
+        raise EntryError(f'{cfg}{seed}: the declared string of arm F names the look or the camera itself '
+                         f'({d["value"]!r}); read it again before the old mode\'s words are added')
+    argv = ([sub.get(x, x) for x in h['template']] + h['arm_args'] + declared
+            + [DEPARTURE_FLAG, 'normal'] + old_mode)
     return {'kind': 'bridge', 'gen': True, 'config': CONFIG_ARMS[cfg], 'seed': seed, 'argv': argv,
             'harness': h, 'declared': d}
 
@@ -469,7 +487,9 @@ def entry_notes(name):
                  f'--slip-fixes {h["slip_fixes"]}, arm_args {h["arm_args"]}), then the string the declaration '
                  f'states for arm {spec["config"]} unchanged ({dec["value"]!r}: {dec["file"]} line '
                  f'{dec["line"]}, git blob {dec["git_blob_sha1"]}), then --log-level normal, the one '
-                 f'departure (R_PHASE0 3.3)',
+                 f'departure (R_PHASE0 3.3)'
+                 + (f', then {" ".join(OLD_MODE_F)}: the old mode by name, which the declared string left '
+                    f'to the driver\'s defaults of its day' if spec['config'] == 'F' else ''),
                  'the harness sets BOXEL_EYE_IMAGES=0, the recorder leaves it unset (no effect while '
                  'world_eye.SAVE_IMAGES is False); wave 2 ran with P4_SHOTS=none, so neither side passes '
                  '--save-screenshots']

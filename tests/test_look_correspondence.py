@@ -370,9 +370,11 @@ def _dry(ps1: Path, args: str) -> str:
 
 @needs_pwsh
 @pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless', 'boxels -Seed 0',
-                                  'tampura -Seed 118 -Gen -Headless', 'tampura -Seed 5',
                                   'boxels -Seed 3 -Headless -Off'])
 def test_without_look_the_command_is_the_bases(args):
+    # run boxels only: run tampura with no option gives the base's text too,
+    # but it starts the paper's setup there now (the driver's defaults), not
+    # the base's mode, so the equal text would say nothing about the mode.
     mine = _dry(ROOT / 'run.ps1', args)
     assert '--look' not in mine
     # A window run of boxels also asks for the page beside the window (Hani,

@@ -49,9 +49,14 @@ leaves the set "not full". A repeat is a new declaration in a new folder.
   whole process group): boxels `<300>` s, bridge `<to decide: above the
   driver's 900 s plan cap>` s. A run killed at the cap is a failure with
   its own status (boxels `timeout`, bridge `killed`).
-- Switches: launcher defaults, none (`switches: []`). Boxels runs the argv
-  of `eval_runner.cell_to_argv` (`--log-level quiet --no-telemetry`); the
-  bridge runs `run tampura -Headless`'s (`--vis 0 --allow-g19-mismatch 1`).
+- Switches: none declared (`switches: []`). Boxels runs the launcher's
+  defaults, the argv of `eval_runner.cell_to_argv` (`--log-level quiet
+  --no-telemetry`); the bridge runs `run tampura -Headless`'s (`--vis 0
+  --allow-g19-mismatch 1`) with the paper's setup named on the command
+  (`--look boxel --eye arm --interior-regions on`). Both checkouts of a
+  bridge set need a driver that knows these three switches; the two arms
+  and the noise set are checked by hand against the `switches` of each
+  episode's `bridge_episode.json`.
 - Library: `pddlstream_lib` at `<path>`; its commit and the venv's `pip
   freeze` sha256 are stored at the start and the end of the set.
 

@@ -173,6 +173,8 @@ PYTHONPATH=<repo>:<pddlstream_lib>:<their tampura>:<their envs> \
   <python> <repo>/tampura_bridge/run_bridge_on_finddice.py --global-seed 0 --vis 0
 ```
 
+With no option this runs the paper's setup (the look from a boxel, the arm camera, interior regions on); until its removal the old mode is `--look off --eye fixed --interior-regions off`.
+
 `--global-seed` is required, `--vis 1` opens the GUI, `--save-dir` names the episode directory (`bridge_episode.json`, with the pipeline's run directory under `ours/`) and `--max-plan-time` defaults to 900. The flags `--m8`, `--m9`, `--m10`, `--pick-aperture-from-pose`, `--sense-over-region`, `--grip-squeeze-mm`, `--search-effort-weight`, `--search-initial-complexity` and `--save-screenshots` are passed through under the same names and defaults. A headless run stops when TAMPURA loads a scene other than the one pinned for the seed (G19) unless `--allow-g19-mismatch 1` is given; a GUI run goes on and is never scored. The exit code is 0 exactly when the outcome field is success; the field combines TAMPURA's last reward, any error and the ledger gates.
 
 `tools/bridge_gates.py` checks the runs against the gates that keep the comparison honest (no welds, no teleports, no ground-truth reads feeding a decision), and `tampura_bridge/gate_hooks.py` holds the runtime gates. `tools/_bridge_campaign.py` and `tools/_bridge_report.py` run and report a campaign of both arms, TAMPURA and ours, on seeds 0 to 19; `tools/cluster/` holds the Slurm scripts. The plan, the records and the evidence are in `docs/PAPER_AUDIT.txt` and `archive/tampura_bridge_plan_2026-10-25/`.

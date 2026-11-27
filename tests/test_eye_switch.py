@@ -220,11 +220,19 @@ def test_the_eye_switch_appends_one_flag(look):
 
 
 @needs_pwsh
-@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless -Eye arm',
-                                  'tampura -Seed 5 -Eye arm'])
-def test_the_launcher_refuses_the_arm_camera_where_it_cannot_run(args):
-    """Without a look (sense is the fixed camera's action), on either
-    target."""
+@pytest.mark.parametrize('args, word', [
+    ('boxels -Seed 3 -Headless -Eye arm', '-Eye arm needs -Look'),
+    ('tampura -Seed 5 -Look off', '-Look off needs -Eye fixed'),
+    ('tampura -Seed 5 -Look off -Eye arm', '-Look off needs -Eye fixed'),
+    ('tampura -Seed 5 -Off', '-Off needs -Look off -Eye fixed'),
+    ('tampura -Seed 5 -Off -Eye fixed', '-Off needs -Look off -Eye fixed'),
+])
+def test_the_launcher_refuses_what_cannot_run(args, word):
+    """The arm camera without a look (sense is the fixed camera's action):
+    run boxels -Eye arm with no -Look, and run tampura -Look off without
+    -Eye fixed (run tampura -Eye arm alone runs: the driver's own default is
+    the look).  And run tampura -Off without the old mode by name: the look,
+    which it starts with no option, needs M8."""
     ps1 = ROOT / 'run.ps1'
     win = subprocess.run(['wslpath', '-w', str(ps1)], capture_output=True, text=True,
                          check=True).stdout.strip()
@@ -235,7 +243,7 @@ def test_the_launcher_refuses_the_arm_camera_where_it_cannot_run(args):
                           capture_output=True, text=True, timeout=120, cwd=str(ps1.parent))
     said = proc.stdout + proc.stderr
     assert proc.returncode == 2, said
-    assert '-Eye arm' in said and '--eye' not in said
+    assert word in said and '--eye' not in said and 'run_bridge_on_finddice' not in said
 
 
 # ----- 6. the unseen regions on a scene of ours ------------------------------------

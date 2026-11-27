@@ -1509,6 +1509,10 @@ def p22_cli(out):
              'switches (keys in their insertion order) and the statements after it that add keys to '
              'cfg.switches; policy_argv: the argument of policy.py\'s parse_pipeline_args call evaluated with '
              'that cfg; parsed with sys.argv = [run_bridge_on_finddice.py] + harness_cmd[2:]')
+    out.note('the case O (the empty string) and the declared F string name no look and no camera (they left '
+             'them to the driver\'s defaults of their day): parsed alone both now give the driver\'s '
+             'defaults, the look from a boxel and the arm camera, R\'s values.  The D and F episodes of pins '
+             '46 and 47 name the old mode (record_episode.OLD_MODE_D and OLD_MODE_F)')
     out.note('cell_argv.json (REVIEW_PHASE0 item 2): every cell of every eval_runner preset, '
              'cell_to_argv(cell, [])[2:] through parse_pipeline_args with sys.argv = cell_to_argv(cell, [])[1:]; '
              'per preset pin 31\'s form: count, sha256 of the lines, the lines or the first and last 20 of more '
@@ -2193,7 +2197,9 @@ def p32_run_ps1(out):
     cases = [
         ('tampura_default', "tampura -Seed 7"), ('tampura_headless', "tampura -Seed 7 -Headless"),
         ('tampura_gen', "tampura -Seed 118 -Gen -Headless"), ('tampura_gen_missing', "tampura -Seed 5 -Gen"),
-        ('tampura_off', "tampura -Seed 0 -Off"), ('tampura_squeeze', "tampura -Seed 0 -Squeeze 1"),
+        ('tampura_off', "tampura -Seed 0 -Off"),      # refused: the look, the driver's default, needs M8
+        ('tampura_off_old_mode', "tampura -Seed 0 -Off -Look off -Eye fixed"),
+        ('tampura_squeeze', "tampura -Seed 0 -Squeeze 1"),
         ('tampura_squeeze_frac', "tampura -Seed 0 -Squeeze 0.75"),
         ('tampura_screenshots', "tampura -Seed 0 -Screenshots"),
         ('tampura_draw', "tampura -Seed 0 -Draw boxels"), ('tampura_draw_case_list', "tampura -Seed 0 -Draw Boxels,boxels"),

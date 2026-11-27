@@ -172,7 +172,13 @@ def test_the_driver_takes_eye_and_passes_its_value_always():
     (flag,) = [c for c in _calls(DRIVER, 'add_argument') if c.args
                and isinstance(c.args[0], ast.Constant) and c.args[0].value == '--eye']
     assert {k.arg: ast.literal_eval(k.value) for k in flag.keywords} == {
-        'choices': ('fixed', 'arm'), 'default': 'fixed'}
+        'choices': ('fixed', 'arm'), 'default': 'arm'}
+    # The paper's setup is the driver's default: with the arm camera go the
+    # look from a boxel and interior regions on.
+    defaults = {c.args[0].value: ast.literal_eval(next(k.value for k in c.keywords if k.arg == 'default'))
+                for c in _calls(DRIVER, 'add_argument') if c.args and isinstance(c.args[0], ast.Constant)
+                and c.args[0].value in ('--look', '--interior-regions')}
+    assert defaults == {'--look': 'boxel', '--interior-regions': 'on'}
     (cfg,) = _calls(DRIVER, 'EpisodeConfig')
     (switches,) = [k.value for k in cfg.keywords if k.arg == 'switches']
     keys = [k.value for k in switches.keys if isinstance(k, ast.Constant)]
@@ -272,3 +278,8 @@ def test_run_tampura_passes_the_arm_camera_to_the_driver():
     assert on.count('--eye') == 1
     assert on.replace(' --eye arm', '', 1) == off
     assert 'run_bridge_on_finddice.py' in on and '--look boxel --eye arm' in on
+    # No option: the driver's own defaults, the paper's setup.  The old mode by name.
+    bare = _dry(ROOT / 'run.ps1', 'tampura -Seed 5')
+    assert '--look' not in bare and '--eye' not in bare and '--interior-regions' not in bare
+    old = _dry(ROOT / 'run.ps1', 'tampura -Seed 5 -Look off -Eye fixed')
+    assert old.replace(' --look off --eye fixed', '', 1) == bare

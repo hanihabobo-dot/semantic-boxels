@@ -193,6 +193,9 @@ def wave2_lines(arm):
     seeds = ','.join(str(s) for s in WAVE2_SEEDS)
     what = ', '.join(f'{s} ({cups(s)} cup{"" if cups(s) == 1 else "s"})' for s in WAVE2_SEEDS)
     L.append(f'scenes: BF#63 seeds {what}')
+    # The two run.ps1 lines below read alike and start two modes: this
+    # checkout's starts the paper's setup (the driver's defaults), the line
+    # for the export of the older commit the old mode (its driver's defaults).
     if arm in ('all', 'A'):
         L += ['', '== arm A: our code now (this checkout) ==',
               f"    & {os.path.join(REPO, 'run.ps1')} tampura -Seed {seeds} -Gen", '']
