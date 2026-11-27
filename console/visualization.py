@@ -147,6 +147,15 @@ def _label_for_boxel(bd: BoxelData) -> str:
     return bd.id
 
 
+def _free_looking(bd) -> bool:
+    """A free-space boxel, or a region the first image did not show (unseen_NNN,
+    sensing/arm_eye.py: typed SHADOW, a flat slab on the table that reads as free
+    space in the window).  Neither is drawn in the window without --show-free (Hani,
+    27 Nov: "draw boxles is just shadow and bb"); the page shows them all."""
+    return (bd.boxel_type == BoxelType.FREE_SPACE
+            or str(getattr(bd, 'id', '') or '').startswith('unseen_'))
+
+
 class BoxelVisualizer:
     """
     Visualizes boxels in PyBullet using debug lines and phantom objects.
@@ -158,7 +167,7 @@ class BoxelVisualizer:
     - Cyan = FREE_SPACE (merged)
     """
 
-    def __init__(self, phantoms: bool = True):
+    def __init__(self, phantoms: bool = True, show_free: bool = False):
         """Initialize the visualizer.
 
         phantoms: True draws the translucent AABB fills as visual-only
@@ -171,6 +180,9 @@ class BoxelVisualizer:
             bridge never takes the phantoms.
         """
         self._phantoms = bool(phantoms)
+        # show_free: free-space boxels are drawn only with --show-free (Hani, 27 Nov:
+        # "draw boxles is just shadow and bb"); draw_registry has its own skip_free.
+        self._show_free = bool(show_free)
         # Sets (audit #33): remove_boxel_viz() needs O(1) membership and
         # removal because reboxelization can churn many entries per replan.
         self.debug_items: Set[int] = set()
@@ -307,7 +319,7 @@ class BoxelVisualizer:
         """
         boxels = [
             bd for bd in registry.boxels.values()
-            if not (skip_free and bd.boxel_type == BoxelType.FREE_SPACE)
+            if not (skip_free and _free_looking(bd))
         ]
         self.draw_boxels(
             boxels, duration=duration, clear_previous=True,
@@ -332,13 +344,14 @@ class BoxelVisualizer:
         # invariant local instead of contractual.
         if bd.id and self.tracks_boxel(bd.id):
             self.remove_boxel_viz(bd.id)
-        item_ids, body_ids = self._draw_one_boxel(
-            bd, duration=duration, fill_opacity=fill_opacity,
-            show_labels=True, label_size=label_size,
-        )
-        if bd.id:
-            self._items_by_id[bd.id] = item_ids
-            self._bodies_by_id[bd.id] = body_ids
+        if not _free_looking(bd) or self._show_free:   # the window draws no free boxel
+            item_ids, body_ids = self._draw_one_boxel(
+                bd, duration=duration, fill_opacity=fill_opacity,
+                show_labels=True, label_size=label_size,
+            )
+            if bd.id:
+                self._items_by_id[bd.id] = item_ids
+                self._bodies_by_id[bd.id] = body_ids
         boxel_data.note_change(bd.id)         # the page's view (page_boxels.py; display only)
 
     def remove_boxel_viz(self, boxel_id: str) -> None:

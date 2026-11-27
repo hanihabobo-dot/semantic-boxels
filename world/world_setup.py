@@ -259,7 +259,7 @@ def build_registry(st, env, overlay_bodies):
 
     st.setup.viz = None
     if st.opts.gui and st.opts.draw_boxel_overlays:
-        st.setup.viz = BoxelVisualizer(phantoms=overlay_bodies)
+        st.setup.viz = BoxelVisualizer(phantoms=overlay_bodies, show_free=st.opts.show_free)
         st.setup.viz.draw_registry(st.setup.registry, duration=0, label_size=1.0,
                           skip_free=not st.opts.show_free)
 
