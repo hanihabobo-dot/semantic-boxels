@@ -17,8 +17,8 @@ from console.console_phrases import (
     _COMPLETED, _DEFAULT_REASON, _DISPOSAL, _GOAL_LINE, _KNOWN_LOC,
     _ORACLE_IN, _ORACLE_OUT, _PLAN_START, _PROGRESS, _RESULT_ROW, _SCENE,
     _SENSE_TEXT, _STATUS_TEXT, _TARGET_GIVEN_HIDDEN, _TARGET_HIDDEN,
-    _TARGET_SEEN, _UNKNOWN, _WARN, _mission, _place, _plural, _secs, _symbols,
-    intention)
+    _TARGET_SEEN, _UNKNOWN, _UNSEEN_REGIONS, _WARN, _mission, _place, _plural,
+    _secs, _symbols, intention)
 from console.console_screen import _mark
 
 
@@ -132,6 +132,12 @@ class ConsoleNarration:
                 # BeliefState.mark_sensed(found=True): the region the target
                 # was sensed in (the pick overwrites target_found_in later)
                 self._found_region = row.get('region')
+            elif (kind == 'belief' and row.get('op') == 'status'
+                  and row.get('status') == 'not_here'
+                  and row.get('channel') == 'planned_look_render'):
+                # a look saw this region without the target: a space searched
+                # (the look takes it off the list the summary's count is made from)
+                self._looked.add(row.get('region'))
         except Exception:
             pass
 
@@ -336,10 +342,21 @@ class ConsoleNarration:
                     self._end_live([(self.g('ell') + ' ', 'dim'), ('nothing to plan', 'yellow')])
                 self.warn(s)
                 return
+            m = _UNSEEN_REGIONS.match(s)
+            if m:
+                self._unseen = int(m.group(1))
+                return
             m = _SCENE.match(s)
             if m:
                 objects, spaces = int(m.group(3)), int(m.group(2))
-                if spaces:
+                unseen = min(self._unseen, spaces)      # the arm camera: outside the first image
+                if unseen:
+                    behind = spaces - unseen
+                    self.statement(f'I see {_plural(objects, "object")} on the table'
+                                   + (f', {_plural(behind, "space")} hidden behind '
+                                      f'{"it" if objects == 1 else "them"}' if behind else '')
+                                   + f' and {_plural(unseen, "region")} not yet seen.')
+                elif spaces:
                     self.statement(f'I see {_plural(objects, "object")} on the table and '
                                    f'{_plural(spaces, "space")} hidden behind '
                                    f'{"it" if objects == 1 else "them"}.')

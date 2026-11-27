@@ -350,6 +350,9 @@ def _note_rules():
 
 # Phase 3 and 4 narration: what the robot sees and is after.
 _SCENE = re.compile(r'^(\d+) boxels, (\d+) shadows, (\d+) occluders$')
+# The arm camera: the regions outside the first image, printed before the line
+# above and counted among its shadows; the scene sentence tells them apart.
+_UNSEEN_REGIONS = re.compile(r'^\[eye\] (\d+) unseen regions: ')
 _TARGET_GIVEN_HIDDEN = re.compile(
     r'^Target: (\S+) \(given; not in the first observation; the robot must search\)')
 _TARGET_SEEN = re.compile(r'^Target: (\S+) at boxel (\S+) \((?:given; in the first '

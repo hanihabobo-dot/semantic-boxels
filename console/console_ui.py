@@ -669,6 +669,8 @@ class Console(ConsoleScreen, ConsoleNarration):
         self._result = None           # ('success', None) or ('failed', text)
         self._result_rows = {}
         self._found_region = None     # the belief's 'found' region, when sensed
+        self._unseen = 0              # the arm camera: regions outside the first image
+        self._looked = set()          # regions a look saw without the target: searched
         self._gates = []              # the bridge's gate rows, held for one verdict line
         self._reason_rules = _reason_rules()
         self._note_rules = _note_rules()
@@ -1071,7 +1073,7 @@ class Console(ConsoleScreen, ConsoleNarration):
             if 'Shadows searched' in rows:
                 m = re.match(r'(\d+)(.*)', rows['Shadows searched'])
                 if m:
-                    stats.append(_plural(m.group(1), 'space') + ' searched'
+                    stats.append(_plural(int(m.group(1)) + len(self._looked), 'space') + ' searched'
                                  + m.group(2).replace('unresolved', 'unresolved'))
             calls = self._plans or len(plan_times or []) or plan_count
             stats.append(_plural(calls, 'plan') + (f', {self._plans_found} found'

@@ -923,6 +923,7 @@ function show(s) {
     if (k.plans) bits.push(plural(k.plans, 'plan') + (k.plans_found !== k.plans ? ', ' + k.plans_found + ' found' : ''));
     if (k.dispatched) bits.push(plural(k.dispatched, 'step') + ', ' + k.completed + ' done' + (k.failed ? ', ' + k.failed + ' failed' : ''));
     if (k.holding) bits.push('holding ' + k.holding);
+    if (k.searched) bits.push(plural(k.searched, 'space') + ' searched');
     if (k.unknown != null) bits.push(k.unknown ? plural(k.unknown, 'space') + ' unchecked' : 'every space checked');
     $('counts').textContent = bits.join('  ·  ');
   }

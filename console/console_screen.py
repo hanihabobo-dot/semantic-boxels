@@ -325,7 +325,9 @@ class ConsoleScreen:
                     'counts': {'plans': self._plans, 'plans_found': self._plans_found,
                                'dispatched': self._dispatched, 'completed': self._completed,
                                'failed': self._failed, 'holding': self._holding,
-                               'unknown': self._unknown}}
+                               'unknown': self._unknown,
+                               # regions looks saw without the target, once there are any
+                               **({'searched': len(self._looked)} if self._looked else {})}}
 
     def _say(self, text, important=False):
         """The voice, when there is one: important sentences are always
