@@ -1067,7 +1067,9 @@ class Console(ConsoleScreen, ConsoleNarration):
             stats = []
             if self._task is not None:
                 stats.extend(self._tw('summary_stats', rows) or [])
-            found = _found_in(self._found_region or rows.get('Found in'))
+            found = self._tw('summary_found', rows)          # a task may say '' (Doors: no target)
+            if found is None:
+                found = _found_in(self._found_region or rows.get('Found in'))
             if found:
                 stats.append(found)
             if 'Shadows searched' in rows:

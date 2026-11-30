@@ -42,7 +42,12 @@
 #   run boxels -Args '--n-extra-distractors 1'   more pipeline flags, one quoted string, as is
 #   run wumpus -Seed 3         the 3-D Wumpus world (path 4), explore test controller, GUI;  -Size 10 (default 5),
 #                              -Headless;  [3, 4] runs a list as above
-#   run ps                     the pipeline processes alive in WSL;  run kill   ends the ones run started
+#   run doors -Size 13 -Seed 1 Doors (LW1's benchmark): hidden state 1 at 13x13, our arm step by step in the
+#                              console and in a 3-D window (what the robot knows of every wall cell, its plan,
+#                              the cells walked; sizes 5 to 19, states 1 to 10, one drawn when no -Seed);
+#                              -Headless the console only;  -Args '--system lw1' LW1 on the same state (its
+#                              path replayed in the window);  -Args '--show-truth' marks the real doors
+#   run ps                    the pipeline processes alive in WSL;  run kill   ends the ones run started
 #   run help                   this text;  -DryRun prints the command instead of running it
 # Every run takes the pipeline lock (rule 7: one episode at a time, pddlstream temp/ race): it
 # waits while a track's episode or another run holds it, and says who; it refuses while
@@ -88,7 +93,7 @@ $PY = '/root/armO-venvA/bin/python'
 $PROCS = "tr -d '\r' < $S/tools/run_procs.sh | bash -s --"
 
 if ($What -in 'help', '-h', '--help', '/?', '?') {
-    Get-Content $PSCommandPath | Select-Object -First 46 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath | Select-Object -First 51 | ForEach-Object { $_ -replace '^# ?', '' }
     return
 }
 if ($What -in 'ps', 'status') {
@@ -102,8 +107,8 @@ if ($What -eq 'kill') {
     if ($gone) { $gone } else { Write-Host 'run: nothing to kill, no pipeline process is alive in WSL' -ForegroundColor DarkGray }
     exit $rc
 }
-if ($What -notin 'tampura', 'boxels', 'wumpus') {
-    Write-Host "run: unknown target '$What' (tampura, boxels or wumpus; run help)" -ForegroundColor Yellow
+if ($What -notin 'tampura', 'boxels', 'wumpus', 'doors') {
+    Write-Host "run: unknown target '$What' (tampura, boxels, wumpus or doors; run help)" -ForegroundColor Yellow
     exit 2
 }
 # No seed runs that the command does not name (Hani, 2026-11-27: "the default is random if no
@@ -123,7 +128,9 @@ while ($Rest.Count -gt 0 -and "$($Rest[0])" -match '^[\[\]\d,\s]+$') {
     $Rest = @($Rest | Select-Object -Skip 1)
 }
 if (-not $seedNamed -and $Seed.Count -eq 0) {
-    $drawn = if ($What -eq 'tampura' -and $Gen) { Get-Random -Minimum 100 -Maximum 340 } else { Get-Random -Minimum 0 -Maximum 1000 }
+    $drawn = if ($What -eq 'tampura' -and $Gen) { Get-Random -Minimum 100 -Maximum 340 }
+             elseif ($What -eq 'doors') { Get-Random -Minimum 1 -Maximum 11 }    # LW1's hidden states 1 to 10
+             else { Get-Random -Minimum 0 -Maximum 1000 }
     $Seed = @([string]$drawn)
     Write-Host "run: seed $drawn, drawn at random (no -Seed given); -Seed $drawn runs it again" -ForegroundColor Cyan
 }
@@ -215,7 +222,9 @@ if ($badDraw.Count -gt 0) {
 }
 if ($Draw.Count -eq 0 -and $What -eq 'tampura' -and -not $Headless) { $draws = @('boxels') }
 if ($draws.Count -gt 0 -and $What -ne 'tampura') {
-    $own = if ($What -eq 'wumpus') { 'run wumpus paints what the robot knows' } else { 'run boxels has its own display' }
+    $own = if ($What -eq 'wumpus') { 'run wumpus paints what the robot knows' }
+           elseif ($What -eq 'doors') { 'run doors draws what the robot knows' }
+           else { 'run boxels has its own display' }
     Write-Host "run: -Draw ($($drawKinds -join ', ')) is for run tampura; $own and ignores it" -ForegroundColor Yellow
     $draws = @()
 } elseif ($draws.Count -gt 0 -and $Headless) {
@@ -291,6 +300,13 @@ function New-Run([int]$seedNo) {
         $save = "$S/archive/tampura_bridge_plan_2026-10-25/tracks/wumpus/runs/$mine"
         $record = Join-Path $PSScriptRoot "archive/tampura_bridge_plan_2026-10-25/tracks/wumpus/runs/$mine/episode.json"
         $cmd = "cd $S && PYTHONHASHSEED=0 $PY $S/wumpus/run_wumpus.py --size $Size --seed $seedNo --vis $vis --save-dir $save$extra"
+    } elseif ($What -eq 'doors') {
+        # Display only (doors/show_doors.py): -Seed is LW1's hidden state, -Size the grid (two
+        # digits for the script); --vis 1 opens the 3-D window (doors/view.py), -Headless is the
+        # console alone.  Its run log goes to bf/gui_runs/doors_sb_* under archive/.
+        $vis = if ($Headless) { 0 } else { 1 }
+        $mine = "doors/show_doors.py --size $('{0:D2}' -f $Size) --state $seedNo"
+        $cmd = "cd $S && PYTHONHASHSEED=0 $PY $mine --vis $vis$extra"
     } else {
         $nogui = if ($Headless) { ' --no-gui' } else { '' }
         $mine = "test_full_pipeline.py$nogui --scene $Scene --seed $seedNo --goal $Goal --n-occluders $Occluders"

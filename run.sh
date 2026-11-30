@@ -26,6 +26,9 @@
 #                                     folder (the separate camera window is Windows only)
 #   ./run.sh boxels --args '--n-extra-distractors 1'   more pipeline flags, one quoted string, as is
 #   ./run.sh wumpus --seed 3          the 3-D Wumpus world, GUI;  --size 10 (default 5), --headless
+#   ./run.sh doors --size 13 --seed 1 Doors (LW1's benchmark), hidden state 1 at 13x13, our arm in the
+#                                     console and a 3-D window (sizes 5 to 19, states 1 to 10);
+#                                     --headless the console only;  --args '--system lw1' LW1 on it
 #   ./run.sh ps                       the pipeline processes alive;  ./run.sh kill   ends the ones run started
 #   ./run.sh help                     this text;  --dry-run prints the command instead of running it
 # Flags are case-blind and one or two dashes both work, so run.ps1's spellings do too
@@ -93,8 +96,8 @@ case "$what" in
         gone=$(procs kill); rc=$?
         if [ -n "$gone" ]; then printf '%s\n' "$gone"; else say 'run: nothing to kill, no pipeline process is alive'; fi
         exit $rc ;;
-    tampura|boxels|wumpus) ;;
-    *) say "run: unknown target '$what' (tampura, boxels or wumpus; ./run.sh help)"; exit 2 ;;
+    tampura|boxels|wumpus|doors) ;;
+    *) say "run: unknown target '$what' (tampura, boxels, wumpus or doors; ./run.sh help)"; exit 2 ;;
 esac
 
 seed_words=() draw_words=() extra=()
@@ -143,7 +146,9 @@ done
 # No seed runs that the command does not name (Hani, 2026-11-27): without --seed one is drawn at random
 # (find_dice's generated scenes: 100 to 339) and printed first, so the run can be started again with it.
 if [ ${#seed_words[@]} -eq 0 ]; then
-    if [ "$what" = tampura ] && [ $gen = 1 ]; then drawn=$((100 + RANDOM % 240)); else drawn=$((RANDOM % 1000)); fi
+    if [ "$what" = tampura ] && [ $gen = 1 ]; then drawn=$((100 + RANDOM % 240))
+    elif [ "$what" = doors ]; then drawn=$((1 + RANDOM % 10))      # LW1's hidden states 1 to 10
+    else drawn=$((RANDOM % 1000)); fi
     seed_words=("$drawn")
     say "run: seed $drawn, drawn at random (no --seed given); --seed $drawn runs it again"
 fi
@@ -238,6 +243,7 @@ if [ ${#draw_words[@]} -eq 0 ] && [ "$what" = tampura ] && [ $headless = 0 ]; th
 if [ ${#draws[@]} -gt 0 ] && [ "$what" != tampura ]; then
     own='run boxels has its own display'
     [ "$what" = wumpus ] && own='run wumpus paints what the robot knows'
+    [ "$what" = doors ] && own='run doors draws what the robot knows'
     say "run: --draw (${DRAW_KINDS// /, }) is for run tampura; $own and ignores it"
     draws=()
 elif [ ${#draws[@]} -gt 0 ] && [ $headless = 1 ]; then
@@ -291,6 +297,10 @@ new_run() {
         save="$S/$WUMPUS_RUNS/$MINE"
         RECORD="$save/episode.json"
         CMD="cd $S && PYTHONHASHSEED=0 $PY $S/wumpus/run_wumpus.py --size $size --seed $seed_no --vis $vis --save-dir $save$xtra"
+    elif [ "$what" = doors ]; then
+        # Display only (doors/show_doors.py): the seed is LW1's hidden state, the size the grid.
+        MINE="doors/show_doors.py --size $(printf '%02d' "$((10#$size))") --state $seed_no"
+        CMD="cd $S && PYTHONHASHSEED=0 $PY $MINE --vis $vis$xtra"
     else
         nogui=''
         [ $headless = 1 ] && nogui=' --no-gui'
