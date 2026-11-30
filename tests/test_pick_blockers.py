@@ -1074,6 +1074,8 @@ def _no_plan_state(switch, init, giveups=(), binding_death=None):
     (None, BLOCKED_INIT, (), None, 'planner_failed'),            # a stand-in without the field
     (True, BLOCKED_INIT, (), {'skeletons': 2, 'sample_time': 0.0}, 'no_plan_binding_death'),
     (True, BLOCKED_INIT, ('t',), None, 'pick_giveup'),
+    (True, BLOCKED_INIT, ('b',), None, 'pick_giveup'),           # the blocker was given up (seed 98)
+    (True, BLOCKED_INIT, ('c',), None, 'pick_blocked'),          # another body given up
     (True, [('obj_at_boxel', 'b', 'b'), ('obj_at_boxel', 'c', 'c'),
             ('blocks_pick', 'b', 'b', 'c', 'c')], (), None, 'planner_failed'),   # not a goal object
 ])
@@ -1084,7 +1086,8 @@ def test_a_no_plan_a_blocked_pick_explains_ends_as_pick_blocked(capsys, switch, 
     assert no_plan_ends_episode(st) is True
     assert st.ending.exit_reason == reason
     sentence = pick_blockers.no_plan_sentence({'t': ['b']})
-    assert (sentence in capsys.readouterr().out) is (reason == 'pick_blocked')
+    assert (sentence in capsys.readouterr().out) is (
+        reason == 'pick_blocked' or (reason == 'pick_giveup' and 'b' in giveups))
 
 
 def test_the_run_summary_names_the_outcome(tmp_path, capsys):

@@ -332,7 +332,7 @@ class Strikes:
                  'pick_fail_counts', 'pick_giveup_objects',
                  'pick_giveup_marked_at', 'pick_parole_counts',
                  'transit_loss_counts', 'nontarget_rediscovery_counts',
-                 'stack_fail_counts', 'disturbed_counts')
+                 'stack_fail_counts', 'disturbed_counts', 'dead_end_reboxels')
 
     # bound by: start_loop
     # read by: do_sense, do_look
@@ -365,6 +365,9 @@ class Strikes:
     # bound by: start_loop
     # read by: _integrity_after, plan_or_stop
     disturbed_counts: object
+    # bound by: start_loop
+    # read by: dead_end_reboxelize
+    dead_end_reboxels: object
 
 
 class Round:

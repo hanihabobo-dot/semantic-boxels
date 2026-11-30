@@ -345,6 +345,10 @@ def _remove_fragment(sid, registry, belief, viz, shadows, shadow_occluder_map,
     belief.mark_sensed(sid, found=False)
     bd = registry.get_boxel(sid)
     registry.remove_boxel(sid)
+    # The seen space is free now: the loop's next reboxelize cuts free cells
+    # into it (Hani, 30 Nov 2026: "a shadow region can become a free region
+    # if looked at"), as the sense path does.
+    setattr(registry, "_dirty", True)
     if viz is not None:
         viz.remove_boxel_viz(sid)
     if sid in shadows:

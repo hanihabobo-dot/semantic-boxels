@@ -31,7 +31,7 @@ class CellMerger:
         self.tolerance = tolerance
 
     def merge_free_space(self, free_boxels: List[BoxelData],
-                         max_iterations: int = 100) -> List[BoxelData]:
+                         max_iterations: int = 100, rng=None) -> List[BoxelData]:
         """
         Merge adjacent free space boxels into larger convex regions.
 
@@ -39,6 +39,9 @@ class CellMerger:
             free_boxels: List of FREE_SPACE BoxelData to merge (typically the
                 output of :class:`FreeSpaceGenerator`).  IDs may be empty.
             max_iterations: Maximum number of merge passes to perform.
+            rng: A numpy Generator, or None.  With one, each pass takes the
+                cells in a shuffled order, so the merged cells differ from
+                the ordered merge (the dead-end retry, Hani 30 Nov 2026).
 
         Returns:
             List of merged FREE_SPACE BoxelData (fewer, larger AABBs) with
@@ -50,6 +53,9 @@ class CellMerger:
         current_boxels = list(free_boxels)
 
         for iteration in range(max_iterations):
+            if rng is not None:
+                current_boxels = [current_boxels[k]
+                                  for k in rng.permutation(len(current_boxels))]
             merged_boxels, num_merges = self._merge_pass(current_boxels)
 
             if num_merges == 0:
@@ -193,7 +199,7 @@ class CellMerger:
 
 
 def merge_free_space_cells(free_boxels: List[BoxelData], tolerance: float = 1e-4,
-                           max_iterations: int = 100) -> List[BoxelData]:
+                           max_iterations: int = 100, rng=None) -> List[BoxelData]:
     """
     Convenience function to merge free space cells.
 
@@ -206,4 +212,4 @@ def merge_free_space_cells(free_boxels: List[BoxelData], tolerance: float = 1e-4
         List of merged FREE_SPACE BoxelData (with empty IDs).
     """
     merger = CellMerger(tolerance=tolerance)
-    return merger.merge_free_space(free_boxels, max_iterations=max_iterations)
+    return merger.merge_free_space(free_boxels, max_iterations=max_iterations, rng=rng)

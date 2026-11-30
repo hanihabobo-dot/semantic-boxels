@@ -109,7 +109,7 @@ DEFAULT_GROUPS: Dict[str, Optional[List[str]]] = {
                 "pick_fail_counts", "pick_giveup_objects",
                 "pick_giveup_marked_at", "pick_parole_counts",
                 "transit_loss_counts", "nontarget_rediscovery_counts",
-                "stack_fail_counts", "disturbed_counts"],
+                "stack_fail_counts", "disturbed_counts", "dead_end_reboxels"],
     "ending": ["exit_reason", "episode_over", "target_lost_seen"],
     "setup": None,
 }

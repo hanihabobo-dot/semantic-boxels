@@ -1154,6 +1154,7 @@ def start_loop(st):
     st.counts.integrity_events: list = []
     st.strikes.stack_fail_counts: Dict[tuple, int] = {}
     st.strikes.disturbed_counts: Dict[str, int] = {}   # reset every plan
+    st.strikes.dead_end_reboxels = 0                  # dead_end_reboxelize's tries
     st.ending.target_lost_seen = False                # a goal object's region observed empty
     st.ending.episode_over = False
     # #P4 B3(d), D7 (iv)-(vi): the held body's cargo data (the plan's
@@ -1564,6 +1565,42 @@ def plan_or_stop(st, env, execution):
         env.refresh_debug_camera_views()
 
 
+DEAD_END_REBOXELIZE_MAX = 2
+
+
+def dead_end_reboxelize(st, env):
+    """The last resort in a detected dead end (Hani, 30 Nov 2026): with
+    --pick-blockers on, no plan, and a goal object's pick blocked in the last
+    start state by bodies none of which was given up, the free space is cut
+    again with a shuffled merge, so its cells differ, and the loop plans
+    again.  At most DEAD_END_REBOXELIZE_MAX times an episode; never under the
+    uniform grid (no merge to shuffle).  The shuffle draws from numpy's
+    global generator, seeded from --seed.  True when it reboxelized."""
+    if st.round.plan is not None or not getattr(st.setup, 'pick_blockers', False):
+        return False
+    if getattr(env, 'use_uniform_grid', False):
+        return False
+    if st.strikes.dead_end_reboxels >= DEAD_END_REBOXELIZE_MAX:
+        return False
+    if (st.strikes.pick_giveup_objects & set(st.setup.planner_target_objects)
+            or getattr(st.setup.planner, 'last_no_plan_binding_death', None)):
+        return False
+    from planning import pick_blockers
+    blocked = pick_blockers.active_blockers(
+        st.setup.planner.last_init or [], st.setup.planner_target_objects)
+    if not blocked or ({b for bodies in blocked.values() for b in bodies}
+                       & st.strikes.pick_giveup_objects):
+        return False
+    st.strikes.dead_end_reboxels += 1
+    print(f"    Dead end (no plan; blocked picks {blocked}): free space cut again "
+          f"with a shuffled merge, try {st.strikes.dead_end_reboxels}/"
+          f"{DEAD_END_REBOXELIZE_MAX}.")
+    rng = np.random.default_rng(np.random.randint(0, 2**31 - 1))
+    reboxelize_free_space(st.setup.registry, env, st.setup.boxel_centers,
+                          st.setup.viz, st.opts.show_free, rng=rng)
+    return True
+
+
 def no_plan_ends_episode(st):
     if st.round.plan is None:
         # #P1 F2: classify "pick_giveup" only when a GOAL-CRITICAL
@@ -1606,6 +1643,17 @@ def no_plan_ends_episode(st):
                   f"{binding_death['sample_time']:.3f}s) — the "
                   f"#P1 F7 binding-death class.  The last skeleton "
                   f"is in the log ([F7-diag]).")
+        elif pick_blocked and (
+                {b for bodies in pick_blocked.values() for b in bodies}
+                & st.strikes.pick_giveup_objects):
+            # A goal object's pick is blocked by a body the robot gave up
+            # grasping: the episode ended on failed picks (Hani, 30 Nov
+            # 2026: such cases count as pick fails in the evals; seed 98).
+            st.ending.exit_reason = "pick_giveup"
+            print(pick_blockers.no_plan_sentence(pick_blocked))
+            print(f"ERROR: The blocking body was given up after repeated "
+                  f"pick failures: {sorted(st.strikes.pick_giveup_objects)} "
+                  f"(#P1 F2 giveup).")
         elif pick_blocked:
             st.ending.exit_reason = "pick_blocked"
             print(pick_blockers.no_plan_sentence(pick_blocked))
@@ -3179,6 +3227,9 @@ def main(gui=True, run_logger=None, scene_config=None,
     while not _loop_done(st):
         if plan_or_stop(st, env, execution):
             break
+
+        if dead_end_reboxelize(st, env):
+            continue
 
         if no_plan_ends_episode(st):
             break

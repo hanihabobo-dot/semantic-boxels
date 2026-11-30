@@ -16,7 +16,7 @@ from world.cell_merger import merge_free_space_cells
 
 
 def reboxelize_free_space(registry: BoxelRegistry, env, boxel_centers: dict,
-                          viz, show_free: bool) -> Tuple[List[str], Set[str]]:
+                          viz, show_free: bool, rng=None) -> Tuple[List[str], Set[str]]:
     """
     Re-run the full octree + merge pipeline and diff against the current
     registry's free-space boxels.  Only changed boxels are removed/added.
@@ -30,6 +30,8 @@ def reboxelize_free_space(registry: BoxelRegistry, env, boxel_centers: dict,
         boxel_centers: Dict[str, np.ndarray] — updated in place.
         viz: BoxelVisualizer or None.
         show_free: Whether to draw free-space boxels.
+        rng: A numpy Generator for a shuffled merge (cells that differ from
+            the ordered merge), or None for the ordered merge.
 
     Returns:
         Tuple[List[str], Set[str]]: (new_ids, old_removed_ids).
@@ -48,7 +50,7 @@ def reboxelize_free_space(registry: BoxelRegistry, env, boxel_centers: dict,
     # static; merging adjacent uniform cubes would defeat the property.
     # Mirror the same gate used in test_full_pipeline.py phase 2.
     merged = (fresh_cells if env.use_uniform_grid
-              else merge_free_space_cells(fresh_cells))
+              else merge_free_space_cells(fresh_cells, rng=rng))
 
     # 1e-4 m (0.1 mm) AABB-equality tolerance — same FP-noise budget as
     # CellMerger.tolerance.  Anything tighter would falsely classify

@@ -594,6 +594,24 @@ class BoxelStreams:
     # True pairs are emitted as static (boxel_fits ?o ?b) in _build_init, not via
     # a PDDLStream test stream (adaptive search would re-test combinatorially).
 
+    def place_centre(self, obj_id: str, boxel) -> np.ndarray:
+        """Where the body's centre goes for a kin target at this boxel: the
+        boxel's centre, raised for a free cell lower than the body to the
+        body's resting centre on the cell's floor (a free cell fits by its
+        base, test_boxel_fits; review agents/base1_review.md V1: the centre
+        of a low cell would drive a tall body into the table).  A cell as
+        tall as the body keeps its centre."""
+        centre = np.asarray(boxel.center, dtype=float)
+        if boxel.boxel_type != BoxelType.FREE_SPACE:
+            return centre
+        obj = self.registry.get_boxel(obj_id)
+        height = float((obj.max_corner - obj.min_corner)[2]) if obj is not None \
+            else float(NOMINAL_HIDDEN_EXTENTS[2])
+        rest_z = float(boxel.min_corner[2]) + height / 2.0
+        if rest_z <= centre[2]:
+            return centre
+        return np.array([centre[0], centre[1], rest_z])
+
     def test_boxel_fits(self, obj_id: str, boxel_id: str) -> bool:
         """
         Whether a boxel is large enough to contain an object.
@@ -604,7 +622,8 @@ class BoxelStreams:
 
         Compares axis-aligned extents (max_corner - min_corner) of both
         boxels.  Returns True iff the dest extent >= the obj extent on
-        all three axes.
+        all three axes; for a free-space destination on the two table
+        axes only (its base).
 
         Pre-sense targets lack OBJECT registry boxels; they use the
         NOMINAL_HIDDEN_EXTENTS class prior (#P1 step (2d), 2026-08-21 —
@@ -627,6 +646,13 @@ class BoxelStreams:
         else:
             obj_extents = NOMINAL_HIDDEN_EXTENTS
         dest_extents = dest_boxel.max_corner - dest_boxel.min_corner
+        if dest_boxel.boxel_type == BoxelType.FREE_SPACE:
+            # A place needs the cell's base, not its height (Hani, 30 Nov
+            # 2026: "if the base fits than it fits"): the partition cuts free
+            # cells in height, and a tall block on a low cell stands in the
+            # free cells above it.  Seed 139: no cell held red's height, so
+            # red could not be moved out of the target's way.
+            return bool(np.all(dest_extents[:2] >= obj_extents[:2]))
         return bool(np.all(dest_extents >= obj_extents))
 
     # =========================================================================
@@ -1582,7 +1608,7 @@ class BoxelStreams:
         # grasp.position is a relative offset (e.g. [0, 0, 0.05] = 5 cm above
         # the boxel center).  Adding it to boxel.center gives the absolute
         # position the end-effector must reach.
-        target_pos = boxel.center + grasp.position
+        target_pos = self.place_centre(obj_id, boxel) + grasp.position
         ee_orn = grasp.orientation
 
         # #P3(c) pre-IK reach gate (2026-08-21): free-space PLACEMENT

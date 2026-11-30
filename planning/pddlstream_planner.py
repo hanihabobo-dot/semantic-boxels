@@ -1036,7 +1036,7 @@ class PDDLStreamPlanner:
                 # The same target compute_kin will test: cell centre +
                 # the vertical grasp offset (review 2026-09-19: an
                 # earlier draft used the resting height instead).
-                _ee = np.asarray(_b.center, dtype=float) + np.array([0.0, 0.0, _z_off])
+                _ee = self.streams.place_centre(o, _b) + np.array([0.0, 0.0, _z_off])
                 if not self.streams.ee_reachable(_ee):
                     continue
                 if self.streams.test_boxel_fits(o, bid):
