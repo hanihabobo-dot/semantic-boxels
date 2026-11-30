@@ -184,6 +184,11 @@ def main():
     # (main() refuses it without a look); passed through and recorded always,
     # 'fixed' as well.
     ap.add_argument('--eye', choices=('fixed', 'arm'), default='arm')
+    # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md: on by default on our own
+    # table (Hani, 30 Nov 2026), off on the bridge until he OKs it for
+    # find_dice in writing (rule 12, a deviation from TAMPURA's setup);
+    # passed through and recorded always.
+    ap.add_argument('--pick-blockers', choices=('off', 'on'), default='off')
     # BF#65 option 1 (D6, model tweak M2): the hiding region under a cup
     # (interior_regions.py; task_spec.HOLLOW_CAVITY declares the cavities),
     # passed through like the switches; on unless asked.
@@ -347,6 +352,7 @@ def main():
                   'search_initial_complexity': str(a.search_initial_complexity),
                   'slip_fixes': slip_fixes.resolve(a.slip_fixes),
                   'save_screenshots': a.save_screenshots,
+                  'pick_blockers': a.pick_blockers,
                   'look': a.look})
     cfg.switches['eye'] = a.eye                           # path 9, the arm camera only
     cfg.driver = {'events': events, 'seed': config['global_seed'],

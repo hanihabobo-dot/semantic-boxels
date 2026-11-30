@@ -198,7 +198,9 @@ def test_an_empty_region_leaves_the_registry_and_the_plan_replans(world, m1_call
     assert after['blocked'] == before['blocked']
 
 
-def test_a_blocked_view_writes_nothing_but_a_strike(world, m1_calls):
+def test_a_view_that_saw_none_of_the_region_writes_nothing_but_a_strike(world, m1_calls):
+    """The occluder fills the lens: the unseen box is the whole region, so
+    the cut (PLAN.md 11.16, look_action._hidden) changes nothing either."""
     loop = _Loop(world)
     q, v, named = _look_setup(world)
     _add_body(world, 'blue', (0.21, 0.0))

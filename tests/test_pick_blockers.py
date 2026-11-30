@@ -99,8 +99,19 @@ def _bridge_gates():
 
 # ----- 1. the switch -----------------------------------------------------------
 
-def test_the_switch_is_off_by_default():
+def test_the_switch_is_off_by_default_without_the_boxel_look():
     assert pipeline_args.parse_pipeline_args(['--no-gui']).pick_blockers == 'off'
+    for look in ('off', 'centred'):
+        assert pipeline_args.parse_pipeline_args(
+            ['--no-gui', '--look', look]).pick_blockers == 'off'
+
+
+@pytest.mark.parametrize('look', ['boxel', 'on'])
+def test_the_switch_is_on_by_default_with_the_boxel_look(look):
+    """Hani, 30 Nov 2026: on by default."""
+    assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', look]).pick_blockers == 'on'
+    assert pipeline_args.parse_pipeline_args(
+        ['--no-gui', '--look', look, '--pick-blockers', 'off']).pick_blockers == 'off'
 
 
 @pytest.mark.parametrize('look', ['boxel', 'on'])
@@ -139,19 +150,26 @@ def test_the_ledger_domain_row_names_the_switch_only_when_on():
         "**({'pick_blockers': 'on'} if st.setup.pick_blockers else {})") == 1
 
 
-def test_the_bridge_records_nothing_of_the_switch():
-    for path in sorted((ROOT / 'tampura_bridge').rglob('*.py')):
-        assert 'pick_blockers' not in path.read_text(encoding='utf-8', errors='replace'), path
+def test_the_bridge_pins_the_switch_off():
+    """Since the switch is on by default with --look boxel (30 Nov 2026), the
+    bridge passes it off and records it, until Hani OKs it for find_dice."""
+    src = (ROOT / 'tampura_bridge' / 'run_bridge_on_finddice.py').read_text(encoding='utf-8')
+    assert "ap.add_argument('--pick-blockers', choices=('off', 'on'), default='off')" in src
+    assert "'pick_blockers': a.pick_blockers" in src
+    others = [p for p in sorted((ROOT / 'tampura_bridge').rglob('*.py'))
+              if p.name != 'run_bridge_on_finddice.py'
+              and 'pick_blockers' in p.read_text(encoding='utf-8', errors='replace')]
+    assert others == []
 
 
-def test_the_paper_recordings_accept_the_switch_off_in_the_run_record_only():
+def test_the_paper_recordings_accept_the_switch_off_in_the_run_record_and_the_bridge():
     tree = ast.parse((ROOT / 'tests' / 'readable' / 'test_pin_replay.py').read_text(encoding='utf-8'))
     (node,) = [n for n in tree.body if isinstance(n, ast.Assign)
                and [ast.unparse(t) for t in n.targets] == ['ACCEPTED_OFF_ENTRIES']]
     accepted = ast.literal_eval(node.value)
     assert accepted['run_config']['pick_blockers'] == 'off'
     assert 'pick_blockers' not in accepted['domain_row']
-    assert 'pick_blockers' not in accepted['bridge_episode.json']
+    assert accepted['bridge_episode.json']['pick_blockers'] == 'off'
 
 
 def test_off_loads_the_domain_of_today():

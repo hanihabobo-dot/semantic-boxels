@@ -2057,6 +2057,7 @@ def do_look(st, env, params):
                  found_in=look_result.found_in,
                  registered=look_result.registered,
                  blocked=look_result.blocked,
+                 shrunk=look_result.shrunk,
                  parked=look_result.parked)
     if look_result.stale:
         dispatch_end('stale_precondition')
@@ -2107,6 +2108,18 @@ def do_look(st, env, params):
                 st.setup.planner.m8_views.removed.add((str(params[1]), _k))
                 print(f"    [look] centred view {look_q.name} left "
                       f"{params[1]} blocked: configuration removed")
+        elif (st.setup.look_mode == 'boxel'
+              and look_result.reason == 'look_blocked'
+              and look_result.outcomes.get(str(params[1])) == 'still_blocked'
+              and st.setup.planner.look_views is not None):
+            # The boxel look's counterpart: the view whose image still hid
+            # part of ?h no longer counts as revealing ?h, so the next plan
+            # does not repeat the same look (seed 784, 30 Nov 2026: three
+            # looks from one pose).  The handler cut ?h to its unseen part.
+            st.setup.planner.look_views.refute(
+                str(params[1]), look_q.joint_positions)
+            print(f"    [look] the view from {look_q.name} is withdrawn "
+                  f"for {params[1]}")
         dispatch_end('look_outcome')
         return True
     st.counts.observe_strikes.pop(obj_str, None)

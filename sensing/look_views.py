@@ -170,6 +170,31 @@ def object_goal(boxel) -> LookGoal:
                     _corners_and_centre(lo, hi))
 
 
+def without_other_bodies(goal: LookGoal, boxes) -> LookGoal:
+    """An object's look goal without the points that lie inside another
+    registered body's believed box: the body cannot stand where another
+    body stands, so its grown box needs no view there.  Without this a
+    neighbour closer than the pose radius stands inside the grown box and
+    counts as hiding it from every view (seed 784, 30 Nov 2026: blue 9 mm
+    from red, red's radius 21.6 mm, red's pose look blocked by blue from
+    both views).  ``boxes``: [(boxel id, lo, hi)] of the registered bodies.
+    A goal left with no point keeps its points."""
+    if goal.kind != 'object':
+        return goal
+    others = [(lo, hi) for bid, lo, hi in boxes if bid != goal.id]
+
+    def keep(pts):
+        pts = np.asarray(pts, dtype=float).reshape(-1, 3)
+        inside = np.zeros(len(pts), dtype=bool)
+        for lo, hi in others:
+            inside |= points_in_box(pts, lo, hi)      # grown by LOOK_CONTENT_TOL_M
+        return pts if inside.all() else pts[~inside]
+
+    return LookGoal(goal.id, goal.kind, goal.lo, goal.hi,
+                    [keep(s) for s in goal.slices], goal.tol, goal.margin_px,
+                    keep(goal.probe))
+
+
 def _overlaps(lo_a, hi_a, lo_b, hi_b) -> bool:
     return bool(np.all(np.asarray(lo_a) <= np.asarray(hi_b))
                 and np.all(np.asarray(hi_a) >= np.asarray(lo_b)))
@@ -576,6 +601,7 @@ class LookViews:
                                  + [object_goal(b) for b in sorted(objects, key=lambda b: b.id)])
         self.last_stats['goals'] = len(goals)
         movable, boxes = self._movable(registry)
+        goals = [without_other_bodies(g, boxes) for g in goals]
         saved = self.views._arm()
         certs: List[Cert] = []
         try:

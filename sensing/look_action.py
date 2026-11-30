@@ -26,8 +26,7 @@ object's own boxel) and ?o are written.  CENTRED_SPEC is its contract.
 
 What the action does NOT write (the sense and observe of the tag did): the
 other fragments a render clears beyond the named ones, the re-pose of bodies
-the plan did not name, the partial shrink of a blocked fragment, the free
-space partition, the strike counters, the lost verdict.  Strikes are loop
+the plan did not name, the free space partition, the strike counters, the lost verdict.  Strikes are loop
 rules (the dispatcher), the lost verdict belongs to the integrity monitor, and
 a body the render shows that has no boxel goes through register_new_detections,
 the function that runs after every action that renders (monitor rule M-1, a
@@ -44,8 +43,8 @@ from sensing import observe_views
 from sensing import pose_belief
 from acting import robot_utils
 from world.boxel_data import BoxelData, BoxelType
-from acting.execution import (detection_complete, register_new_detections,
-                       sense_shadow_from_render)
+from acting.execution import (_shrink_shadow_fragment, detection_complete,
+                       register_new_detections, sense_shadow_from_render)
 from sensing.look_views import _overlaps, points_in_box
 from sensing.perception import (SENSE_MARGINAL_BLOCKED_FRACTION,
                         first_surface_interceptors, sense_ray_slices)
@@ -74,7 +73,10 @@ LOOK_SPEC = {
                                       "stale_precondition"),
         'look_clear': ('render', "judged by the one render: a region that renders "
                                  "still_blocked, or an object not seen completely, "
-                                 "takes no effect"),
+                                 "takes no effect; a still_blocked named region is "
+                                 "cut to the box of its unseen points (the sense's "
+                                 "partial-reveal shrink; PLAN.md 11.16), which the "
+                                 "plan never relies on (it replans)"),
     },
     'eff': {
         ('obj_at_boxel', True, False): (
@@ -146,6 +148,7 @@ class LookResult:
     stale: Optional[str] = None
     parked: List[str] = field(default_factory=list)          # regions parked by strikes
     blocked: List[str] = field(default_factory=list)         # named regions still blocked
+    shrunk: List[str] = field(default_factory=list)          # of those, cut to their unseen part
     pose_known: Optional[bool] = None
 
     @property
@@ -268,11 +271,22 @@ def _hidden_fraction(region, render, occluder_ids, content, robot_id) -> float:
     is the body itself, seen.  The plan twin applies the same test to such a
     body (look_views.LookViews._evaluate); the twin also counts a surface the
     sense ignores and no boxel names (the table)."""
+    return _hidden(region, render, occluder_ids, content, robot_id)[0]
+
+
+def _hidden(region, render, occluder_ids, content, robot_id):
+    """(_hidden_fraction's fraction, the region's unseen box or None).  The
+    box holds every hidden endpoint padded as the sense pads its blocked
+    ones (half its slice's spacing in x and y, the gap to the next slice in
+    z), clamped to the region: what the look did not see, so a region cut to
+    it keeps every point the image did not show (PLAN.md 11.16)."""
     depth_m, seg, view, proj = render
     slices, _ = sense_ray_slices(region.min_corner, region.max_corner)
     hiders = set(occluder_ids) | ({robot_id} if robot_id is not None else set())
     worst = 0.0
+    lows, highs = [], []
     for sl in slices:
+        pts = np.asarray(sl.points, dtype=float).reshape(-1, 3)
         icp, hids, in_view = first_surface_interceptors(sl.points, depth_m, seg,
                                                         view, proj)
         in_view = np.asarray(in_view, dtype=bool)
@@ -282,7 +296,16 @@ def _hidden_fraction(region, render, occluder_ids, content, robot_id) -> float:
         for pid, (lo, hi) in content.items():
             hidden |= hit & (hids == pid) & ~points_in_box(sl.points, lo, hi)
         worst = max(worst, float(np.count_nonzero(hidden)) / len(sl.points))
-    return worst
+        if np.any(hidden):
+            pad_lo = np.array([sl.spacing_x / 2.0, sl.spacing_y / 2.0, sl.pad_z_down])
+            pad_hi = np.array([sl.spacing_x / 2.0, sl.spacing_y / 2.0, sl.pad_z_up])
+            lows.append(np.min(pts[hidden], axis=0) - pad_lo)
+            highs.append(np.max(pts[hidden], axis=0) + pad_hi)
+    if not lows:
+        return worst, None
+    box = (np.maximum(np.min(lows, axis=0), np.asarray(region.min_corner, dtype=float)),
+           np.minimum(np.max(highs, axis=0), np.asarray(region.max_corner, dtype=float)))
+    return worst, box
 
 
 def _judge(region, target_pid, render, registry, env, robot_id, supports):
@@ -294,18 +317,25 @@ def _judge(region, target_pid, render, registry, env, robot_id, supports):
     box, as hidden, so a region the render does not show beyond the sense
     tolerance is still_blocked (a strike), not contains_nontarget or
     clear_but_empty (removed).  Only a region with such a body is counted
-    again, on the same render.  Returns the sense's five values."""
+    again, on the same render.  Returns the sense's five values, except that
+    a still_blocked region's box is the look's own unseen box (_hidden), the
+    box the handler cuts the region to."""
     depth_m, seg, view, proj = render
     occ = _occluder_ids(registry, region, env)
     outcome, frac, bodies, bbox, counts = sense_shadow_from_render(
         region, target_pid, depth_m, seg, view, proj, occ,
         robot_id=robot_id, support_body_ids=supports)
-    if outcome in ('contains_nontarget', 'clear_but_empty'):
+    if outcome in ('contains_nontarget', 'clear_but_empty', 'still_blocked'):
         content = _content_boxes(registry, region, env)
-        if content:
-            hidden = _hidden_fraction(region, render, occ, content, robot_id)
+        if outcome == 'still_blocked' or content:
+            hidden, box = _hidden(region, render, occ, content, robot_id)
+            if outcome == 'still_blocked':
+                # The look's own unseen box, not the sense's: the sense does
+                # not count the points behind a body standing in or at the
+                # region (a cell's caster), and those were not seen either.
+                return 'still_blocked', frac, set(), box, counts
             if hidden > SENSE_MARGINAL_BLOCKED_FRACTION:
-                return 'still_blocked', hidden, set(), None, counts
+                return 'still_blocked', hidden, set(), box, counts
     return outcome, frac, bodies, bbox, counts
 
 
@@ -434,7 +464,7 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
     pose_look_registered = []     # the target registered by a pose look (another ?o): a replan
     for sid in regions:
         region = registry.get_boxel(sid)
-        outcome, frac, bodies, _bbox, _counts = _judge(
+        outcome, frac, bodies, bbox, _counts = _judge(
             region, target_pid, render, registry, env, robot_id, supports)
         res.outcomes[sid] = outcome
         res.hidden[sid] = round(float(frac), 4)
@@ -442,6 +472,13 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
               f"{f' ({frac:.0%} hidden)' if outcome == 'still_blocked' else ''}")
         if outcome == 'still_blocked':
             res.blocked.append(sid)
+            # A region is cut only by what an image saw (Hani, 14 Nov 2026;
+            # tracks/look/PLAN.md 11.16): the seen points were observed
+            # empty, so the region becomes the box of its unseen points, the
+            # sense's partial-reveal shrink (2026-08-21).
+            if bbox and _shrink_shadow_fragment(registry, region, bbox[0], bbox[1],
+                                                viz, boxel_centers):
+                res.shrunk.append(sid)
             continue
         if outcome == 'contains_nontarget':
             # Observed without the target, but only if what stands in it can
