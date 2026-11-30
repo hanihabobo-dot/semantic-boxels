@@ -144,6 +144,19 @@ TABLETOP = {
 # additions, so the pipeline parses the same values as at the recording and
 # the tapes stay valid.
 TABLETOP_AS_RECORDED = ['--interior-regions', 'off']
+# The NEW tabletop recordings, made under today's defaults (Hani, 30 Nov:
+# "make a new recording").  A base is a kind with the seed, stackP<seed> or
+# rpP<seed>; its entry is the base with _look.  The argv is what `run boxels
+# -Headless` builds for the seed (run.ps1: the scene's flags, then -Look boxel
+# and -Eye arm, then the paper's setup it always adds), then the recorder's
+# own additions.  No TABLETOP_AS_RECORDED: the names cannot be mistaken for
+# the three old tapes, which keep their own table.
+TABLETOP_NEW = {
+    'stackP': ['--scene', 'stack', '--goal', 'stack', '--n-occluders', '0'],
+    'rpP': ['--scene', 'random-pairs', '--goal', 'holding', '--n-occluders', '2'],
+}
+RUN_BOXELS_SETUP = ['--interior-regions', 'on', '--hide-from', 'arm']    # run.ps1 adds it to every run boxels
+_NEW_TABLETOP = re.compile(r'(?P<kind>stackP|rpP)(?P<seed>0|[1-9][0-9]*)$')
 # The episodes of pins 34, 46 and 47: arm R, the look with the robot camera,
 # on generated scenes and on the tabletop.
 ARM_R_EPISODES = ('r140', 'r141', 'r204', 'r293', 'rp0_look', 'rp1o3_look', 'stack0_look')
@@ -353,17 +366,24 @@ def entry(name):
     twin = name.endswith(TWIN_SUFFIX)
     base = name[:-len(TWIN_SUFFIX)] if twin else name
     tabletop = base[:-len(LOOK_SUFFIX)] if base.endswith(LOOK_SUFFIX) else None
+    new = _NEW_TABLETOP.match(tabletop) if tabletop else None
     if tabletop in TABLETOP:
         argv = list(TABLETOP[tabletop])
         i = argv.index(DEPARTURE_FLAG)
         spec = {'kind': 'boxels', 'argv': argv[:i] + LOOK_ARGV + argv[i:] + TABLETOP_AS_RECORDED,
                 'config': 'R', 'tabletop_of': tabletop}
+    elif new is not None:
+        scene = TABLETOP_NEW[new['kind']]
+        argv = ([HEADLESS_WORD] + scene[:2] + ['--seed', new['seed']] + scene[2:] + LOOK_ARGV
+                + RUN_BOXELS_SETUP + [DEPARTURE_FLAG, 'normal', '--no-telemetry'])
+        spec = {'kind': 'boxels', 'argv': argv, 'config': 'R', 'tabletop_of': tabletop, 'new': True}
     else:
         m = _CONFIG_ENTRY.match(base)
         if m is None:
             raise EntryError(f'no episode {name!r}: the names are r<seed> for a generated scene and a tabletop '
-                             f'base ({", ".join(sorted(TABLETOP))}) with {LOOK_SUFFIX}, each also with '
-                             f'{TWIN_SUFFIX}')
+                             f'base ({", ".join(sorted(TABLETOP))}, or a new one '
+                             f'{"<seed>, ".join(sorted(TABLETOP_NEW))}<seed>) with {LOOK_SUFFIX}, each also '
+                             f'with {TWIN_SUFFIX}')
         spec = _config_entry(m['cfg'], int(m['seed']))
     spec['m7'] = 'default'
     if twin:
@@ -437,7 +457,12 @@ def describe_entry(name):
 def entry_notes(name):
     """The NOTES lines that say what entry `name` runs."""
     spec = entry(name)
-    if 'tabletop_of' in spec:
+    if spec.get('new'):
+        lines = [f'episode {name}: configuration R on the tabletop, {spec["kind"]}, argv {spec["argv"]}',
+                 f'a new tabletop recording under today\'s defaults: {spec["tabletop_of"]} as run boxels -Headless '
+                 f'builds it ({" ".join(LOOK_ARGV + RUN_BOXELS_SETUP)} are run.ps1\'s, {HEADLESS_WORD} is '
+                 f'-Headless\'s); the recorder adds {DEPARTURE_FLAG} normal --no-telemetry']
+    elif 'tabletop_of' in spec:
         argv = spec['argv']
         i = argv.index(DEPARTURE_FLAG)
         words = [x for x in argv[:i] if x == HEADLESS_WORD] + argv[i:]     # -Headless's, the departures

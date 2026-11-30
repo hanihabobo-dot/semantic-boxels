@@ -205,6 +205,48 @@ def test_tabletop_look_entry_is_run_boxels_look_boxel_eye_arm():
             rec.entry(bad)                   # the bridge is not run boxels; a base is not an entry
 
 
+def test_new_tabletop_entries_are_run_boxels_headless_of_today():
+    """The new recordings (stackP<seed>_look, rpP<seed>_look): the argv
+    run.ps1 builds for `run boxels -Headless -Seed N` (its $mine flags in
+    their order, then -Look boxel -Eye arm, then the setup it adds to every
+    run boxels), then the recorder's own words.  No --interior-regions off.
+    Catches a table that drifts from the launcher."""
+    ps1 = (REPO / 'run.ps1').read_text(encoding='utf-8')
+    assert "if ($What -eq 'boxels') { $sw += ' --interior-regions on --hide-from arm' }" in ps1
+    found = re.findall(r'\$mine = "test_full_pipeline\.py\$nogui((?: --[a-z-]+ \$\w+)+)"', ps1)
+    assert len(found) == 1
+    flags = re.findall(r'(--[a-z-]+) \$\w+', found[0])
+    assert flags == ['--scene', '--seed', '--goal', '--n-occluders']
+    want = {'stackP7_look': ['stack', '7', 'stack', '0'], 'rpP0_look': ['random-pairs', '0', 'holding', '2']}
+    for name, values in want.items():
+        e = rec.entry(name)
+        mine = [x for pair in zip(flags, values) for x in pair]
+        assert e['argv'] == ([rec.HEADLESS_WORD] + mine + ['--look', 'boxel', '--eye', 'arm', '--interior-regions',
+                             'on', '--hide-from', 'arm', '--log-level', 'normal', '--no-telemetry'])
+        assert (e['config'], e['kind'], e['tabletop_of'], e['new']) == ('R', 'boxels', name[:-5], True)
+        assert '--interior-regions off' not in ' '.join(e['argv'])
+        twin = rec.entry(name + rec.TWIN_SUFFIX)['argv']
+        i = e['argv'].index('--log-level')
+        assert twin == e['argv'][:i] + ['--m7', 'off'] + e['argv'][i:]
+        assert rec.entry_notes(name)[1].startswith('a new tabletop recording under today')
+    for bad in ('stackP_look', 'stackP07_look', 'rpP3', 'stackp3_look', 'stackP3x_look'):
+        with pytest.raises(rec.EntryError):
+            rec.entry(bad)
+
+
+def test_new_tabletop_entries_parse_to_the_paper_setup():
+    """A new entry's argv parses to the look, the arm camera, interior
+    regions on and the targets hidden from the arm camera."""
+    sys.path.insert(0, str(REPO))
+    try:
+        import pipeline_args
+    finally:
+        sys.path.remove(str(REPO))
+    for name in ('stackP7_look', 'rpP0_look'):
+        a = pipeline_args.parse_pipeline_args(rec.entry(name)['argv'])
+        assert (a.look, a.eye, a.interior_regions, a.hide_from) == ('boxel', 'arm', 'on', 'arm'), name
+
+
 def test_tabletop_entries_parse_to_the_values_they_were_recorded_with():
     """The three tabletop tapes were recorded with --look boxel --eye arm and
     interior regions off (the default then).  Their argv parses to exactly
