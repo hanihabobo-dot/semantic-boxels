@@ -3334,6 +3334,7 @@ if __name__ == "__main__":
     run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
     run_config["eye_start_joints"] = getattr(args, 'eye_start_joints', '')
     run_config["lw1"] = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # Plan A; 'off' is written too
+    run_config["task_search"] = getattr(args, 'task_search', 'off')   # Plan B; 'off' is written too
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.

@@ -678,17 +678,17 @@ def test_the_console_draws_a_deduction_step_as_itself_and_does_not_count_it():
     assert 'think' in console_art.SPRITES                   # the drawing exists in the art
     con = _console()
     _play(con, ['move', 'look_none', 'deduce_at_by_elimination', 'pick', 'deduce_not_elsewhere'])
-    assert con.sprites == ['move', 'look', 'think', 'pick', 'think']   # not a move
+    assert con.sprites == ['move', 'sense', 'think', 'pick', 'think']  # not a move
     assert (con._dispatched, con._completed, con._failed) == (3, 3, 0)
     assert con._holding == 'die'                            # the pick after the deduction step
 
 
 def test_the_console_draws_and_counts_arm_R_steps_as_before():
     """Arm R's eight action names: each is one step in the counts, and the
-    drawing of each is the one the table of the base commit gives (a `look`
-    falls to 'move' there, as it did)."""
+    drawing of each is the one the console's table gives (a `look` draws the
+    sense picture, the launcher's rule; on the base it fell to 'move')."""
     con = _console()
     names = ['move', 'look', 'pick', 'place', 'place_hiding', 'stack', 'sense', 'observe']
     _play(con, names, statuses={3: 'pick_failure', 6: 'stack_failure'})
-    assert con.sprites == ['move', 'move', 'pick', 'place', 'hide', 'stack', 'sense', 'observe']
+    assert con.sprites == ['move', 'sense', 'pick', 'place', 'hide', 'stack', 'sense', 'observe']
     assert (con._dispatched, con._completed, con._failed) == (8, 6, 2)

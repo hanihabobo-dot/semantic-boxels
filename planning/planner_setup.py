@@ -60,7 +60,7 @@ def build_planner(st, env, slip_fixes, args):
                                search_effort_weight=st.setup.search_effort_weight,
                                search_initial_complexity=st.setup.search_initial_complexity,
                                slip_fixes=slip_fixes.spec(),                  # BF#59
-                               **({'task_search': args.task_search} if getattr(args, 'task_search', 'off') != 'off' else {}),   # Plan B
+                               task_search=getattr(args, 'task_search', 'off'),   # Plan B; 'off' is written too
                                look=st.setup.look_mode,                       # path 9; 'off' is written too
                                # Plan A: the form of LW1's planning model; 'off' (arm R) is written too.
                                lw1=st.setup.lw1_form))

@@ -630,7 +630,7 @@ def test_the_pipeline_flag_its_values_and_its_default():
         pipeline_args.parse_pipeline_args(['--no-gui', '--task-search', 'fast'])
 
 
-def test_the_driver_takes_the_same_flag_and_adds_the_key_only_when_on():
+def test_the_driver_takes_the_same_flag_and_adds_the_key_always():
     tree = _driver_tree()
     calls = [node for node in ast.walk(tree)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
@@ -644,15 +644,18 @@ def test_the_driver_takes_the_same_flag_and_adds_the_key_only_when_on():
                for k in node.keywords if k.arg == 'switches' and isinstance(k.value, ast.Dict)]
     assert len(literal) == 1
     assert 'task_search' not in [k.value for k in literal[0].keys if k is not None]
-    # ... but added after it, as eye's key is, and only when not off
-    ifs = [node for node in ast.walk(tree) if isinstance(node, ast.If)
-           and ast.unparse(node.test) == "a.task_search != 'off'"]
-    assert len(ifs) == 1 and not ifs[0].orelse
-    assert [ast.unparse(s) for s in ifs[0].body] == ["cfg.switches['task_search'] = a.task_search"]
+    # ... but added after it, as eye's and lw1's keys are, always, 'off' too
+    # (Hani 26 Nov: every switch in every record)
+    writes = [ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.Assign)
+              and "'task_search'" in ast.unparse(n.targets[0])]
+    assert writes == ["cfg.switches['task_search'] = a.task_search"]
+    assert not [node for node in ast.walk(tree) if isinstance(node, ast.If)
+                and ast.unparse(node.test) == "a.task_search != 'off'"]
 
 
-def test_the_bridge_argv_carries_the_value_only_when_it_is_on():
-    """The pipeline's argv as policy.py:280-284 builds it from the switches."""
+def test_the_bridge_argv_carries_the_value():
+    """The pipeline's argv as policy.py:280-284 builds it from the switches;
+    the driver writes the switch always, so the argv names it, 'off' too."""
     import pipeline_args
     src = (ROOT / 'tampura_bridge' / 'policy.py').read_text(encoding='utf-8')
     assert "+ [x for k, v in sorted(cfg.switches.items())" in src
@@ -665,6 +668,9 @@ def test_the_bridge_argv_carries_the_value_only_when_it_is_on():
     base = {'m8': 'on', 'look': 'boxel', 'eye': 'arm', 'interior_regions': 'on'}
     assert '--task-search' not in argv(base)
     assert pipeline_args.parse_pipeline_args(argv(base)).task_search == 'off'
+    off = argv(dict(base, task_search='off'))
+    assert off[off.index('--task-search') + 1] == 'off'
+    assert pipeline_args.parse_pipeline_args(off).task_search == 'off'
     on = argv(dict(base, task_search='ff'))
     assert on[on.index('--task-search') + 1] == 'ff'
     assert pipeline_args.parse_pipeline_args(on).task_search == 'ff'
@@ -687,9 +693,8 @@ def test_planner_setup_hands_the_value_and_the_run_folder_to_the_planner_only_wh
                for t in node.targets]
     assert targets.count('st.setup.planner.task_search') == 1
     assert targets.count('st.setup.planner.task_search_dir') == 1
-    # the ledger's domain event names it only when it is on, as look at the next line
-    assert src.count("**({'task_search': args.task_search} if getattr(args, 'task_search', "
-                     "'off') != 'off' else {}),") == 1
+    # the ledger's domain event names it always, 'off' too, as look at the next line
+    assert src.count("task_search=getattr(args, 'task_search', 'off'),") == 1
     assert (ROOT / 'test_full_pipeline.py').read_text(encoding='utf-8').count(
         'build_planner(st, env, slip_fixes, args)') == 1
 

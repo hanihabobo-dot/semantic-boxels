@@ -361,8 +361,7 @@ def main():
                   'look': a.look})
     cfg.switches['eye'] = a.eye                           # path 9, the arm camera only
     cfg.switches['lw1'] = a.lw1                           # Plan A, LW1's planning model; 'off' is written too
-    if a.task_search != 'off':                            # Plan B, FF in the optimistic search
-        cfg.switches['task_search'] = a.task_search
+    cfg.switches['task_search'] = a.task_search           # Plan B, FF in the optimistic search; 'off' is written too
     cfg.driver = {'events': events, 'seed': config['global_seed'],
                   'rng_untouched': rng_untouched,
                   'pythonhashseed': os.environ.get('PYTHONHASHSEED')}
