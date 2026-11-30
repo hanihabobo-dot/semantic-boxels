@@ -46,8 +46,9 @@
 #                              console and in a 3-D window (what the robot knows of every wall cell, its plan,
 #                              the cells walked; sizes 5 to 19, states 1 to 10, one drawn when no -Seed);
 #                              -Headless the console only;  -Args '--system lw1' LW1 on the same state (its
-#                              path replayed in the window);  -Args '--show-truth' marks the real doors
-#   run ps                    the pipeline processes alive in WSL;  run kill   ends the ones run started
+#                              path replayed in the window);  -Args '--show-truth' marks the real doors;
+#                              -Args '--view grid' the plain grid in the console
+#   run ps                     the pipeline processes alive in WSL;  run kill   ends the ones run started
 #   run help                   this text;  -DryRun prints the command instead of running it
 # Every run takes the pipeline lock (rule 7: one episode at a time, pddlstream temp/ race): it
 # waits while a track's episode or another run holds it, and says who; it refuses while
@@ -93,7 +94,7 @@ $PY = '/root/armO-venvA/bin/python'
 $PROCS = "tr -d '\r' < $S/tools/run_procs.sh | bash -s --"
 
 if ($What -in 'help', '-h', '--help', '/?', '?') {
-    Get-Content $PSCommandPath | Select-Object -First 51 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath | Select-Object -First 52 | ForEach-Object { $_ -replace '^# ?', '' }
     return
 }
 if ($What -in 'ps', 'status') {
@@ -305,8 +306,8 @@ function New-Run([int]$seedNo) {
         # digits for the script); --vis 1 opens the 3-D window (doors/view.py), -Headless is the
         # console alone.  Its run log goes to bf/gui_runs/doors_sb_* under archive/.
         $vis = if ($Headless) { 0 } else { 1 }
-        $mine = "doors/show_doors.py --size $('{0:D2}' -f $Size) --state $seedNo"
-        $cmd = "cd $S && PYTHONHASHSEED=0 $PY $mine --vis $vis$extra"
+        $mine = "doors/show_doors.py --size $('{0:D2}' -f $Size) --state $seedNo --vis $vis"   # ends before state 10's text
+        $cmd = "cd $S && PYTHONHASHSEED=0 $PY $mine$extra"
     } else {
         $nogui = if ($Headless) { ' --no-gui' } else { '' }
         $mine = "test_full_pipeline.py$nogui --scene $Scene --seed $seedNo --goal $Goal --n-occluders $Occluders"

@@ -20,8 +20,9 @@ import time
 import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+if ROOT in sys.path:          # first, ahead of doors/ (its world.py is not main's world package)
+    sys.path.remove(ROOT)
+sys.path.insert(0, ROOT)
 
 from doors.gridenv import DoorsEnv                             # noqa: E402
 from doors.sb_doors import run_sb_doors                        # noqa: E402

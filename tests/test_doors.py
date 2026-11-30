@@ -87,6 +87,27 @@ def test_our_arm_reaches_the_goal_without_entering_a_closed_cell(files, monkeypa
     assert res['sb']['planner_calls'] >= 1
 
 
+def test_the_runner_plans_for_real_with_the_checkout_on_pythonpath(tmp_path):
+    """run_doors.py as sb_batch.sh once called it (PYTHONPATH = the checkout): doors/world.py
+    must not stand in for main's world package; one state, the real planner, one row."""
+    import json
+    import subprocess
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    bench = tmp_path / 'bench' / 'p05' / 'broken-hidden'
+    bench.mkdir(parents=True)
+    (tmp_path / 'bench' / 'p05' / 'p.pddl').write_text(_p_pddl(5))
+    (bench / 'h01.pddl').write_text('(define (problem x) (:hidden (opened p2-1) (opened p4-3)))')
+    out = tmp_path / 'out'
+    proc = subprocess.run([sys.executable, os.path.join(root, 'doors', 'run_doors.py'), '--size', '05',
+                           '--ids', '1', '--out', str(out), '--bench', str(tmp_path / 'bench')],
+                          capture_output=True, text=True, timeout=300,
+                          env=dict(os.environ, PYTHONPATH=root, PYTHONHASHSEED='0'))
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    (row,) = [json.loads(ln) for ln in (out / 'results.jsonl').read_text().splitlines()]
+    assert row['outcome'] == 'success' and row['blocked'] == 0, row
+
+
 def test_the_controller_cannot_read_the_hidden_state(files):
     env = sb_doors._Blind(DoorsEnv(DoorsWorld.from_files(*files(5, {2: 1, 4: 3}))))
     with pytest.raises(AttributeError):

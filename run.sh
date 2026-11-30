@@ -299,8 +299,8 @@ new_run() {
         CMD="cd $S && PYTHONHASHSEED=0 $PY $S/wumpus/run_wumpus.py --size $size --seed $seed_no --vis $vis --save-dir $save$xtra"
     elif [ "$what" = doors ]; then
         # Display only (doors/show_doors.py): the seed is LW1's hidden state, the size the grid.
-        MINE="doors/show_doors.py --size $(printf '%02d' "$((10#$size))") --state $seed_no"
-        CMD="cd $S && PYTHONHASHSEED=0 $PY $MINE --vis $vis$xtra"
+        MINE="doors/show_doors.py --size $(printf '%02d' "$((10#$size))") --state $seed_no --vis $vis"
+        CMD="cd $S && PYTHONHASHSEED=0 $PY $MINE$xtra"
     else
         nogui=''
         [ $headless = 1 ] && nogui=' --no-gui'

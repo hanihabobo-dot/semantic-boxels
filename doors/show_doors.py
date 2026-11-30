@@ -52,8 +52,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+if ROOT in sys.path:          # first, ahead of doors/ (its world.py is not main's world package)
+    sys.path.remove(ROOT)
+sys.path.insert(0, ROOT)
 
 from console import console_ui                                # noqa: E402
 
