@@ -65,6 +65,9 @@ MADE_EXIT = {'holding': 0, 'stack': 1, 'tray': 0, 'plain_goal': 0, 'bridge': 1, 
 # them).  Empty: the made tapes reach every rule of console_ui at the
 # checkpoint (record phase0/build/console_replay.md).
 KNOWN_UNREACHED_RULES = {}
+# Ledger kinds that only a run with LW1's planning model writes (Plan A, --lw1
+# literals or fluents); every made tape is a run of our own arm (lw1 off).
+KNOWN_UNFED_KINDS = {'lw1_init', 'lw1_look_none', 'lw1_deduction'}
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +309,7 @@ def test_made_tapes_reach_every_rule_kind_and_status():
     # reads it (SPEC D14 (d), PLAN rule 3: counted from the code, never typed)
     kinds = po.ledger_kinds()
     assert kinds, "no ledger_event call found in the AST pins' scope"
-    missing = sorted(set(kinds) - set(cov['ledger_kinds']))
+    missing = sorted(set(kinds) - set(cov['ledger_kinds']) - KNOWN_UNFED_KINDS)
     assert not missing, f'ledger kinds no made tape feeds: {missing}'
 
 
