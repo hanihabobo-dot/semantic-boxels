@@ -62,6 +62,27 @@ _DEFAULT_SEMANTIC_EYE = np.array([0.1, -0.8, 0.7])
 _DEFAULT_SEMANTIC_TARGET = np.array([0.1, 0.0, 0.5])
 
 
+# A footprint whose two sides differ by no more than this counts as square
+# (perception's own square tolerance for the fitted rectangle, 5 mm).
+TWIN_YAW_SQUARE_TOL_M = 0.005
+
+
+def believed_orientation(boxel, default):
+    """The plan client's orientation for a body the belief holds: upright,
+    turned about the vertical by its fitted yaw (pose_belief._fuse).  The
+    fitted yaw is the direction of the rectangle's first side seen from
+    above, not of the body's own x axis, so it is used only for a body whose
+    believed footprint is square (a quarter turn is the same pose then); a
+    body with no fitted yaw, or a footprint that is not square, keeps
+    ``default``."""
+    if boxel is None or not getattr(boxel, 'yaw_valid', False):
+        return default
+    ext = getattr(boxel, 'body_extents', None)
+    if ext is None or abs(float(ext[0]) - float(ext[1])) > TWIN_YAW_SQUARE_TOL_M:
+        return default
+    return list(p.getQuaternionFromEuler([0.0, 0.0, float(boxel.yaw)]))
+
+
 def _own_window_size(width: int, height: int) -> Tuple[int, int]:
     """The size our own window opens with: the caller's (1280x720 by
     default), unless the launcher has measured the screen and hands a size
@@ -103,7 +124,13 @@ class BoxelTestEnv(WorldPlacement):
     - A fixed depth camera for perception
     - Oracle functions for object detection and pose estimation
     """
-    
+
+    # The plan client stands a believed body at its believed turn
+    # (believed_orientation; Hani, 30 Nov 2026, our own table).  The find_dice
+    # bridge's adopted world sets it False until Hani OKs it there in writing
+    # (rule 12; its runtime gate G8(c) expects upright identity twins).
+    PLAN_TWIN_YAW = True
+
     # The page beside our own window (gui_page), when the run started one
     # and this env opened the window; None otherwise (headless, an adopted
     # world, a window without the page): then nothing below differs.  close()
@@ -554,14 +581,22 @@ class BoxelTestEnv(WorldPlacement):
                     p.resetBasePositionAndOrientation(
                         pid, pos, orn, physicsClientId=self.plan_client_id)
                     continue
+                orn = [0.0, 0.0, 0.0, 1.0]
                 if gid == held_body_id and ee_pos is not None:
                     pos = [float(v) for v in ee_pos]
                 else:
                     bd = registry.get_boxel(name)
                     pos = ([float(v) for v in bd.center] if bd is not None
                            else list(self._PLAN_CLIENT_PARK))
+                    # The believed turn about the vertical (Hani, 30 Nov
+                    # 2026): a body whose belief holds a fitted yaw stands
+                    # turned by it in the plan client, so the motion check
+                    # meets its corners where the belief puts them.  Without
+                    # a fitted yaw it stands at 0, as before.
+                    if self.PLAN_TWIN_YAW:
+                        orn = believed_orientation(bd, orn)
                 p.resetBasePositionAndOrientation(
-                    pid, pos, [0.0, 0.0, 0.0, 1.0],
+                    pid, pos, orn,
                     physicsClientId=self.plan_client_id)
         if self.plan_robot_id is not None:
             gui_robot = self.objects["robot"].object_id

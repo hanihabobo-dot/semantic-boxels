@@ -90,6 +90,11 @@ class TampuraWorldEnv(BoxelTestEnv):
     # note).  Our own scene's _ROBOT_BASE_XY is not theirs and is left as it is.
     PAGE_ROBOT_BASE_XY = (0.0, 0.0)
 
+    # The plan twins stay upright at identity here (gate G8(c)): the turn of
+    # our own table (BoxelTestEnv.PLAN_TWIN_YAW) waits on Hani's written OK
+    # for find_dice (rule 12).
+    PLAN_TWIN_YAW = False
+
     def __init__(self, world, gui: bool = False):
         self._world = world
         super().__init__(
