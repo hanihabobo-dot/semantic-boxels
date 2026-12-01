@@ -6,7 +6,8 @@ def test_a_success_without_incidents_is_clean():
     f = inc.fields(True, 0, 0)
     assert f == {'drops': 0, 'collisions': 0, 'drop_detector': inc.DROP_DETECTOR,
                  'collision_detector': inc.COLLISION_DETECTOR, 'clean_success': True,
-                 'partial_success': False, 'partial_success_why': []}
+                 'partial_success': False, 'partial_success_why': [],
+                 'partial_only_empty_hand_hit': None}
 
 
 def test_a_drop_or_a_collision_makes_a_success_unclean():

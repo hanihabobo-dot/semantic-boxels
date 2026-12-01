@@ -112,7 +112,7 @@ R18_FIELDS = ('drops', 'collisions', 'drop_detector', 'collision_detector', 'cle
 # partial success (2026-12-01): what its words come from (the summary's own words, or its collision
 # events in a summary from before them).  The verdict is taken in the report under the cell's own
 # success (world_counts.partial_line), never copied from the summary.
-R18_PARTIAL = ('partial_success_why', 'collision_events')
+R18_PARTIAL = ('partial_success_why', 'collision_events', 'partial_only_empty_hand_hit')
 
 
 # ---------------------------------------------------------------------------

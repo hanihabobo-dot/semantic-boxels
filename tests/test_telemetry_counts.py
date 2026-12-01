@@ -367,6 +367,24 @@ def test_a_bystander_brushed_by_a_finger_counts(sim):
     checks(tele, 2)
     assert knocked(tele) == [('cup', 'arm link 10')]
     assert n_drops(tele) == 0
+    # the hand was loaded: an arm link touch alone does not say so
+    assert tele.counts()['collisions'][0]['hand'] == ['box']
+
+
+def test_a_collision_notes_what_the_hand_held(sim):
+    # 2026-12-01: 'hand' tells an empty arm's hit from a loaded arm's.
+    tele = observer()
+    tele.phase('move 1')
+    knock(sim, tele, CUP, 5.0)                # nothing in the hand
+    checks(tele, 1)
+    tele.phase('pick')
+    carry(sim, tele)                          # the box is in the hand
+    tele.phase('move 2')
+    knock(sim, tele, CUP, 5.0)
+    checks(tele, 1)
+    assert [(e['phase'], e['by'], e['hand'])
+            for e in tele.counts()['collisions']] == [
+        ('move 1', 'arm link 3', []), ('move 2', 'arm link 3', ['box'])]
 
 
 def test_a_bystander_knocked_by_the_held_body_counts(sim):

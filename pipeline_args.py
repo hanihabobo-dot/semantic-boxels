@@ -459,10 +459,10 @@ def parse_pipeline_args(argv=None):
         default='auto',
         help='TB-22 (tracks rule 18): count drops and collisions for the '
              "run's record (drops, collisions, clean_success in "
-             'timing_summary.json). auto (default): on in every headless '
-             'run, also under --no-telemetry, as the recorder\'s counts '
-             'mode (no frames, no heartbeats, no stream files); off under '
-             'the GUI. on: also under the GUI. off: no counts unless the '
+             'timing_summary.json). auto (default) and on: on in every '
+             'run, headless and under the GUI, also under --no-telemetry, '
+             'as the recorder\'s counts mode (no frames, no heartbeats, no '
+             'stream files). off: no counts unless the '
              'recorder itself runs; the record then says "not detected". '
              'Nothing in the pipeline reads the counts.',
     )

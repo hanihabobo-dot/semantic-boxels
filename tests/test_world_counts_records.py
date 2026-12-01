@@ -103,12 +103,15 @@ def test_the_monitors_knocked_off_table_body_is_a_collision(tmp_path):
 
 # ----- the switch -------------------------------------------------------
 
-def test_the_counts_are_on_in_every_headless_run_by_default():
+def test_the_counts_are_on_in_every_run_by_default():
     assert run_logger.parse_pipeline_args(['--no-gui']).world_counts == 'auto'
+    assert run_logger.parse_pipeline_args([]).world_counts == 'auto'
     args = run_logger.parse_pipeline_args(['--no-gui', '--no-telemetry'])
     assert args.world_counts == 'auto'      # --no-telemetry does not lose them
-    assert wc.wanted('auto', gui=False) and not wc.wanted('auto', gui=True)
-    assert wc.wanted('on', gui=True) and not wc.wanted('off', gui=False)
+    # under the GUI as well since 2026-12-01 (Hani: "sure")
+    assert wc.wanted('auto', gui=False) and wc.wanted('auto', gui=True)
+    assert wc.wanted('on', gui=True)
+    assert not wc.wanted('off', gui=False) and not wc.wanted('off', gui=True)
     off = run_logger.parse_pipeline_args(['--no-gui', '--world-counts', 'off'])
     assert off.world_counts == 'off'
 

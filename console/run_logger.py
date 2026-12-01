@@ -674,11 +674,15 @@ def report_run_outcome(
           f"{rule18['clean_success']}")
     # 2026-12-01: the goal achieved with at least one drop or collision,
     # and what happened; "not known" for a success nothing watched (a run
-    # under the GUI with --world-counts auto), never "no".
+    # with --world-counts off), never "no".  A partial one says whether it
+    # came only from the empty arm running into bodies.
     print("  Partial success: "
           + {True: "yes", False: "no", None: "not known (drops and "
              "collisions not detected)"}[rule18['partial_success']]
-          + (f" ({'; '.join(rule18['partial_success_why'])})"
+          + (f" ({'; '.join(rule18['partial_success_why'])}; only from "
+             f"empty-hand arm hits: "
+             + {True: "yes", False: "no", None: "not known"}[
+                 rule18[world_counts.EMPTY_HAND_FIELD]] + ")"
              if rule18['partial_success'] else ""))
 
     print(f"\n--- Planning timing summary ---")
@@ -767,7 +771,8 @@ def report_run_outcome(
                 **init_facts,
                 # TB-22 (tracks rule 18): drops, collisions, the two
                 # detector texts, clean_success, and what was counted;
-                # partial_success and partial_success_why (2026-12-01).
+                # partial_success, partial_success_why and
+                # partial_only_empty_hand_hit (2026-12-01).
                 **rule18,
             }, indent=2))
             print(f"  Timing summary written to {summary_path}")

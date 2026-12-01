@@ -35,7 +35,9 @@ hit an object"; "the chassis entered its box" is "robot base hit an object" (a
 word of this env only: our table robot has no base that moves); the bar moved
 or fallen without ever being held is "object knocked".  "held object hit
 another object" cannot appear here: the env reads the arm's contacts and the
-chassis box, not the held bar's contacts.
+chassis box, not the held bar's contacts.  `partial_only_empty_hand_hit` is
+False with a drop or a base hit and otherwise not known (None): an incident
+does not say whether the bar was in the hand when the arm touched a body.
 
 No PyBullet import here: fields(), record() and line() are pure.
 """
@@ -113,6 +115,11 @@ def _why_from_incidents(out):
     if out['partial_success'] and out.get('incidents'):
         words = [why_word(i) for i in out['incidents']]
         out['partial_success_why'] = [w for k, w in enumerate(words) if w not in words[:k]]
+        # partial_only_empty_hand_hit (2026-12-01): a drop or the base's hit
+        # makes it False; this env's incidents do not say whether the bar was
+        # in the hand when the arm touched a body, so otherwise not known.
+        out[world_counts.EMPTY_HAND_FIELD] = (
+            False if {world_counts.WHY_DROP, WHY_BASE_HIT} & set(words) else None)
 
 
 def count_line(rows, label):

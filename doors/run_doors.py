@@ -5,7 +5,8 @@
 State k is LW1's broken-hidden file number k (h01.. for p05, h001.. for p07, h0001.. above),
 the files their own experiment runs.  One row per state in DIR/results.jsonl:
 seed (= k), outcome, actions, moves, blocked, planner_calls, planning_s,
-wall_s, mem (peak RSS of this process).  A crash of an episode is written as
+wall_s, mem (peak RSS of this process), and rule 18's fields with partial success
+(rule18_fields: drops and collisions "cannot happen" here).  A crash of an episode is written as
 outcome 'error' with its exception; nothing is retried.  Output: seed and
 outcome only (Hani's minimal-debug rule for evals).
 """
@@ -27,12 +28,23 @@ sys.path.insert(0, ROOT)
 from doors.gridenv import DoorsEnv                             # noqa: E402
 from doors.sb_doors import run_sb_doors                        # noqa: E402
 from doors.world import DoorsWorld                             # noqa: E402
+from world import world_counts                                 # noqa: E402  (main's world package)
 
 BENCH = '/root/lw1-work/cp2fsc-and-replanner/benchmarks/lw1/doors'
 
 
 def hfile(size, k):
     return {'05': f"h{k:02d}.pddl", '07': f"h{k:03d}.pddl"}.get(size, f"h{k:04d}.pddl")
+
+
+def rule18_fields(success):
+    """The drop, collision and partial success fields of a Doors episode (Hani, 2026-12-01):
+    a grid world with no arm physics, so neither a drop nor a collision can happen; a success is
+    clean, never partial."""
+    words = world_counts.CANNOT_HAPPEN + ' (grid world, no arm physics)'
+    return {'drops': 0, 'collisions': 0, 'drop_detector': words, 'collision_detector': words,
+            'clean_success': bool(success), 'partial_success': False, 'partial_success_why': [],
+            world_counts.EMPTY_HAND_FIELD: None}
 
 
 def ids(spec):
@@ -80,6 +92,7 @@ def main():
         except Exception as ex:                                # a crash is a failure, never retried
             row.update(outcome='error', reason=f'{type(ex).__name__}: {ex}',
                        tb=traceback.format_exc()[-1500:])
+        row.update(rule18_fields(row['outcome'] == 'success'))
         row['wall_s'] = round(time.time() - t0, 3)
         row['mem'] = {'peak_rss_kb': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}
         with open(path, 'a', encoding='utf-8') as f:

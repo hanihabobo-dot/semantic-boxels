@@ -727,7 +727,9 @@ def run_cell(
           f"plan_time_s={summary.get('total_planning_time_s')} "
           f"clean_success={summary.get('clean_success')} "
           f"partial_success={part.get('partial_success')}"
-          + (f" ({'; '.join(part['partial_success_why'])})"
+          + (f" ({'; '.join(part['partial_success_why'])}) "
+             f"partial_only_empty_hand_hit="
+             f"{part.get(world_counts.EMPTY_HAND_FIELD)}"
              if part.get('partial_success') else ""))
     return out_row
 
@@ -804,6 +806,9 @@ PRIMARY_COLUMNS = [
     # (empty where a success's counts are not known), and what happened
     # (the words joined by "; ").
     "partial_success", "partial_success_why",
+    # True where a partial success came only from the empty arm running
+    # into bodies; empty where not partial or not known.
+    "partial_only_empty_hand_hit",
     "plan_count", "total_planning_time_s", "wall_clock_s",
 ]
 

@@ -211,7 +211,8 @@ def build_row(seed, rep, order, rc, timed_out, wall_s, final, spans, hashseed):
     # a kinematic carry cannot drop (0), their execution reports no collision (None): a success is
     # "not known", a failure False; an episode that does not count has no verdict at all
     row.update(world_counts.partial_fields(row['success'], 0, None) if row['success'] is not None
-               else {'partial_success': None, 'partial_success_why': []})
+               else {'partial_success': None, 'partial_success_why': [],
+                     world_counts.EMPTY_HAND_FIELD: None})
     return row
 
 

@@ -51,7 +51,9 @@ COUNTS MODE (TB-22, tracks rule 18: drops and collisions in every record)
 
   ``counts_only=True`` arms the same observer without the recording: no
   frames, heartbeats, summaries, notes or log lines, and no stream files.
-  It keeps two run-level counts, which the recorder keeps as well:
+  It is armed in every run, under the GUI as well since 2026-12-01
+  (--world-counts auto).  It keeps two run-level counts, which the
+  recorder keeps as well:
 
   * DROPS.  A body counts as carried once both finger pads hold it and it
     touches nothing but the robot (CARRIED_CHECKS checks in a row).  A
@@ -224,7 +226,7 @@ class WorldTelemetry:
         self._grip = {}                     # body -> its grip state (_drop_check)
         self._drops = []                    # counted drops, in order
         self._disturbed = {}                # (phase index, body) -> event
-        self._touched = {}                  # body -> (its position, by what) at the first touch this action
+        self._touched = {}                  # body -> (its position, by what, the hand's load) at the first touch this action
         self._gripped = set()               # bodies the gripper held this action
         self._knocked = set()               # bodies counted as knocked this action
         self._robot_touch = {}              # this step: body -> robot links on it
@@ -689,9 +691,15 @@ class WorldTelemetry:
                 other, link = c[1], c[4]
             if other != self.robot_id and other in self.body_names:
                 touching.setdefault(other, set()).add(link)
+        # What the hand holds at this step, for the 'hand' of a first touch
+        # (2026-12-01): the bodies in its grip, and any body both pads
+        # touch now (a grip the next check would start, or a load between
+        # the pads while a place releases it).
+        fingers = set(self.finger_joints)
+        pads = {b for b, links in touching.items() if links >= fingers}
         for bid, links in touching.items():
             if bid not in self._touched:
-                self._touch(bid, f"arm link {min(links)}")
+                self._touch(bid, f"arm link {min(links)}", pads)
         for bid in self._grip:
             partners = self._load_partners[bid] = self._partners(bid)
             for other in partners:
@@ -699,14 +707,20 @@ class WorldTelemetry:
                     self._touch(other,
                                 f"held {self.body_names.get(bid, bid)}")
 
-    def _touch(self, bid, by: str):
-        """Note a body's first touch of this action: where it was, by what."""
+    def _touch(self, bid, by: str, pads=()):
+        """Note a body's first touch of this action: where it was, by what,
+        and what the hand held then ('hand': the names of the bodies in its
+        grip and of those both pads touched at that step, the touched body
+        itself aside; empty for an empty hand).  An "arm link" touch with an
+        empty hand is the arm itself running into the body."""
         if (bid in self._touched or bid == self.robot_id
                 or bid not in self.body_names):
             return
         pos = self._position(bid)
         if pos is not None:
-            self._touched[bid] = (pos, by)
+            hand = sorted(str(self.body_names.get(b, b))
+                          for b in (set(self._grip) | set(pads)) - {bid})
+            self._touched[bid] = (pos, by, hand)
 
     def _position(self, bid):
         """A body's position now, or None when it cannot be read: the one
@@ -758,14 +772,15 @@ class WorldTelemetry:
                     self._touch(other,
                                 f"knocked {self.body_names.get(bid, bid)}")
         counted = False
-        for bid, (start, by) in self._touched.items():
+        for bid, (start, by, hand) in self._touched.items():
             if bid in self._gripped:
                 continue
             pos = self._position(bid)
             if pos is None:
                 continue
             moved_mm = math.dist(pos, start) * 1000.0
-            if moved_mm > DISTURB_MM and self._count_collision(bid, moved_mm, by):
+            if (moved_mm > DISTURB_MM
+                    and self._count_collision(bid, moved_mm, by, hand)):
                 counted = True
         return counted
 
@@ -847,9 +862,11 @@ class WorldTelemetry:
             self._event('DROP', f"{name} {how} (drop {len(self._drops)} of "
                                 f"this run)")
 
-    def _count_collision(self, bid, moved_mm: float, by: str) -> bool:
+    def _count_collision(self, bid, moved_mm: float, by: str,
+                         hand=()) -> bool:
         """Count the body as knocked in this action, once; later checks
-        keep the largest displacement.  Returns True when it was new."""
+        keep the largest displacement.  Returns True when it was new.
+        hand: what the hand held at the first touch (see _touch)."""
         key = (self._phase_index, bid)
         seen = self._disturbed.get(key)
         if seen is not None:
@@ -859,7 +876,8 @@ class WorldTelemetry:
         name = self.body_names.get(bid, str(bid))
         self._disturbed[key] = {'object': name, 'phase': self._phase,
                                 't': round(self.sim_time, 3),
-                                'moved_mm': round(moved_mm, 1), 'by': by}
+                                'moved_mm': round(moved_mm, 1), 'by': by,
+                                'hand': list(hand)}
         self._knocked.add(bid)
         self._save_counts()
         if not self.counts_only:
@@ -1112,9 +1130,10 @@ class WorldTelemetry:
 
 # ---------------------------------------------------------------------------
 # Module-level singleton.  Every stepSimulation site calls ``tick()``; it is
-# a no-op (one attribute test) whenever nothing is armed: GUI runs by
-# default, and any run with both --no-telemetry and --world-counts off.  A
-# headless run under --no-telemetry alone has the counts mode armed (TB-22).
+# a no-op (one attribute test) whenever nothing is armed: a run with
+# --world-counts off and the recorder off.  A run under --no-telemetry alone,
+# headless or under the GUI (since 2026-12-01), has the counts mode armed
+# (TB-22).
 # ---------------------------------------------------------------------------
 
 _ACTIVE: WorldTelemetry | None = None

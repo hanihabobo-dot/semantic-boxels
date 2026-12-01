@@ -1144,7 +1144,8 @@ def partial_of(row, success):
     rec = row.get('rec') if isinstance(row.get('rec'), dict) else {}
     return {**row, 'success': bool(success),
             **se.world_counts.partial_fields(success, row.get('drops'), row.get('collisions'),
-                                             rec.get('collision_events'), row.get('partial_success_why'))}
+                                             rec.get('collision_events'), row.get('partial_success_why'),
+                                             row.get(se.world_counts.EMPTY_HAND_FIELD))}
 
 
 def _count_cells(cnt, field, detector):

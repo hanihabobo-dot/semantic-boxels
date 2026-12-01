@@ -1028,12 +1028,12 @@ def arm_observers(st, env):
     elif world_counts.wanted(getattr(args, 'world_counts', 'auto'), st.opts.gui):
         # TB-22 (tracks rule 18): drops and collisions in every episode
         # record.  With the recorder off (every eval passes --no-telemetry,
-        # and so does the bridge) a headless run arms the observer's counts
-        # mode instead: the two counts and nothing else, no frame, no
-        # heartbeat, no stream file.  It is the same write-only observer:
-        # the counts go into the run's summary and nothing reads them
-        # before.  --world-counts off leaves it out (for measuring its own
-        # cost), on arms it under the GUI too.
+        # and so does the bridge) a run arms the observer's counts mode
+        # instead: the two counts and nothing else, no frame, no heartbeat,
+        # no stream file.  It is the same write-only observer: the counts
+        # go into the run's summary and nothing reads them before.
+        # --world-counts off leaves it out (for measuring its own cost);
+        # auto and on arm it under the GUI as well (2026-12-01).
         _rm = robot_model()
         telemetry.enable(
             env.client_id, st.setup.robot_id, st.setup.body_id_to_name,

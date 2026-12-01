@@ -116,6 +116,84 @@ def test_the_two_fields_are_in_every_builder():
         assert set(wc.PARTIAL_FIELDS) <= set(f)
 
 
+# ----- partial_only_empty_hand_hit (Hani, 2026-12-01) ----------------------
+
+EMPTY_HIT = {**ARM_HIT, 'hand': []}
+LOADED_HIT = {**ARM_HIT, 'object': 'cup', 'hand': ['blue_object']}
+EMPTY_CHAIN = {**CHAIN, 'hand': []}
+
+
+def _empty(f):
+    return f[wc.EMPTY_HAND_FIELD]
+
+
+def test_empty_hand_hits_only():
+    assert _empty(_fields(True, [], [EMPTY_HIT])) is True
+    # what the empty arm's hit knocked on follows it
+    assert _empty(_fields(True, [], [EMPTY_HIT, EMPTY_CHAIN])) is True
+    f = _fields(True, [], [EMPTY_HIT, EMPTY_HIT])
+    assert f['partial_success_why'] == ['arm hit an object'] and _empty(f) is True
+
+
+def test_any_other_reason_is_false():
+    assert _empty(_fields(True, [DROP], [EMPTY_HIT])) is False
+    assert _empty(_fields(True, [DROP])) is False
+    assert _empty(_fields(True, [], [EMPTY_HIT, LOAD_HIT])) is False
+    # an arm link hit with a load in the hand is no empty-hand hit
+    f = _fields(True, [], [LOADED_HIT])
+    assert f['partial_success_why'] == ['arm hit an object'] and _empty(f) is False
+
+
+def test_not_partial_is_none_and_unrecorded_is_not_known():
+    for f in (_fields(True), _fields(False, [], [EMPTY_HIT]), wc.not_detected(True)):
+        assert _empty(f) is None
+    # an arm hit recorded before telemetry noted the hand
+    assert _empty(_fields(True, [], [ARM_HIT])) is None
+    assert _empty(_fields(True, [], [EMPTY_HIT, ARM_HIT])) is None
+    # a monitor event and a chain with no root say nothing of the hand
+    mon = wc.episode_fields(True, {'drops': [], 'collisions': [EMPTY_HIT]},
+                            integrity_events=[{'kind': 'knocked_off_table',
+                                               'object': 'blue_object'}])
+    assert _empty(mon) is None
+    assert _empty(_fields(True, [], [EMPTY_CHAIN])) is None
+
+
+def test_the_field_survives_a_flat_row_and_another_verdict():
+    rec = _fields(True, [], [EMPTY_HIT])
+    row = wc.of_record(rec, True)
+    assert _empty(row) is True
+    flat = {k: row[k] for k in wc.FIELDS + wc.PARTIAL_FIELDS}
+    assert _empty(wc.of_record(flat, True)) is True
+    assert _empty(wc.of_record(flat, False)) is None
+    assert _empty(wc.with_success(rec, False)) is None
+    # a row from before the field: from its events, else not known
+    old = {'success': True, **{k: v for k, v in rec.items() if k != wc.EMPTY_HAND_FIELD}}
+    assert _empty(wc.with_partial(old)) is True
+    assert _empty(wc.with_partial({'success': True, 'drops': 0, 'collisions': 1,
+                                   'partial_success_why': ['arm hit an object']})) is None
+
+
+def test_the_count_line_says_how_many_only_from_empty_hand_hits():
+    rows = [{'seed': 1, 'success': True, **_fields(True, [], [EMPTY_HIT])},
+            {'seed': 2, 'success': True, **_fields(True, [], [LOADED_HIT])},
+            {'seed': 3, 'success': True, **_fields(True, [], [EMPTY_HIT, EMPTY_CHAIN])},
+            {'seed': 4, 'success': True, **_fields(True)}]
+    assert wc.partial_line(rows) == (
+        'partial success 3 of 4: 1 (arm hit an object), 2 (arm hit an object), '
+        '3 (arm hit an object; object knocked); of which 2 only from empty-hand '
+        'arm hits: 1, 3')
+
+
+def test_wumpus_empty_hand_is_false_or_not_known():
+    class Env:
+        drops, collisions = 0, 1
+        incidents = [{'kind': 'collision', 'how': 'the arm touched it'}]
+    assert _empty(inc.record(Env(), True)) is None
+    Env.incidents = [{'kind': 'collision', 'how': 'the chassis entered its box'}]
+    assert _empty(inc.record(Env(), True)) is False
+    assert _empty(inc.fields(True, 1, 0)) is False
+
+
 # ----- another success verdict, and old records ---------------------------
 
 def test_another_success_verdict_recomputes_partial_success():
@@ -185,11 +263,14 @@ def test_the_count_line_names_the_partial_seeds():
             {'seed': 7, 'success': True, 'drops': 0, 'collisions': 1},   # old
             {'seed': 8, 'success': True, **wc.kinematic_arm_fields(True)}]
     assert wc.partial_line(rows) == (
-        'partial success 2 of 5: 3 (held object dropped), 7 (object knocked) '
-        '(1 success(es) not known: drops or collisions not detected)')
+        'partial success 2 of 5: 3 (held object dropped), 7 (object knocked); '
+        'of which 0 only from empty-hand arm hits (1 not known: whether the '
+        'hand was empty was not recorded) (1 success(es) not known: drops or '
+        'collisions not detected)')
     assert wc.partial_line([]) == 'partial success 0 of 0'
-    assert wc.partial_line(rows[:1], label=lambda r: f"s{r['seed']}") == \
-        'partial success 1 of 1: s3 (held object dropped)'
+    assert wc.partial_line(rows[:1], label=lambda r: f"s{r['seed']}") == (
+        'partial success 1 of 1: s3 (held object dropped); of which 0 only '
+        'from empty-hand arm hits')
 
 
 def test_the_count_line_follows_the_summarys_own_success():
@@ -239,8 +320,9 @@ def test_wumpus_old_records_and_the_count_line():
     got = [inc.with_partial(r)['partial_success'] for r in old]
     assert got == [True, False, False, None]
     assert inc.count_line(old, lambda r: 'h%03d' % r['block']) == (
-        'partial success 1 of 4: h001 (arm hit an object) '
-        '(1 success(es) not known: drops or collisions not detected)')
+        'partial success 1 of 4: h001 (arm hit an object); of which 0 only from '
+        'empty-hand arm hits (1 not known: whether the hand was empty was not '
+        'recorded) (1 success(es) not known: drops or collisions not detected)')
     assert inc.line(old[0]).endswith('partial success yes (arm hit an object)')
 
 
@@ -301,7 +383,7 @@ def test_bridge_campaign_lines_per_arm_and_the_planner_arm_is_not_known():
              **wc.kinematic_arm_fields(False)}]
     assert bc.partial_lines(recs) == [
         'O rep 1: success 2 of 2, clean success 1 of 2, partial success 1 of 2: '
-        '0 (held object dropped)',
+        '0 (held object dropped); of which 0 only from empty-hand arm hits',
         'T rep 1: success 1 of 2, clean success 0 of 2, partial success 0 of 2 '
         '(1 success(es) not known: drops or collisions not detected)']
 

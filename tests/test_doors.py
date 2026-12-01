@@ -106,6 +106,18 @@ def test_the_runner_plans_for_real_with_the_checkout_on_pythonpath(tmp_path):
     assert proc.returncode == 0, proc.stderr[-2000:]
     (row,) = [json.loads(ln) for ln in (out / 'results.jsonl').read_text().splitlines()]
     assert row['outcome'] == 'success' and row['blocked'] == 0, row
+    # rule 18 and partial success (2026-12-01): nothing can drop or collide in a grid world
+    assert (row['drops'], row['collisions'], row['clean_success'], row['partial_success'],
+            row['partial_success_why'], row['partial_only_empty_hand_hit']) == (0, 0, True, False, [], None)
+    assert row['drop_detector'] == row['collision_detector'] == \
+        'cannot happen (grid world, no arm physics)'
+
+
+def test_a_doors_failure_is_neither_clean_nor_partial():
+    from doors import run_doors
+    f = run_doors.rule18_fields(False)
+    assert (f['clean_success'], f['partial_success'], f['partial_only_empty_hand_hit']) == \
+        (False, False, None)
 
 
 def test_the_controller_cannot_read_the_hidden_state(files):

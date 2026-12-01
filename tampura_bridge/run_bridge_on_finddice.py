@@ -210,7 +210,7 @@ def main():
     # off unless asked; passed through like the switches.
     ap.add_argument('--save-screenshots', choices=('off', 'on'), default='off')
     # TB-22 (tracks rule 18): the drop and collision counts of the episode's
-    # record (run_logger's --world-counts: auto is on in a headless run),
+    # record (run_logger's --world-counts: auto is on, under the GUI too),
     # passed through like the switches; off is the arm that measures their
     # cost.
     ap.add_argument('--world-counts', choices=('auto', 'on', 'off'), default='auto')
@@ -425,7 +425,8 @@ def main():
         print(f"seed {a.global_seed}: drops {cfg.out.get('drops')}, collisions "
               f"{cfg.out.get('collisions')}, clean success {cfg.out.get('clean_success')}, "
               f"partial success {cfg.out.get('partial_success')}"
-              + (f" ({'; '.join(cfg.out.get('partial_success_why') or [])})"
+              + (f" ({'; '.join(cfg.out.get('partial_success_why') or [])}), only from "
+                 f"empty-hand arm hits {cfg.out.get(world_counts.EMPTY_HAND_FIELD)}"
                  if cfg.out.get('partial_success') else ''))
     return 0 if cfg.out['outcome']['success'] else 1
 

@@ -688,9 +688,10 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     accepted = {f'/switches/{k}: only in replay' for k in ACCEPTED_OFF_ENTRIES['bridge_episode.json']}
     beside = ACCEPTED_OFF_ENTRIES['bridge_record']
     accepted |= {f'/{k}: only in replay' for k in beside}
-    # partial success (2026-12-01): two record fields the live episodes were
+    # partial success (2026-12-01): three record fields the live episodes were
     # written before; a replay carries them, derived from its own counts
-    partial = {f'/{k}: only in replay' for k in ('partial_success', 'partial_success_why')}
+    partial = {f'/{k}: only in replay' for k in ('partial_success', 'partial_success_why',
+                                                   'partial_only_empty_hand_hit')}
     accepted |= partial
     extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', []) if p not in accepted]
     assert not extra, f'{pin_id}: bridge_episode.json differs by more than the accepted entries: {extra}'
