@@ -20,6 +20,7 @@
 #                              console, the camera's three pictures; gui_page.py);  -LoosePage   no split, the page its own window
 #   run boxels -Scene stack -Goal stack -Occluders 0
 #   run boxels -Squeeze 1      a pick squeeze in mm
+#   run boxels -Tilt 30        the arm camera's start view 30 degrees below the horizon (-10 to 90; without it TAMPURA's home)
 #   run boxels                 every run of our table, any -Scene, -Goal holding or stack: the paper's setup, the look from a
 #                              boxel, the arm camera, interior regions on, the targets hidden from the arm
 #                              camera's start view (--hide-from arm), so that the robot has to search
@@ -72,6 +73,7 @@ param(
     [ValidateSet('', 'off', 'boxel', 'centred', 'on')][string]$Look = '',
     [ValidateSet('', 'fixed', 'arm')][string]$Eye = '',
     [double]$Squeeze = 0,
+    [string]$Tilt = '',
     [switch]$Screenshots,
     [string[]]$Draw = @(),
     [switch]$NoPage,
@@ -94,7 +96,7 @@ $PY = '/root/armO-venvA/bin/python'
 $PROCS = "tr -d '\r' < $S/tools/run_procs.sh | bash -s --"
 
 if ($What -in 'help', '-h', '--help', '/?', '?') {
-    Get-Content $PSCommandPath | Select-Object -First 52 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath | Select-Object -First 53 | ForEach-Object { $_ -replace '^# ?', '' }
     return
 }
 if ($What -in 'ps', 'status') {
@@ -197,6 +199,19 @@ if ($Eye -eq 'arm' -or ($What -eq 'tampura' -and -not $Eye)) {
     if ($paperTable) { $sw += ' --interior-regions on --hide-from arm' }
 } elseif ($What -eq 'tampura') {
     $sw += ' --eye fixed'
+}
+# -Tilt (Hani, 1 Dec 2026): the start view's tilt in degrees below the horizon, our table only.
+if ($Tilt) {
+    $tiltDeg = 0.0
+    if (-not [double]::TryParse($Tilt, [Globalization.NumberStyles]::Float, [cultureinfo]::InvariantCulture, [ref]$tiltDeg) -or -not ($tiltDeg -ge -10 -and $tiltDeg -le 90)) {
+        Write-Host "run: -Tilt takes degrees below the horizon from -10 to 90, like 30 or 12.5, not '$Tilt'" -ForegroundColor Yellow
+        exit 2
+    }
+    if ($What -ne 'boxels' -or $Eye -ne 'arm') {
+        Write-Host 'run: -Tilt is for run boxels with the arm camera (the bridge keeps TAMPURA''s home)' -ForegroundColor Yellow
+        exit 2
+    }
+    $sw += ' --eye-start-tilt ' + $tiltDeg.ToString([cultureinfo]::InvariantCulture)
 }
 if ($Squeeze -gt 0) {
     $sw += ' --grip-squeeze-mm ' + $Squeeze.ToString([cultureinfo]::InvariantCulture)

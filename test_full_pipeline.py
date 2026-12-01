@@ -3254,6 +3254,11 @@ if __name__ == "__main__":
     #   stack       — N identical cubes, no occluders (audit #30)
     # Argparse + post-parse validation lives in run_logger.py.
     args = parse_pipeline_args()
+    # --eye-start-tilt (Hani, 1 Dec 2026): the start view's tilt in degrees,
+    # turned into the joints --eye-start-joints would give (sensing/start_tilt.py).
+    if getattr(args, 'eye_start_tilt', None) is not None:
+        from sensing import start_tilt
+        start_tilt.apply(args)
 
     # Audit #9: seed every process-global RNG from --seed so two runs
     # with the same seed are bit-identical end-to-end (target choice,
@@ -3383,6 +3388,9 @@ if __name__ == "__main__":
     # (empty: the default start, sensing/arm_eye.py).
     run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
     run_config["eye_start_joints"] = getattr(args, 'eye_start_joints', '')
+    # --eye-start-tilt, only when given (the joints above are its joints).
+    if getattr(args, 'eye_start_tilt', None) is not None:
+        run_config["eye_start_tilt"] = args.eye_start_tilt
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.
