@@ -4,7 +4,7 @@ Hani, 1 Dec 2026: the start view's angle is an open question, so the run
 command takes the exact tilt in degrees.  A tilt is the angle of the arm
 camera's optical axis below the horizon at the start configuration.  The
 start configuration for a tilt is TAMPURA's home joints
-(arm_eye.TAMPURA_HOME_JOINTS, the start today) with three joints turned:
+(arm_eye.TAMPURA_HOME_JOINTS) with three joints turned:
 the wrist bend (joint 6) sets the tilt, the base turn (joint 1) aims the
 camera straight along +x (heading 0), and the hand turn (joint 7) makes the
 image's horizon level (roll 0).  Only the wrist moves the camera: it is

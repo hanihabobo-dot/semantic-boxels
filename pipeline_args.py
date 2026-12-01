@@ -265,13 +265,14 @@ def parse_pipeline_args(argv=None):
         help="Path 9, --eye arm: the start configuration, one angle per arm "
              "joint in radians, comma separated; it becomes q_home.  Empty: "
              "the caller's home joints (find_dice: TAMPURA's DEFAULT_ARM_POS), "
-             "else TAMPURA's home joints (arm_eye.TAMPURA_HOME_JOINTS).")
+             "else our table's start, 30 degrees below the horizon "
+             "(arm_eye.TABLE_START_JOINTS).")
     parser.add_argument(
         '--eye-start-tilt', type=float, default=None,
         help="--eye arm on our table: the start view's tilt, degrees below "
-             "the horizon (-10 to 90).  Without it the start stays TAMPURA's home "
-             "(about 51.5 down, aimed 4 degrees off +x, rolled 1 degree, so -Tilt "
-             "51.5 is not quite it).  The start configuration is TAMPURA's home with the wrist bent to this "
+             "the horizon (-10 to 90).  Without it the start is 30 "
+             "(arm_eye.TABLE_START_JOINTS, Hani 1 Dec 2026).  The start "
+             "configuration is TAMPURA's home with the wrist bent to this "
              "tilt, the camera aimed straight along +x and the horizon level "
              "(sensing/start_tilt.py); it takes the place of --eye-start-joints.")
     # The eye point a scene hides its hidden targets from (world/hide_from.py).

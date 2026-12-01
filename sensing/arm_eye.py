@@ -15,8 +15,10 @@ image taken where the arm stands and judged only on what it holds wholly.
 
   check_mode         the switch's rule: --eye arm needs a look;
   parse_joints       a start configuration from the command line;
-  TAMPURA_HOME_JOINTS  the start configuration (and q_home) when neither the
-                     caller nor the command line gives one: TAMPURA's home;
+  TAMPURA_HOME_JOINTS  TAMPURA's home joints, the bridge's start;
+  TABLE_START_JOINTS the start configuration (and q_home) on our table when
+                     neither the caller nor the command line gives one: a
+                     level first view 30 degrees below the horizon;
   place_arm          scene construction in a world of our own: the arm stands
                      at the start configuration before the first image;
   use_start_view     the env's observation camera becomes the arm camera at
@@ -97,6 +99,25 @@ FOLLOW_FLAG = 'arm_eye_follows'
 TAMPURA_HOME_JOINTS = (-0.0806406098426434, -1.6722951504174777, 0.07069076842695393,
                        -2.7449419709102822, 0.08184716251979611, 1.7516337599063168,
                        0.7849295270972781)
+# The start configuration (and q_home) of --eye arm on our own table when
+# neither the caller nor --eye-start-joints gives one.  Hani, 30 Nov 2026:
+# TAMPURA's home was meant for our runs on their environment only (the
+# bridge, whose caller passes DEFAULT_ARM_POS); on our table the first view
+# is more horizontal, level, and looks across the table.  Hani, 1 Dec 2026,
+# after running it: "30 is fine for now make it standard".  So the start is
+# sensing/start_tilt.py's configuration for a tilt of TABLE_START_TILT_DEG:
+# TAMPURA's home with the wrist bent, the camera 0.34 m above the table top
+# looking straight along +x and 30 degrees below the horizon, the image's
+# horizon level.  Its first image holds about 170 of the window's 256 fine
+# cells and 35 of the 100 inside the arm's reach, TAMPURA's home 41 and 41;
+# on 22 scenes (random pairs, two blocks, hidden from this camera) every
+# scene builds and no hidden target shows a pixel (archive tracks/startpose,
+# out/tilt1).  A literal, so a run never depends on the solver;
+# tests/test_start_tilt.py checks it against start_tilt.tilt_joints(30).
+TABLE_START_TILT_DEG = 30.0
+TABLE_START_JOINTS = (-0.016036848386921796, -1.6722951504174777, 0.07069076842695393,
+                      -2.7449419709102822, 0.08184716251979611, 2.126616291235042,
+                      0.8021501584769666)
 
 
 def _focal_px() -> float:
@@ -119,7 +140,7 @@ def check_mode(eye: str, look_mode: str) -> None:
 def parse_joints(text) -> Optional[List[float]]:
     """A start configuration from the command line: one joint angle per arm
     joint, in radians, separated by commas.  Empty or None: None (the caller
-    takes the caller's home joints, else TAMPURA_HOME_JOINTS)."""
+    takes the caller's home joints, else TABLE_START_JOINTS)."""
     if text is None or not str(text).strip():
         return None
     try:

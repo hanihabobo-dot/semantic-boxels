@@ -254,6 +254,9 @@ def test_the_launcher_refuses_what_cannot_run(args, word):
 THEIR_HOME = [-0.0806406098426434, -1.6722951504174777, 0.07069076842695393,
               -2.7449419709102822, 0.08184716251979611, 1.7516337599063168,
               0.7849295270972781]
+# Our table's level start (arm_eye.TABLE_START_JOINTS), main()'s default under
+# --eye arm when neither the caller nor --eye-start-joints gives joints.
+OUR_START = list(arm_eye.TABLE_START_JOINTS)
 
 
 def _overlap(a_lo, a_hi, b_lo, b_hi):
@@ -261,10 +264,11 @@ def _overlap(a_lo, a_hi, b_lo, b_hi):
     return bool(np.all(np.minimum(a_hi, b_hi) - np.maximum(a_lo, b_lo) > 1e-9))
 
 
-@pytest.mark.parametrize('joints', [START, THEIR_HOME], ids=['rest_poses', 'their_home'])
+@pytest.mark.parametrize('joints', [START, THEIR_HOME, OUR_START],
+                         ids=['rest_poses', 'their_home', 'our_start'])
 def test_the_unseen_regions_after_the_first_scan(env, joints):
     """The env fixture's scene, boxel_env.default_scene (seven blocks at x 0.0
-    to 0.3, none taller than 0.075 m): neither start configuration touches a
+    to 0.3, none taller than 0.075 m): none of the start configurations touches a
     body in it.  Main()'s steps up to free space: the arm at the start
     configuration, the settle, the arm camera, the first scan, the unseen
     regions over the safe window at the planner's prior height."""
@@ -443,20 +447,20 @@ def test_with_the_fixed_camera_main_makes_no_unseen_region_and_the_record_names_
 
 def test_the_arm_cameras_default_start_is_set_under_the_switch_alone():
     """With --eye fixed home_joints stays the caller's (None on the tabletop:
-    q_home REST_POSES); TAMPURA's home joints enter under --eye arm only."""
+    q_home REST_POSES); our table's level start enters under --eye arm only."""
     arm = _under(MAIN, "st.setup.eye == 'arm'")
     (default,) = [a for a in _assigns(MAIN, 'st.setup.home_joints')
-                  if ast.unparse(a.value) == 'list(arm_eye.TAMPURA_HOME_JOINTS)']
+                  if ast.unparse(a.value) == 'list(arm_eye.TABLE_START_JOINTS)']
     assert id(default) in arm
     (start,) = _assigns(MAIN, 'st.setup.eye_start')
     assert id(start) in arm and ast.unparse(start.value) == 'list(st.setup.home_joints)'
 
 
-def test_main_starts_the_arm_camera_at_their_home_joints_and_makes_them_q_home(
+def test_main_starts_the_arm_camera_at_our_table_start_and_makes_it_q_home(
         tmp_path, monkeypatch):
     """--eye arm with no caller joints and no --eye-start-joints (run boxels
     -Look boxel -Eye arm, tools/eye_render_audit.py): main() puts the arm at
-    TAMPURA's home joints before the settle, the first image's camera is the
+    our table's level start before the settle, the first image's camera is the
     wrist there, and q_home gets the same joints, so the planner's first
     current_config (planner.home_config) is where the arm stands.  main()
     returns before planning (stop_before_planning): no episode.  The target
@@ -495,7 +499,7 @@ def test_main_starts_the_arm_camera_at_their_home_joints_and_makes_them_q_home(
         ['--no-gui', '--look', 'boxel', '--eye', 'arm', '--log-level', 'quiet']),
         raising=False)
     logger = run_logger.RunLogger(verbosity='quiet', log_dir=str(tmp_path / 'logs'))
-    env = BoxelTestEnv(gui=False)          # default_scene: their home touches no body
+    env = BoxelTestEnv(gui=False)          # default_scene: our start touches no body
     try:
         out = tfp.main(gui=False, run_logger=logger, goal_kind='holding',
                        draw_boxel_overlays=False, env=env,
@@ -508,7 +512,7 @@ def test_main_starts_the_arm_camera_at_their_home_joints_and_makes_them_q_home(
         logger.close()
         env.close()                        # idempotent; main() closed it already
     assert out is None
-    assert placed == [THEIR_HOME]
-    assert np.allclose(seen['joints'], THEIR_HOME, rtol=0, atol=2e-3)   # held through the settle
+    assert placed == [OUR_START]
+    assert np.allclose(seen['joints'], OUR_START, rtol=0, atol=2e-3)   # held through the settle
     assert np.allclose(seen['camera'], seen['wrist'], rtol=0, atol=1e-9)  # the first image's camera
-    assert homes == [THEIR_HOME]           # q_home, the planner's first current_config
+    assert homes == [OUR_START]            # q_home, the planner's first current_config

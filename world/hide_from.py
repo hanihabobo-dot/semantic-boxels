@@ -37,12 +37,12 @@ def start_joints(scene_config) -> List[float]:
     """The arm's start configuration the ``arm`` family hides from: the
     scene's own (``SceneConfig.hide_from_joints``, what ``--eye-start-joints``
     gave), else the start configuration of ``--eye arm``
-    (``arm_eye.TAMPURA_HOME_JOINTS``)."""
+    (``arm_eye.TABLE_START_JOINTS``)."""
     joints = getattr(scene_config, 'hide_from_joints', None)
     if joints is not None:
         return [float(q) for q in joints]
     from sensing import arm_eye   # here, not at the top: arm_eye imports world
-    return [float(q) for q in arm_eye.TAMPURA_HOME_JOINTS]
+    return [float(q) for q in arm_eye.TABLE_START_JOINTS]
 
 
 def arm_start_pose(robot_id: int, physics_client: int,

@@ -631,8 +631,8 @@ def modes_from_args(st):
         raise ValueError(f"--look {st.setup.look_mode} needs --m8 on")
     # Path 9, the arm camera only (arm_eye): --eye arm needs a look, and its
     # start configuration is q_home: --eye-start-joints, else the caller's
-    # home joints (find_dice: DEFAULT_ARM_POS), else TAMPURA's home joints
-    # (arm_eye.TAMPURA_HOME_JOINTS, Hani's Q2 answer).  q_home stays the
+    # home joints (find_dice: DEFAULT_ARM_POS), else our table's level start
+    # (arm_eye.TABLE_START_JOINTS, 30 degrees down; Hani 1 Dec).  q_home stays the
     # place the arm starts from and returns to: the planner's first
     # current_config is home_config, and with M8 q_home is a view config, so
     # a move there gives back the run's first view.  With --eye fixed none
@@ -648,7 +648,7 @@ def modes_from_args(st):
         if _start is not None:
             st.setup.home_joints = _start
         elif st.setup.home_joints is None:
-            st.setup.home_joints = list(arm_eye.TAMPURA_HOME_JOINTS)
+            st.setup.home_joints = list(arm_eye.TABLE_START_JOINTS)
         st.setup.eye_start = list(st.setup.home_joints)
     # Part A of PLAN_BLOCKED_PICK.md: --pick-blockers on loads the boxel look's
     # domain with the pick-blocker delta (look_domain.PICKBLOCK_FILE).
@@ -3084,7 +3084,7 @@ def main(gui=True, run_logger=None, scene_config=None,
     D7 (i) to (vii), all off by default:
       home_joints       the joints of the home configuration q_home
                         (None: REST_POSES; with --eye arm, None: the start
-                        configuration, arm_eye.TAMPURA_HOME_JOINTS unless
+                        configuration, arm_eye.TABLE_START_JOINTS unless
                         --eye-start-joints gives one).
       goal_at_home      the goal becomes (and (holding T) (at_config
                         q_home)): q_home gets its init facts, every move

@@ -20,7 +20,7 @@
 #                              console, the camera's three pictures; gui_page.py);  -LoosePage   no split, the page its own window
 #   run boxels -Scene stack -Goal stack -Occluders 0
 #   run boxels -Squeeze 1      a pick squeeze in mm
-#   run boxels -Tilt 30        the arm camera's start view 30 degrees below the horizon (-10 to 90; without it TAMPURA's home)
+#   run boxels -Tilt 30        the arm camera's start view 30 degrees below the horizon (-10 to 90; without it 30)
 #   run boxels                 every run of our table, any -Scene, -Goal holding or stack: the paper's setup, the look from a
 #                              boxel, the arm camera, interior regions on, the targets hidden from the arm
 #                              camera's start view (--hide-from arm), so that the robot has to search

@@ -69,3 +69,11 @@ def test_the_flag_needs_the_arm_camera_and_no_joints():
     with pytest.raises(SystemExit, match='pass one'):
         start_tilt.apply(argparse.Namespace(eye='arm', eye_start_joints='0,0,0,-1,0,1,0',
                                             eye_start_tilt=30.0))
+
+
+def test_our_table_start_is_the_solvers_thirty_degrees():
+    """arm_eye.TABLE_START_JOINTS, the literal the runs use, is the solver's
+    start for TABLE_START_TILT_DEG (Hani, 1 Dec 2026: 30 degrees)."""
+    assert arm_eye.TABLE_START_TILT_DEG == 30.0
+    q = start_tilt.tilt_joints(arm_eye.TABLE_START_TILT_DEG)
+    assert np.allclose(q, arm_eye.TABLE_START_JOINTS, rtol=0, atol=1e-6)

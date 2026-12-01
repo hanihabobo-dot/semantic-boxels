@@ -46,15 +46,15 @@ from world.boxel_env import BoxelTestEnv  # noqa: E402
 from test_eye_switch import BASE_CAMERA, START as REST, THEIR_HOME  # noqa: E402
 
 # main()'s start configuration with --eye arm when no joints are given
-# (arm_eye.TAMPURA_HOME_JOINTS, TAMPURA's home joints; test_eye_switch's
-# test_main_starts_the_arm_camera_at_their_home_joints_and_makes_them_q_home
+# (arm_eye.TABLE_START_JOINTS, our table's level start; test_eye_switch's
+# test_main_starts_the_arm_camera_at_our_table_start_and_makes_it_q_home
 # shows main takes it).  REST (REST_POSES) stays where a test wants a pose
 # other than the start.
-START = list(arm_eye.TAMPURA_HOME_JOINTS)
+START = list(arm_eye.TABLE_START_JOINTS)
 # A target name no body carries, so every body registered here casts shadows.
 NO_TARGET = 'no_target'
 # Turns (rad) of the arm's first joint tried in order for a configuration away
-# from the start one (START, TAMPURA's home joints): the first that touches no
+# from the start one (START, our table's level start): the first that touches no
 # body and that the test accepts is taken.
 TURNS = (0.6, -0.6, 0.9, -0.9, 0.3, -0.3)
 # A synthetic arm camera 1 m above the origin looking straight down (project's
@@ -103,7 +103,7 @@ def _first_scan(env):
 
 def _move_arm(env, accept=lambda: True):
     """Test control: the arm (both clients, arm_eye.place_arm, refused on a
-    touch) at START (main()'s arm-mode start, TAMPURA's home joints) with its
+    touch) at START (main()'s arm-mode start, our table's level start) with its
     first joint turned by the first of TURNS that is free and that
     ``accept`` takes.  Returns the turn."""
     for turn in TURNS:

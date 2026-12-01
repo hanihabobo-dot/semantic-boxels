@@ -6,7 +6,7 @@ written from the code before the switch existed, and for the scenes that show
 targets tests/data/hide_from_fixed_shown_scenes.jsonl, written from the code
 just before the switch existed.  "arm" hides from the wrist
 camera at the arm's start configuration
-(TAMPURA's home) with the same rule: rays from that point to the target's
+(our table's level start, arm_eye.TABLE_START_JOINTS) with the same rule: rays from that point to the target's
 eight corners are all stopped by a block.  In that family the target's box
 also keeps the generator's 5 mm from every block's box (the centre-distance
 clearance is only exact along a box axis, and from the arm's point the blocks
@@ -50,9 +50,11 @@ SHOWN_TABLE = Path(__file__).resolve().parent / 'data' / 'hide_from_fixed_shown_
 ARM_TABLE = Path(__file__).resolve().parent / 'data' / 'hide_from_arm_scenes.jsonl'
 TABLE_SEEDS = list(range(12))
 BACKGROUND = ('plane', 'table', 'robot')
-# TAMPURA's hand camera at its home configuration, in our frame, as measured
-# off screen three times: 0.263 m over the table top.
-ARM_EYE = (-0.2214, 0.0488, 0.5883)
+# The hand camera at our table's start (arm_eye.TABLE_START_JOINTS, 30
+# degrees below the horizon), in our frame, as measured off screen
+# (tracks/startpose/tests/eye.txt): 0.341 m over the table top.  At TAMPURA's
+# home it stood at (-0.2214, 0.0488, 0.5883), 0.263 m over the table top.
+ARM_EYE = (-0.2202, 0.0596, 0.6656)
 EPS = 1e-3            # the generator's corner shrink
 
 
@@ -190,21 +192,21 @@ def test_switch_off_every_scene_is_what_it_was():
     assert not differ, f"positions or body poses that differ from the table: {differ}"
 
 
-def test_the_arm_point_is_tampuras_hand_camera_at_its_home():
+def test_the_arm_point_is_the_hand_camera_at_our_table_start():
     cfg, env, err = build(3)
     assert env is not None, err
     try:
         rid, cid = env.plan_robot_id, env.plan_client_id
         arm = robot_utils.robot_model().arm_joints
         joints = hide_from.start_joints(env.scene_config)
-        # with no joints given the start configuration is TAMPURA's home
-        assert joints == [float(q) for q in arm_eye.TAMPURA_HOME_JOINTS]
+        # with no joints given the start configuration is our table's level start
+        assert joints == [float(q) for q in arm_eye.TABLE_START_JOINTS]
         before = [p.getJointState(rid, j, physicsClientId=cid)[0] for j in arm]
         eye = hide_from.arm_start_eye(rid, cid, joints)
         after = [p.getJointState(rid, j, physicsClientId=cid)[0] for j in arm]
         assert before == after                    # the twin is left as it was
         assert np.allclose(eye, ARM_EYE, atol=1e-4), eye
-        assert abs((eye[2] - env.table_surface_height) - 0.2633) < 1e-3
+        assert abs((eye[2] - env.table_surface_height) - 0.3406) < 1e-3
         env.scene_config.hide_from = 'arm'
         assert np.array_equal(hide_from.viewpoint(env), eye)   # the same read again
     finally:
