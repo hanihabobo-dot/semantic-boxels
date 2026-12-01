@@ -100,10 +100,10 @@ def _bridge_gates():
 # ----- 1. the switch -----------------------------------------------------------
 
 def test_the_switch_is_off_by_default_without_the_boxel_look():
-    assert pipeline_args.parse_pipeline_args(['--no-gui']).pick_blockers == 'off'
-    for look in ('off', 'centred'):
-        assert pipeline_args.parse_pipeline_args(
-            ['--no-gui', '--look', look]).pick_blockers == 'off'
+    ""The look from a boxel is the default look, so a plain start has the
+    switch on; the reference look (centred) has it off.""
+    assert pipeline_args.parse_pipeline_args(['--no-gui']).pick_blockers == 'on'
+    assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', 'centred']).pick_blockers == 'off'
 
 
 @pytest.mark.parametrize('look', ['boxel', 'on'])
@@ -120,7 +120,7 @@ def test_on_takes_the_boxel_look(look):
     assert args.pick_blockers == 'on'
 
 
-@pytest.mark.parametrize('look', ['off', 'centred'])
+@pytest.mark.parametrize('look', ['centred'])
 def test_on_without_the_boxel_look_is_refused_with_a_sentence(look, capsys):
     with pytest.raises(SystemExit):
         pipeline_args.parse_pipeline_args(['--no-gui', '--look', look, '--pick-blockers', 'on'])

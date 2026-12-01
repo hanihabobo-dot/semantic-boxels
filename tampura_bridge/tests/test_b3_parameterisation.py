@@ -40,12 +40,12 @@ PAPERS_SETUP = ['--m8', 'on', '--look', 'boxel', '--eye', 'arm',
                 '--interior-regions', 'on', '--hide-from', 'arm']
 
 
-def pipeline_args():
+def pipeline_args(extra=()):
     """The pipeline's arguments of these tests: B3's random-pairs seed, the
     holding goal and the paper's setup."""
     return parse_pipeline_args(['--no-gui', '--scene', 'random-pairs',
                                 '--seed', str(SEED), '--goal', 'holding',
-                                '--log-level', 'quiet'] + PAPERS_SETUP)
+                                '--log-level', 'quiet'] + PAPERS_SETUP + list(extra))
 
 
 # ----- (a) the robot model by name ---------------------------------------

@@ -90,8 +90,9 @@ def test_gated_goal_at_home_episode(world, tmp_path, monkeypatch):
 
     t_plain = _time_collision_checks(env)
     # The first move to q_home is the post-pick one (B3's _run_main says why
-    # under the look).
-    tfp.args = pipeline_args()
+    # under the look).  The gates load the bridge's look domain, and the
+    # blocked pick stays off on the bridge (its domain is another file).
+    tfp.args = pipeline_args(['--pick-blockers', 'off'])
     logger = RunLogger(verbosity='quiet', log_dir=str(tmp_path / 'logs'))
 
     def has_object_boxel(body):
