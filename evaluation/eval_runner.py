@@ -721,9 +721,14 @@ def run_cell(
 
     out_row = {**cell, **summary}
     ok = "OK" if summary.get("success") else "FAIL"
+    part = world_counts.with_partial(summary)
     print(f"[runner] {tag}: {ok} "
           f"plan_count={summary.get('plan_count')} "
-          f"plan_time_s={summary.get('total_planning_time_s')}")
+          f"plan_time_s={summary.get('total_planning_time_s')} "
+          f"clean_success={summary.get('clean_success')} "
+          f"partial_success={part.get('partial_success')}"
+          + (f" ({'; '.join(part['partial_success_why'])})"
+             if part.get('partial_success') else ""))
     return out_row
 
 
@@ -753,7 +758,9 @@ def run_cell_counted(
     runs_before = _run_dir_names()
     row = run_cell(cell, sweep_dir, timeout_s, extra_args, skip_existing)
     if "drops" in row:
-        return row
+        # a resumed row from before partial success (2026-12-01) gets the
+        # two fields derived from its own counts and events
+        return world_counts.with_partial(row)
     reason = str(row.get("exit_reason"))
     if reason == "preflight_rejected":
         fields = world_counts.not_detected(
@@ -793,6 +800,10 @@ PRIMARY_COLUMNS = [
     # TB-22 (tracks rule 18): success with no drop and no collision, and
     # the two counts (empty where nothing could see the event).
     "clean_success", "drops", "collisions",
+    # 2026-12-01: the goal achieved with at least one drop or collision
+    # (empty where a success's counts are not known), and what happened
+    # (the words joined by "; ").
+    "partial_success", "partial_success_why",
     "plan_count", "total_planning_time_s", "wall_clock_s",
 ]
 
@@ -902,6 +913,8 @@ def aggregate(sweep_dir: Path) -> Path:
                 data.update(world_counts.not_detected(
                     bool(data.get("success")),
                     why="the record has no counts"))
+            # a record from before partial success: derived, never absent
+            data = world_counts.with_partial(data)
             rows.append(data)
 
     extra_keys = sorted({k for r in rows for k in r.keys()}
@@ -915,7 +928,9 @@ def aggregate(sweep_dir: Path) -> Path:
         writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
         writer.writeheader()
         for r in rows:
-            writer.writerow(r)
+            # the words as one cell; the jsonl keeps the list
+            writer.writerow({**r, "partial_success_why": "; ".join(
+                r.get("partial_success_why") or [])})
 
     with jsonl_path.open("w", encoding="utf-8") as f:
         for r in rows:
@@ -925,7 +940,19 @@ def aggregate(sweep_dir: Path) -> Path:
           f"{n_relabelled} relabelled, {n_own} kept as their own runs "
           f"with a run_config unlike their cell)")
     print(f"[aggregate] wrote {jsonl_path}")
+    n = len(rows)
+    print(f"[aggregate] success {sum(bool(r.get('success')) for r in rows)} "
+          f"of {n}, clean success "
+          f"{sum(r.get('clean_success') is True for r in rows)} of {n}, "
+          + world_counts.partial_line(rows, label=_row_name))
     return csv_path
+
+
+def _row_name(row) -> str:
+    """What names a row in the partial success line: its scene, goal,
+    baseline and seed."""
+    return (f"{row.get('scene')}/{row.get('goal')}/{row.get('baseline')} "
+            f"seed {row.get('seed')}")
 
 
 # ---------------------------------------------------------------------------

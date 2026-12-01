@@ -418,6 +418,10 @@ def main(argv=None):
               f"{row['wall_s']:.1f} s, {incidents.line(row)}", flush=True)
     with open(os.path.join(a.out_dir, f'p{a.size:02d}_summary.json'), 'w') as f:
         json.dump(rows, f, indent=1, default=float)
+    n_ok = sum(r['outcome'] == 'success' for r in rows)
+    print(f"P {a.size}x{a.size}: success {n_ok} of {len(rows)}, clean success "
+          f"{sum(r['clean_success'] is True for r in rows)} of {len(rows)}, "
+          f"{incidents.count_line(rows, lambda r: 'h%03d' % r['block'])}", flush=True)
     return 0 if all(r['outcome'] == 'success' for r in rows) else 1
 
 

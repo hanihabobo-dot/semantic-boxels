@@ -412,6 +412,17 @@ def summary(done, arms, seeds):
                      f"{carries:8} {losses:7} "
                      f"{(losses / carries if carries else float('nan')):10.2f} "
                      f"{sum(r.get('pick_tries', 0) for r in recs):10}")
+    # Partial success (2026-12-01; world_counts.py): the goal achieved with a
+    # drop or a collision, per arm on repetition 0, with the seeds.
+    lines.append('')
+    lines.append('success, clean success (no drop, no collision) and partial success (the goal achieved '
+                 'with a drop or a collision), repetition 0')
+    for x in arms:
+        recs = [first[(x, s)] for s in seeds if (x, s) in first]
+        rows = [{**r, 'success': _ok(r)} for r in recs]
+        lines.append(f"  {x:12} success {sum(_ok(r) for r in recs)} of {len(recs)}, clean success "
+                     f"{sum(r.get('clean_success') is True for r in recs)} of {len(recs)}, "
+                     + world_counts.partial_line(rows))
     finished = [s for s in seeds if all(_finished(first.get((x, s))) for x in arms)]
     lines.append('')
     lines.append(f"medians over the {len(finished)} seeds every arm ran to the ledger's close "

@@ -5,7 +5,8 @@ from wumpus import incidents as inc
 def test_a_success_without_incidents_is_clean():
     f = inc.fields(True, 0, 0)
     assert f == {'drops': 0, 'collisions': 0, 'drop_detector': inc.DROP_DETECTOR,
-                 'collision_detector': inc.COLLISION_DETECTOR, 'clean_success': True}
+                 'collision_detector': inc.COLLISION_DETECTOR, 'clean_success': True,
+                 'partial_success': False, 'partial_success_why': []}
 
 
 def test_a_drop_or_a_collision_makes_a_success_unclean():
@@ -41,7 +42,9 @@ def test_record_reads_the_env_or_says_not_detected():
 
 
 def test_line_prints_success_with_clean_success_beside_it():
-    assert inc.line(inc.fields(True, 0, 0)) == 'drops 0, collisions 0, clean success yes'
-    assert inc.line(inc.fields(True, 0, 1)) == 'drops 0, collisions 1, clean success no'
+    assert inc.line(inc.fields(True, 0, 0)) == ('drops 0, collisions 0, clean success yes, '
+                                                'partial success no')
+    assert inc.line(inc.fields(True, 0, 1)) == ('drops 0, collisions 1, clean success no, '
+                                                'partial success yes (object knocked)')
     assert inc.line(inc.fields(True, None, None)) == ('drops not detected, collisions not detected, '
-                                                      'clean success not known')
+                                                      'clean success not known, partial success not known')

@@ -397,7 +397,9 @@ def episode_t(a, rep, seed, order, scene_map, others, stall_rerun=False):
         rec['note'] += 'rc 139 after the history was written (pybullet teardown); '
     # TB-22 (tracks rule 18): their carry is kinematic, so a drop cannot
     # happen; their find_dice execution reports no collision, so that count
-    # is "not detected" (never a 0 nothing could see).
+    # is "not detected" (never a 0 nothing could see).  So a success of this
+    # arm has partial_success None: not known, since nothing could see a
+    # collision (2026-12-01).
     rec.update(world_counts.kinematic_arm_fields(rec['success']))
     return rec
 
@@ -642,6 +644,26 @@ def print_table(records, reps):
             line += ' ' + ' '.join(cells) + ' ' + ' '.join(times)
         log(line)
     log("(* = censored at the cap; status per P4.6: success, failure, gate_failed, crashed, killed)")
+    for line in partial_lines(latest.values()):
+        log(line)
+
+
+def partial_lines(records):
+    """Per arm and repetition: success, clean success and partial success
+    (the goal achieved with a drop or a collision; world_counts.py) with the
+    seeds that were partial.  Arm T's carry is kinematic and its execution
+    reports no collision, so its successes read "not known"."""
+    groups = {}
+    for r in records:
+        groups.setdefault((r['arm'], r['rep']), []).append(r)
+    lines = []
+    for (arm, rep), rs in sorted(groups.items()):
+        rs = sorted(rs, key=lambda r: r['seed'])
+        n = len(rs)
+        lines.append(f"{arm} rep {rep}: success {sum(bool(r.get('success')) for r in rs)} of {n}, "
+                     f"clean success {sum(r.get('clean_success') is True for r in rs)} of {n}, "
+                     + world_counts.partial_line(rs))
+    return lines
 
 
 def main():

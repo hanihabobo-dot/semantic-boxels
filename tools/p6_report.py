@@ -78,6 +78,11 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import memwatch as mw  # noqa: E402
 import p6_slots as ps  # noqa: E402
+sys.path.append(os.path.dirname(HERE))   # the checkout's root, last on the path
+try:                                     # partial success is built in one place (2026-12-01)
+    from world import world_counts  # noqa: E402
+except ImportError:                      # a snapshot from before the folder move: the module at the root
+    import world_counts  # noqa: E402
 
 CAP_S = 1800
 STALL_OPEN_S = 1.0
@@ -104,6 +109,10 @@ def in_set(status):
     return status in COUNTED or status in CRASHED or (PREFLIGHT_POLICY == 'failure' and status in PREFLIGHT_LIKE)
 # rule 18 (tracks/STATE.md): the fields a run's summary carries since TB-22 (world_counts.FIELDS)
 R18_FIELDS = ('drops', 'collisions', 'drop_detector', 'collision_detector', 'clean_success')
+# partial success (2026-12-01): what its words come from (the summary's own words, or its collision
+# events in a summary from before them).  The verdict is taken in the report under the cell's own
+# success (world_counts.partial_line), never copied from the summary.
+R18_PARTIAL = ('partial_success_why', 'collision_events')
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +290,9 @@ def classify(att, cell, cap=CAP_S):
     out['wall'] = ts.get('wall_clock_s')
     for k in R18_FIELDS:                     # rule 18: the run's own counts (a runner stub carries them too)
         out[k] = ts.get(k)
+    for k in R18_PARTIAL:                    # only what the summary has: an old one gets them derived
+        if k in ts:
+            out[k] = ts[k]
     rc = ts.get('run_config')
     if not isinstance(rc, dict):                                  # a runner stub
         if reason == 'timeout':
@@ -484,6 +496,12 @@ def rule18_lines(res, lines):
             lines.append(f"          {goal:20} {len(g):5d} {k:4d} {cell} {ci:>14} {unknown:7d} "
                          f"{sum(1 for v in drops if v > 0):17d} {int(sum(drops)):5d} "
                          f"{sum(1 for v in colls if v > 0):22d} {int(sum(colls)):10d} {no_count:8d}")
+        # partial success: the goal achieved with a drop or a collision, and which cells
+        for goal in GOALS + ('all',):
+            g = [f for f in built if goal == 'all' or f['goal'] == goal]
+            lines.append(f"          {goal:20} " + world_counts.partial_line(
+                g, label=lambda f: f"{f['goal']} occ{f['difficulty']} seed {f['seed']}" if goal == 'all'
+                else f"occ{f['difficulty']} seed {f['seed']}"))
         for field in ('drop_detector', 'collision_detector'):
             texts = collections.Counter(str(f.get(field) or 'no field in the summary') for f in built)
             for t, n in texts.most_common():
@@ -915,7 +933,8 @@ def write_merged_sweeps(res, out_dir, lines):
             if f is None:
                 continue
             row = dict(f['_ts'] or {})
-
+            if 'drops' in row:               # a summary from before partial success: derived, never absent
+                row = world_counts.with_partial(row)
             rc = row.get('run_config')
             if isinstance(rc, dict):
                 for k, v in rc.items():

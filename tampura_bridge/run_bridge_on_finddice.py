@@ -420,6 +420,13 @@ def main():
         print(f"seed {a.global_seed}: outcome {cfg.out['outcome']['status']}, their "
               f"RolloutHistory rewards[-1] = {history.rewards[-1]}; details in "
               f"{config['save_dir']}")
+        # 2026-12-01: the goal achieved with a drop or a collision
+        # (world_counts.py); None is "not known": nothing watched the run.
+        print(f"seed {a.global_seed}: drops {cfg.out.get('drops')}, collisions "
+              f"{cfg.out.get('collisions')}, clean success {cfg.out.get('clean_success')}, "
+              f"partial success {cfg.out.get('partial_success')}"
+              + (f" ({'; '.join(cfg.out.get('partial_success_why') or [])})"
+                 if cfg.out.get('partial_success') else ''))
     return 0 if cfg.out['outcome']['success'] else 1
 
 

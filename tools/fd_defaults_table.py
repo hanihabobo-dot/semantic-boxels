@@ -45,6 +45,12 @@ import os
 import statistics
 import sys
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.dirname(HERE))   # the checkout's root, last on the path
+try:                                     # partial success is built in one place (2026-12-01)
+    from world import world_counts  # noqa: E402
+except ImportError:                      # a snapshot from before the folder move: the module at the root
+    import world_counts  # noqa: E402
 D4 = 'solver_iters+force_hold+pose_radius_keep+grasp_wrist_home'
 DEF = D4
 DEFTRAP = D4 + '+carry_trapezoid'
@@ -237,6 +243,10 @@ def arm_block(label, arm, rows, keys):
     lines.append(f"  episodes with a collision  {sum(1 for c in colls if c)} of {n}"
                  f" (not detected in {sum(1 for c in colls if c is None)})")
     lines.append(f"  clean success          {_pct(sum(r.get('clean_success') is True for r in rs), n)}")
+    # the goal achieved with a drop or a collision (world_counts.py), and which episodes
+    lines.append('  ' + world_counts.partial_line(
+        [{**r, 'success': is_success(r)} for r in rs],
+        label=lambda r: f"s{r.get('seed')}r{r.get('rep')}"))
     lines.append(f"  medians over the {len(fin)} episodes that ran to the close: wall "
                  f"{_f(_med((r['metrics'] or {}).get('wall_s') for r in fin), 1)} s, planning per call "
                  f"{_f(_med(per_call(r) for r in fin))} s, execution "

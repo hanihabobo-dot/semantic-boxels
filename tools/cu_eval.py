@@ -34,7 +34,9 @@ Not in a row of this arm: a world test per step (world_first_steps and world_ret
 step of their run is watched), a drop count and a collision count.  Rule 18's words for an arm on
 their controllers, never a 0: drops "cannot happen (kinematic carry)", collisions "not detected
 (their execution reports no collision)", clean_success None.  Their pick's `broken` reports are in
-the row under their own name.
+the row under their own name.  Partial success (the goal achieved with a drop or a collision,
+world_counts.py): False for a failure, None for a success (nothing could see a collision, so it is
+not known, never False) and for an episode that does not count.
 
 Memory (rule 16, tools/memwatch.py): MemAvailable under the limit stops the job after the
 episode's row (nothing starts under it): STOPPED_LOW_MEMORY.txt in OUT, exit code 4.
@@ -52,6 +54,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import memwatch as mw  # noqa: E402
+sys.path.append(os.path.dirname(HERE))   # the checkout's root, last on the path
+try:                                     # partial success is built in one place (2026-12-01)
+    from world import world_counts  # noqa: E402
+except ImportError:                      # a snapshot from before the folder move: the module at the root
+    import world_counts  # noqa: E402
 
 TASK = 'class_uncertain'
 ARM = 'T'
@@ -201,6 +208,10 @@ def build_row(seed, rep, order, rc, timed_out, wall_s, final, spans, hashseed):
     row['success'] = bool(row['world_success_end']) if row['counts'] else None
     row.update({'drops': None, 'drop_detector': DROPS_WORDS, 'collisions': None,
                 'collision_detector': COLLISIONS_WORDS, 'clean_success': None})
+    # a kinematic carry cannot drop (0), their execution reports no collision (None): a success is
+    # "not known", a failure False; an episode that does not count has no verdict at all
+    row.update(world_counts.partial_fields(row['success'], 0, None) if row['success'] is not None
+               else {'partial_success': None, 'partial_success_why': []})
     return row
 
 
@@ -295,7 +306,10 @@ def count_lines(rows):
              f"  timeouts {sum(1 for r in rows if r.get('timed_out'))}, crashes inside their rollout "
              f"{sum(1 for r in rows if r.get('crash'))}, episodes with a `broken` report "
              f"{sum(1 for r in rows if r.get('broken'))}, not counted {n - len(counted)}",
-             f"  drops: {DROPS_WORDS}; collisions: {COLLISIONS_WORDS}; clean success: not measured"]
+             f"  drops: {DROPS_WORDS}; collisions: {COLLISIONS_WORDS}; clean success: not measured",
+             "  " + world_counts.partial_line(
+                 counted, label=lambda r: f"seed {r.get('seed')} rep {r.get('rep')}")
+             + " (not measured for this arm: nothing sees a collision on their controllers)"]
     walls = [r['wall_s'] for r in rows if r.get('wall_s') is not None]
     if walls:
         lines.append(f"  wall per episode: mean {sum(walls) / len(walls):.0f} s, longest {max(walls):.0f} s, "

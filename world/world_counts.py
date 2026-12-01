@@ -14,6 +14,25 @@ counts"): every eval record, of every arm, carries per episode
   clean_success       success with no drop and no collision: False for a
                       failure, None for a success whose counts are unknown.
 
+and (Hani, 2026-12-01: "we need to log such cases in every eval we make as a
+partial succes, i.e. goal achieved but such istances where held obejcts
+droped suddenly or ran into another object")
+
+  partial_success      the goal achieved with at least one drop or collision:
+                       True then; False for a failure and for a success with
+                       no drop and no collision; None for a success with a
+                       count nobody could take and no counted event (never
+                       False where nothing could see the event).
+  partial_success_why  what happened, in plain words, from the events:
+                       "held object dropped", "held object hit another
+                       object", "arm hit an object", "object knocked".  An
+                       empty list when partial_success is not True.
+
+When both counts are known, a success is either clean or partial, never
+both: success == (clean_success or partial_success).  With one count known
+and above zero and the other unknown, clean_success stays None (as before)
+and partial_success is True: the counted event is enough.
+
 Beside them, for our pipeline: drop_events and collision_events (what was
 counted), drops_noticed (the losses the robot itself noticed: the place and
 stack entry check, the check after the lift, the carry check) and
@@ -33,6 +52,14 @@ import os
 
 FIELDS = ('drops', 'collisions', 'drop_detector', 'collision_detector',
           'clean_success')
+# Partial success beside clean success (2026-12-01).  Kept out of FIELDS:
+# FIELDS is the test for "this record carries the counts", and a record from
+# before these two must still pass it; the readers below derive them then.
+PARTIAL_FIELDS = ('partial_success', 'partial_success_why')
+WHY_DROP = 'held object dropped'
+WHY_LOAD_HIT = 'held object hit another object'
+WHY_ARM_HIT = 'arm hit an object'
+WHY_KNOCKED = 'object knocked'
 # Lists and texts kept out of a flat CSV (eval_runner.LIST_VALUED).
 DETAIL_FIELDS = ('drop_events', 'collision_events')
 # What the robot itself saw, and the wall time the counting took (s).
@@ -113,6 +140,109 @@ def clean(success, drops, collisions):
     return drops == 0 and collisions == 0
 
 
+def partial(success, drops, collisions):
+    """The goal achieved with at least one drop or collision.  A failure is
+    never a partial success, and neither is a success with both counts 0.
+    A counted event is enough for True, also beside a count nobody could
+    take; a success with an unknown count and no counted event is unknown
+    (None), never False."""
+    if not success:
+        return False
+    if (drops or 0) > 0 or (collisions or 0) > 0:
+        return True
+    if drops is None or collisions is None:
+        return None
+    return False
+
+
+def collision_word(event):
+    """The plain words for one collision event, from its 'by' entry.
+
+    telemetry.py's _touch writes 'by' as the first toucher of the knocked
+    body in that action: "arm link <n>" (a robot link, fingers included),
+    "held <body>" (a body both pads held) or "knocked <body>" (a body
+    already counted as knocked in that action ran into it).  The first is
+    the arm, the second the load.  The third does not say whether the arm
+    or the load started the chain, and an event the monitor added
+    (source 'knocked_off_table') has no 'by' at all: both read
+    "object knocked"."""
+    by = str((event or {}).get('by') or '')
+    if by.startswith('held '):
+        return WHY_LOAD_HIT
+    if by.startswith('arm link'):
+        return WHY_ARM_HIT
+    return WHY_KNOCKED
+
+
+def partial_fields(success, drops, collisions, collision_events=None,
+                   known_why=None):
+    """partial_success and partial_success_why of one episode.
+
+    collision_events: what was counted, when the caller has it.
+    known_why: the words a record already carries, used for its collisions
+    when the events are not at hand (a flat row built from another record).
+    With neither, a collision reads "object knocked"."""
+    is_partial = partial(success, drops, collisions)
+    why = []
+    if is_partial:
+        if (drops or 0) > 0:
+            why.append(WHY_DROP)
+        if (collisions or 0) > 0:
+            if collision_events:
+                words = [collision_word(e) for e in collision_events]
+            else:
+                words = [w for w in (known_why or []) if w != WHY_DROP] \
+                    or [WHY_KNOCKED]
+            for w in (WHY_LOAD_HIT, WHY_ARM_HIT, WHY_KNOCKED):
+                if w in words:
+                    why.append(w)
+            why.extend(w for w in words if w not in why)
+    return {'partial_success': is_partial, 'partial_success_why': why}
+
+
+def with_partial(rec, success=None):
+    """The record with the two partial fields, derived from its own success
+    (or the one given), counts and events when it does not carry them: a
+    record from before 2026-12-01.  A record that has them is returned as
+    it is, unless another success is given: then they are taken again under
+    it."""
+    if success is None and all(k in rec for k in PARTIAL_FIELDS):
+        return rec
+    out = dict(rec)
+    out.update(partial_fields(
+        rec.get('success') if success is None else success,
+        rec.get('drops'), rec.get('collisions'), rec.get('collision_events'),
+        rec.get('partial_success_why')))
+    return out
+
+
+def partial_line(rows, label=None, success='success'):
+    """The count line of a summary: "partial success N of M" with the
+    episodes that were partial, and how many successes had counts nobody
+    could take.  rows: the records; label: a function from a row to what
+    names it in the list (its seed by default); success: the row's success
+    key.  Partial success is taken here under that success from the row's
+    counts, events and words, so a summary whose success test is its own,
+    and a record from before the field, read the same way."""
+    def name(r):
+        return str(label(r) if label else r.get('seed'))
+    rows = [partial_fields(bool(r.get(success)), r.get('drops'),
+                           r.get('collisions'), r.get('collision_events'),
+                           r.get('partial_success_why')) | {'_row': r}
+            for r in rows]
+    hit = [r for r in rows if r.get('partial_success') is True]
+    unknown = sum(r.get('partial_success') is None for r in rows)
+    text = f"partial success {len(hit)} of {len(rows)}"
+    if hit:
+        text += ': ' + ', '.join(
+            f"{name(r['_row'])} ({'; '.join(r['partial_success_why'])})"
+            for r in hit)
+    if unknown:
+        text += (f" ({unknown} success(es) not known: drops or collisions "
+                 f"not detected)")
+    return text
+
+
 def not_detected(success, why=None, drops_noticed=None,
                  collisions_reported=None):
     """The fields of an episode nothing watched."""
@@ -120,6 +250,7 @@ def not_detected(success, why=None, drops_noticed=None,
     return {'drops': None, 'collisions': None, 'drop_detector': text,
             'collision_detector': text,
             'clean_success': clean(success, None, None),
+            **partial_fields(success, None, None),
             'drop_events': [], 'collision_events': [],
             'drops_noticed': drops_noticed,
             'collisions_reported': collisions_reported,
@@ -154,6 +285,8 @@ def episode_fields(success, counts, integrity_events=None,
             'collision_detector': COLLISION_DETECTOR + tail,
             'clean_success': clean(success, len(drop_events),
                                    len(collision_events)),
+            **partial_fields(success, len(drop_events),
+                             len(collision_events), collision_events),
             'drop_events': drop_events, 'collision_events': collision_events,
             'drops_noticed': drops_noticed,
             'collisions_reported': collisions_reported,
@@ -167,6 +300,10 @@ def with_success(fields, success):
     out = dict(fields)
     out['clean_success'] = clean(success, out.get('drops'),
                                  out.get('collisions'))
+    out.update(partial_fields(success, out.get('drops'),
+                              out.get('collisions'),
+                              out.get('collision_events'),
+                              out.get('partial_success_why')))
     return out
 
 
@@ -181,6 +318,9 @@ def kinematic_arm_fields(success, collisions=None, collision_detector=None):
             'drop_detector': CANNOT_HAPPEN + ' (kinematic carry)',
             'collision_detector': collision_detector or 'their execution',
             'clean_success': clean(success, 0, collisions),
+            # no collision count: None for a success ("not known"), since
+            # nothing could see a collision; never False there
+            **partial_fields(success, 0, collisions),
             'drop_events': [], 'collision_events': [],
             'drops_noticed': None, 'collisions_reported': None,
             'counts_cost_s': None}
@@ -237,9 +377,15 @@ def from_bridge_episode(episode, save_dir, success):
 
 
 def of_record(rec, success):
-    """A record's five fields under another success test (a harness row
-    built on an episode record that already carries them)."""
-    return with_success({k: rec.get(k) for k in FIELDS}, success)
+    """A record's five fields and its two partial fields under another
+    success test (a harness row built on an episode record that already
+    carries the five; the partial words come from the record's events, else
+    from the words it carries)."""
+    out = with_success({k: rec.get(k) for k in FIELDS + DETAIL_FIELDS
+                        + ('partial_success_why',)}, success)
+    for k in DETAIL_FIELDS:
+        del out[k]
+    return out
 
 
 def newest_counts_dir(logs_dir, before):

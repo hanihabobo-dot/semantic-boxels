@@ -109,6 +109,9 @@ def batch(size, blocks, traces, out_dir, bench=BENCH, vis=False):
               f"{res['mismatches']}, divergence {res['divergence']}, {incidents.line(row)}", flush=True)
     with open(os.path.join(out_dir, f'gw2_p{size:02d}_summary.json'), 'w') as f:
         json.dump(rows, f, indent=1, default=float)
+    print(f"G-W2 {size}x{size}: pass {sum(bool(r['passed']) for r in rows)} of {len(rows)}, clean "
+          f"{sum(r.get('clean_success') is True for r in rows)} of {len(rows)}, "
+          f"{incidents.count_line(rows, lambda r: 'h%03d' % r['block'])}", flush=True)
     return rows
 
 

@@ -1135,6 +1135,18 @@ def clean_of(row, success):
     return d == 0 and c == 0
 
 
+def partial_of(row, success):
+    """The row with partial success under one view's success (world_counts:
+    True with a counted drop or collision, None for a success nothing could
+    count, False otherwise).  The words come from the episode record's
+    collision events when the row keeps it ('rec'), else from the words the
+    row carries."""
+    rec = row.get('rec') if isinstance(row.get('rec'), dict) else {}
+    return {**row, 'success': bool(success),
+            **se.world_counts.partial_fields(success, row.get('drops'), row.get('collisions'),
+                                             rec.get('collision_events'), row.get('partial_success_why'))}
+
+
 def _count_cells(cnt, field, detector):
     """The two cells of one count column of an arm (episodes with one or more,
     the total) and a note: numbers only over the episodes something counted;
@@ -1201,6 +1213,15 @@ def clean_lines(final, views=(('success', 'success'),)):
             else:
                 cell, ci = f"{f'at least {kc}':>13}", f"{'-':>12}"
             lines.append(f"{arm:4} {label:30} {len(cnt):8} {k:8} {cell} {ci:>14} {unknown:8}")
+    # Partial success (2026-12-01; world_counts.py): the goal achieved with a
+    # drop or a collision, per arm and view, with the episodes.
+    lines.append("partial success (the goal achieved with at least one drop or collision), per arm and view, with "
+                 "the episodes and what happened:")
+    for arm in arms:
+        for key, label in views:
+            rows = [partial_of(r, r.get(key)) for r in by_arm[arm]]
+            lines.append(f"  {arm:4} {label:30} " + se.world_counts.partial_line(
+                rows, label=lambda r: f"seed {r.get('seed')} rep {r.get('rep')}"))
     keys = sorted({(s, rep) for (_, s, rep) in counted})
     for x, y in (('O', 'T'), ('O2', 'O'), ('O2', 'T')):
         if x not in arms or y not in arms:
