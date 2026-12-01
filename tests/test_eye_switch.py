@@ -21,8 +21,9 @@ episode; one test drives main() up to the first plan-twin sync
    scan's boxels before free space is made; with --eye fixed none of it runs
    and the run's record says eye fixed; main() cuts no region to a look's
    cell side (PLAN 11.16: a region is cut only by what an image saw).  With
-   --eye arm and no joints given, the arm starts at TAMPURA's home joints,
-   the first image is the wrist there, and q_home is the same joints.
+   --eye arm and no joints given, the arm starts at our table's start (30
+   degrees below the horizon, arm_eye.TABLE_START_JOINTS), the first image is
+   the wrist there, and q_home is the same joints.
 """
 import ast
 import subprocess

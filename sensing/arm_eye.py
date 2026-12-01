@@ -87,13 +87,12 @@ FRAME_MARGIN_PX = 8
 # The switch's mark on an env: set by follow_arm (test_full_pipeline.main,
 # under --eye arm alone) and read through following().
 FOLLOW_FLAG = 'arm_eye_follows'
-# The start configuration of --eye arm, and so its q_home, when neither the
-# caller (find_dice passes DEFAULT_ARM_POS) nor --eye-start-joints gives one:
-# TAMPURA's home joints, their DEFAULT_ARM_POS in
-# tampura_environments/panda_utils/robot.py, as recorded in
+# TAMPURA's home joints: the bridge's start (find_dice passes them as
+# DEFAULT_ARM_POS) and the base sensing/start_tilt.py bends.  Their
+# DEFAULT_ARM_POS in tampura_environments/panda_utils/robot.py, as recorded in
 # tracks/look/evidence/arm_camera_home_pose_20261112.txt.  Hani's Q2 answer
-# (tracks/look/FOR_HANI.md): with the arm camera only, the arm starts at
-# TAMPURA's home joints on our tabletop as on find_dice.  A literal, since the
+# (tracks/look/FOR_HANI.md) put them on our tabletop too, until his words of
+# 30 Nov and 1 Dec gave our table its own start (TABLE_START_JOINTS).  A literal, since the
 # tabletop run cannot import tampura_environments;
 # tampura_bridge/tests/test_arm_eye_home.py checks it against theirs.
 TAMPURA_HOME_JOINTS = (-0.0806406098426434, -1.6722951504174777, 0.07069076842695393,
