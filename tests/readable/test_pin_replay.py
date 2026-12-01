@@ -39,6 +39,7 @@ import json
 import os
 import pickle
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -159,6 +160,10 @@ ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 
                         'bridge_episode.json': {'pick_blockers': 'off'}, 'domain_row': {},
                         'bridge_record': {'gui_page': 'off', 'draw': ''}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
+# Partial success (2026-12-01): every counted collision notes what the hand held ('hand'), which
+# the six live recordings lack; a replay may differ from its live run by these entries alone (in
+# world_counts.json's collisions and the records' collision_events), never by a count or a cause.
+_HAND_ONLY_IN_REPLAY = re.compile(r'^/(collisions|collision_events)\[\d+\]/hand: only in replay$')
 
 needs_golden = pytest.mark.skipif(
     not GOLDEN, reason='READABLE_GOLDEN is not set: no stored golden output exists before tag '
@@ -676,6 +681,13 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     assert status == 'ok', f'{pin_id} did not run: {status}\n{text}'
     vs = json.loads((fresh / pin_id / 'vs_live.json').read_text(encoding='utf-8'))
     for name in EQUAL_TO_LIVE:
+        if name == 'world_counts.json' and name in vs and not vs[name]['equal']:
+            # each counted collision notes what the hand held (2026-12-01):
+            # the live episodes (r293, rp1o3_look) were counted before that
+            other = [p for p in vs[name]['paths'] if not _HAND_ONLY_IN_REPLAY.match(p)]
+            assert vs[name]['paths'] and not other, \
+                f'{pin_id}: world_counts.json differs by more than the hands: {other}'
+            continue
         assert name not in vs or vs[name]['equal'], f'{pin_id}: {name} differs from the live episode'
     led = vs['ledger']
     assert led['live_rows'] == led['replay_rows'] and led['kinds_live'] == led['kinds_replay'], led
@@ -693,7 +705,8 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     partial = {f'/{k}: only in replay' for k in ('partial_success', 'partial_success_why',
                                                    'partial_only_empty_hand_hit')}
     accepted |= partial
-    extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', []) if p not in accepted]
+    extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', [])
+             if p not in accepted and not _HAND_ONLY_IN_REPLAY.match(p)]
     assert not extra, f'{pin_id}: bridge_episode.json differs by more than the accepted entries: {extra}'
     if vs.get('bridge_episode.json', {}).get('paths'):
         stored = json.loads((fresh / pin_id / 'bridge_episode.json').read_text(encoding='utf-8'))
@@ -701,7 +714,8 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
             assert stored[k] == v, f'{pin_id}: bridge_episode.json {k} is {stored[k]!r}'
     run = ACCEPTED_OFF_ENTRIES['run_config']
     extra = [p for p in vs.get('timing_summary.json', {}).get('paths', [])
-             if p not in {f'/run_config/{k}: only in replay' for k in run} | partial]
+             if p not in {f'/run_config/{k}: only in replay' for k in run} | partial
+             and not _HAND_ONLY_IN_REPLAY.match(p)]
     assert not extra, f'{pin_id}: timing_summary.json differs by more than the accepted entries: {extra}'
     if vs.get('timing_summary.json', {}).get('paths'):
         stored = json.loads((fresh / pin_id / 'timing_summary.json').read_text(encoding='utf-8'))

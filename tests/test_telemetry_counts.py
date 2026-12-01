@@ -387,6 +387,39 @@ def test_a_collision_notes_what_the_hand_held(sim):
         ('move 1', 'arm link 3', []), ('move 2', 'arm link 3', ['box'])]
 
 
+def test_a_brush_of_the_open_hand_then_a_drag_with_the_load_is_no_empty_hand_hit(sim):
+    # The review of 2026-12-01: a pick is one action.  The open hand brushes
+    # the cup (2 mm, no collision yet), the box is gripped and lifted, and the
+    # arm, still against the cup, drags it 10 mm: the load is in the hand.
+    tele = observer()
+    tele.phase('pick')
+    sim.contacts.add((ROBOT, CUP, 3, -1))
+    checks(tele, 1)
+    sim.pos[CUP][0] += 0.002
+    checks(tele, 1)
+    assert tele.counts()['collisions'] == []
+    carry(sim, tele)                          # the cup still touches link 3
+    sim.pos[CUP][0] += 0.010
+    checks(tele, 2)
+    (event,) = tele.counts()['collisions']
+    assert (event['by'], event['hand']) == ('arm link 3', ['box'])
+
+
+def test_a_collision_counted_with_an_empty_hand_takes_a_later_load_that_moves_it_on(sim):
+    tele = observer()
+    tele.phase('pick')
+    sim.contacts.add((ROBOT, CUP, 3, -1))
+    checks(tele, 1)
+    sim.pos[CUP][0] += 0.004                  # counted, the hand still empty
+    checks(tele, 1)
+    assert tele.counts()['collisions'][0]['hand'] == []
+    carry(sim, tele)
+    sim.pos[CUP][0] += 0.010                  # moved on with the box in the hand
+    checks(tele, 2)
+    (event,) = tele.counts()['collisions']
+    assert event['hand'] == ['box'] and event['moved_mm'] == 14.0
+
+
 def test_a_bystander_knocked_by_the_held_body_counts(sim):
     tele = observer()
     carry(sim, tele)

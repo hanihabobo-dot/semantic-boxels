@@ -691,36 +691,44 @@ class WorldTelemetry:
                 other, link = c[1], c[4]
             if other != self.robot_id and other in self.body_names:
                 touching.setdefault(other, set()).add(link)
-        # What the hand holds at this step, for the 'hand' of a first touch
+        # What the hand holds at this step, for the 'hand' of a touch
         # (2026-12-01): the bodies in its grip, and any body both pads
         # touch now (a grip the next check would start, or a load between
         # the pads while a place releases it).
         fingers = set(self.finger_joints)
         pads = {b for b, links in touching.items() if links >= fingers}
         for bid, links in touching.items():
-            if bid not in self._touched:
-                self._touch(bid, f"arm link {min(links)}", pads)
+            self._touch(bid, f"arm link {min(links)}", pads)
         for bid in self._grip:
             partners = self._load_partners[bid] = self._partners(bid)
             for other in partners:
-                if other not in self._touched:
-                    self._touch(other,
-                                f"held {self.body_names.get(bid, bid)}")
+                self._touch(other, f"held {self.body_names.get(bid, bid)}")
 
     def _touch(self, bid, by: str, pads=()):
-        """Note a body's first touch of this action: where it was, by what,
-        and what the hand held then ('hand': the names of the bodies in its
-        grip and of those both pads touched at that step, the touched body
-        itself aside; empty for an empty hand).  An "arm link" touch with an
-        empty hand is the arm itself running into the body."""
-        if (bid in self._touched or bid == self.robot_id
-                or bid not in self.body_names):
+        """Note a body's first touch of this action: where it was and by
+        what; and at that touch and every later one by the arm or its load
+        in the action, what the hand held ('hand': the names of the bodies
+        in its grip and of those both pads touched at that step, the touched
+        body itself aside; empty for an empty hand).  So a body an open hand
+        brushed and a loaded hand then moved has the load in its 'hand'
+        (the review of 2026-12-01: a pick is one action, from the open
+        approach to the lift).  An "arm link" event whose hand stayed empty
+        is the arm itself running into the body."""
+        if bid == self.robot_id or bid not in self.body_names:
+            return
+        load = (set(self._grip) | set(pads)) - {bid}
+        seen = self._touched.get(bid)
+        if seen is not None:
+            if load:
+                names = {str(self.body_names.get(b, b)) for b in load}
+                if not names <= set(seen[2]):
+                    self._touched[bid] = (seen[0], seen[1],
+                                          sorted(set(seen[2]) | names))
             return
         pos = self._position(bid)
         if pos is not None:
-            hand = sorted(str(self.body_names.get(b, b))
-                          for b in (set(self._grip) | set(pads)) - {bid})
-            self._touched[bid] = (pos, by, hand)
+            self._touched[bid] = (pos, by, sorted(
+                str(self.body_names.get(b, b)) for b in load))
 
     def _position(self, bid):
         """A body's position now, or None when it cannot be read: the one
@@ -865,13 +873,16 @@ class WorldTelemetry:
     def _count_collision(self, bid, moved_mm: float, by: str,
                          hand=()) -> bool:
         """Count the body as knocked in this action, once; later checks
-        keep the largest displacement.  Returns True when it was new.
-        hand: what the hand held at the first touch (see _touch)."""
+        keep the largest displacement, and the load of a hand that touched
+        it since while it moved on.  Returns True when it was new.
+        hand: what the hand held at its touches so far (see _touch)."""
         key = (self._phase_index, bid)
         seen = self._disturbed.get(key)
         if seen is not None:
             if moved_mm > seen['moved_mm']:
                 seen['moved_mm'] = round(moved_mm, 1)
+                if not set(hand) <= set(seen['hand']):
+                    seen['hand'] = sorted(set(seen['hand']) | set(hand))
             return False
         name = self.body_names.get(bid, str(bid))
         self._disturbed[key] = {'object': name, 'phase': self._phase,
