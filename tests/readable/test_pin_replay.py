@@ -684,6 +684,7 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
         if name == 'world_counts.json' and name in vs and not vs[name]['equal']:
             # each counted collision notes what the hand held (2026-12-01):
             # the live episodes (r293, rp1o3_look) were counted before that
+            assert len(vs[name]['paths']) < 30, 'more world_counts.json paths differ than the comparison lists'
             other = [p for p in vs[name]['paths'] if not _HAND_ONLY_IN_REPLAY.match(p)]
             assert vs[name]['paths'] and not other, \
                 f'{pin_id}: world_counts.json differs by more than the hands: {other}'
@@ -705,6 +706,8 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     partial = {f'/{k}: only in replay' for k in ('partial_success', 'partial_success_why',
                                                    'partial_only_empty_hand_hit')}
     accepted |= partial
+    assert len(vs.get('bridge_episode.json', {}).get('paths', [])) < 30, \
+        'more bridge_episode.json paths differ than the comparison lists'
     extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', [])
              if p not in accepted and not _HAND_ONLY_IN_REPLAY.match(p)]
     assert not extra, f'{pin_id}: bridge_episode.json differs by more than the accepted entries: {extra}'
@@ -713,7 +716,9 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
         for k, v in beside.items():
             assert stored[k] == v, f'{pin_id}: bridge_episode.json {k} is {stored[k]!r}'
     run = ACCEPTED_OFF_ENTRIES['run_config']
-    extra = [p for p in vs.get('timing_summary.json', {}).get('paths', [])
+    assert len(vs.get('timing_summary.json', {}).get('paths', [])) < 30, \
+        'more timing_summary.json paths differ than the comparison lists'
+    extra =[p for p in vs.get('timing_summary.json', {}).get('paths', [])
              if p not in {f'/run_config/{k}: only in replay' for k in run} | partial
              and not _HAND_ONLY_IN_REPLAY.match(p)]
     assert not extra, f'{pin_id}: timing_summary.json differs by more than the accepted entries: {extra}'
