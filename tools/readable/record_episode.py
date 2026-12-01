@@ -142,8 +142,15 @@ TABLETOP = {
 # --interior-regions was off; the parser's default is on now.  Their entries
 # name the value they were recorded with, after the recorder's other
 # additions, so the pipeline parses the same values as at the recording and
-# the tapes stay valid.
-TABLETOP_AS_RECORDED = ['--interior-regions', 'off']
+# the tapes stay valid.  Two later defaults the same way: the blocked pick
+# (on with the boxel look since 30 Nov; the tapes ran without it) and our
+# table's start (30 degrees below the horizon since 1 Dec; the tapes started
+# at TAMPURA's home, sensing/arm_eye.py TAMPURA_HOME_JOINTS, in the text
+# start_tilt.joints_text gives).
+TAMPURA_HOME_TEXT = ('-0.0806406098426434,-1.6722951504174777,0.07069076842695393,-2.7449419709102822,'
+                     '0.08184716251979611,1.7516337599063168,0.7849295270972781')
+TABLETOP_AS_RECORDED = ['--interior-regions', 'off', '--pick-blockers', 'off',
+                        '--eye-start-joints=' + TAMPURA_HOME_TEXT]    # one word: the text starts with -
 # The NEW tabletop recordings, made under today's defaults (Hani, 30 Nov:
 # "make a new recording").  A base is a kind with the seed, stackP<seed> or
 # rpP<seed>; its entry is the base with _look.  The argv is what `run boxels
@@ -471,8 +478,8 @@ def entry_notes(name):
                  f'-Look boxel -Eye arm starts it (run.ps1 adds --look boxel and --eye arm after the launcher\'s '
                  f'command); apart from the recorder\'s own words {" ".join(words)} ({words[0]} is -Headless\'s, '
                  f'as in every tabletop entry), its argv is what run boxels -Look boxel -Eye arm builds for the '
-                 f'seed, the line pin 32 holds for seed 0; {" ".join(TABLETOP_AS_RECORDED)} is the value the tape '
-                 f'was recorded with (the tabletop\'s default then; run.ps1 has no switch for it)']
+                 f'seed, the line pin 32 holds for seed 0; {" ".join(TABLETOP_AS_RECORDED)} are the values the '
+                 f'tape was recorded with (the tabletop\'s defaults then)']
     else:
         h, dec = spec['harness'], spec['declared']
         lines = [f'episode {name}: configuration {spec["config"]}, bridge on the generated scene of seed '

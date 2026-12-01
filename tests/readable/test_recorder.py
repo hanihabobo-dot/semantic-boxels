@@ -188,7 +188,8 @@ def test_tabletop_look_entry_is_run_boxels_look_boxel_eye_arm():
     missing."""
     ps1 = (REPO / 'run.ps1').read_text(encoding='utf-8')
     assert 'if ($Look) { $sw += " --look $Look" }' in ps1 and "$sw += ' --eye arm'" in ps1
-    assert rec.TABLETOP_AS_RECORDED == ['--interior-regions', 'off']
+    assert rec.TABLETOP_AS_RECORDED == ['--interior-regions', 'off', '--pick-blockers', 'off',
+                                        '--eye-start-joints=' + rec.TAMPURA_HOME_TEXT]
     assert sorted(rec.TABLETOP) == ['rp0', 'rp1o3', 'stack0']
     assert [e for e in rec.ARM_R_EPISODES if e.endswith(rec.LOOK_SUFFIX)] == [
         'rp0_look', 'rp1o3_look', 'stack0_look']
@@ -196,8 +197,7 @@ def test_tabletop_look_entry_is_run_boxels_look_boxel_eye_arm():
         e = rec.entry(f'{b}_look')
         base = rec.TABLETOP[b]
         i = base.index('--log-level')
-        assert e['argv'] == base[:i] + ['--look', 'boxel', '--eye', 'arm'] + base[i:] + [
-            '--interior-regions', 'off']
+        assert e['argv'] == base[:i] + ['--look', 'boxel', '--eye', 'arm'] + base[i:] + rec.TABLETOP_AS_RECORDED
         assert (e['config'], e['kind'], e['tabletop_of']) == ('R', 'boxels', b)
         assert e['argv'].count('--interior-regions') == 1
     for bad in ('r140_look', 'rp1_look', 'rp0', 'stack0'):
@@ -254,11 +254,13 @@ def test_tabletop_entries_parse_to_the_values_they_were_recorded_with():
     sys.path.insert(0, str(REPO))
     try:
         import pipeline_args
+        from sensing import arm_eye
     finally:
         sys.path.remove(str(REPO))
     for name in ('rp0_look', 'rp1o3_look', 'stack0_look'):
         a = pipeline_args.parse_pipeline_args(rec.entry(name)['argv'])
-        assert (a.look, a.eye, a.interior_regions, a.m7) == ('boxel', 'arm', 'off', 'on'), name
+        assert (a.look, a.eye, a.interior_regions, a.m7, a.pick_blockers) == ('boxel', 'arm', 'off', 'on', 'off'), name
+        assert tuple(float(v) for v in a.eye_start_joints.split(',')) == arm_eye.TAMPURA_HOME_JOINTS, name
 
 
 def test_tabletop_entry_notes_name_headless_and_the_recorder_s_words():
@@ -278,7 +280,7 @@ def test_tabletop_entry_notes_name_headless_and_the_recorder_s_words():
         argv = rec.entry(name)['argv']
         i = argv.index('--log-level')
         words = [x for x in argv[:i] if x == rec.HEADLESS_WORD] + argv[i:]
-        assert words == [rec.HEADLESS_WORD, '--log-level', 'normal', '--no-telemetry', '--interior-regions', 'off']
+        assert words == [rec.HEADLESS_WORD, '--log-level', 'normal', '--no-telemetry'] + rec.TABLETOP_AS_RECORDED
         rest = [x for x in argv[:i] if x != rec.HEADLESS_WORD]
         assert rest[:-4][0::2] == flags and rest[-4:] == rec.LOOK_ARGV
     for name in ('rp0_look', 'rp1o3_look', 'stack0_look'):
@@ -288,7 +290,7 @@ def test_tabletop_entry_notes_name_headless_and_the_recorder_s_words():
         line = rec.entry_notes(name)[1]
         for word in ('run boxels -Headless -Look boxel -Eye arm starts it', f"own words {' '.join(words)} (",
                      f"{rec.HEADLESS_WORD} is -Headless's", 'what run boxels -Look boxel -Eye arm builds',
-                     'pin 32 holds for seed 0', '--interior-regions off is the value the tape was recorded with'):
+                     'pin 32 holds for seed 0', ' '.join(rec.TABLETOP_AS_RECORDED) + ' are the values the tape was recorded with'):
             assert word in line, (name, word)
 
 
