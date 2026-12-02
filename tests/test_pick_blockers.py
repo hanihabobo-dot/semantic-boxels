@@ -100,8 +100,8 @@ def _bridge_gates():
 # ----- 1. the switch -----------------------------------------------------------
 
 def test_the_switch_is_off_by_default_without_the_boxel_look():
-    ""The look from a boxel is the default look, so a plain start has the
-    switch on; the reference look (centred) has it off.""
+    """The look from a boxel is the default look, so a plain start has the
+    switch on; the reference look (centred) has it off."""
     assert pipeline_args.parse_pipeline_args(['--no-gui']).pick_blockers == 'on'
     assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', 'centred']).pick_blockers == 'off'
 
