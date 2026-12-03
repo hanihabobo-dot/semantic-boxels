@@ -346,6 +346,17 @@ TOP_FACE_BAND = 0.003
 YAW_MIN_TOP_PIXELS = 30
 YAW_SQUARE_TOL = 0.005
 
+# Pick fix A (pose_belief.PICK_FIXES['width_outline']; main() sets this to
+# match): every detection also keeps the extreme points of its whole cloud
+# in xy (ObjectDetection.outline_xy), from which the belief builds the
+# body's outline.  The points are the cloud's farthest along OUTLINE_DIRS
+# directions over the half turn (both ends of each), before the
+# square-footprint completion: the support function of their hull is the
+# cloud's own within r (1 - cos(pi / (2 OUTLINE_DIRS))), under 0.02 mm for a
+# 40 mm radius at 72 directions.
+OUTLINE_XY = False
+OUTLINE_DIRS = 72
+
 
 @dataclass
 class ObjectDetection:
@@ -366,6 +377,9 @@ class ObjectDetection:
     # extents of the raw cloud before the square-footprint completion.
     pixel_steps: Optional[np.ndarray] = None
     raw_xy_ext: Optional[np.ndarray] = None
+    # Pick fix A: the cloud's extreme xy points (see OUTLINE_XY); None
+    # unless OUTLINE_XY.
+    outline_xy: Optional[np.ndarray] = None
 
     @property
     def est_center(self) -> np.ndarray:
@@ -391,6 +405,18 @@ def _convex_hull(xy: np.ndarray) -> np.ndarray:
 
     lower, upper = half(pts), half(pts[::-1])
     return np.array(lower[:-1] + upper[:-1])
+
+
+def _outline_points(xy: np.ndarray) -> np.ndarray:
+    """Pick fix A: the points of a cloud that lie farthest along
+    OUTLINE_DIRS directions over the half turn, both ends of each (at most
+    2 * OUTLINE_DIRS distinct points, vectorised)."""
+    xy = np.asarray(xy, dtype=float)
+    ang = np.arange(OUTLINE_DIRS) * (np.pi / OUTLINE_DIRS)
+    dirs = np.stack([np.cos(ang), np.sin(ang)], axis=1)
+    proj = xy @ dirs.T
+    idx = np.unique(np.concatenate([proj.argmax(axis=0), proj.argmin(axis=0)]))
+    return xy[idx].copy()
 
 
 def min_area_rect(xy):
@@ -517,6 +543,7 @@ def detect_objects_from_render(seg_mask: np.ndarray,
         est_min = pts.min(axis=0)
         est_max = pts.max(axis=0)
         raw_xy_ext = est_max[:2] - est_min[:2]
+        outline_xy = _outline_points(pts[:, :2]) if OUTLINE_XY else None
         top = pts[pts[:, 2] >= est_max[2] - TOP_FACE_BAND, :2]
         fit = min_area_rect(top) if len(top) >= YAW_MIN_TOP_PIXELS else None
         if name not in no_footprint_completion:
@@ -539,6 +566,8 @@ def detect_objects_from_render(seg_mask: np.ndarray,
             pixel_steps=_pixel_steps(rows, cols, depth_buffer, view_matrix,
                                      projection_matrix, width, height),
             raw_xy_ext=raw_xy_ext)
+        if outline_xy is not None:
+            det.outline_xy = outline_xy
         if fit is not None:
             centre, ext, ang = fit
             det.yaw, ext = canonical_yaw(ang, ext)

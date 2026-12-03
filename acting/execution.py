@@ -788,6 +788,40 @@ def _apply_post_action_lift(robot_id, contact_ee, orientation, contact_joints,
     move_robot_smooth(robot_id, lift_joints, gui)
 
 
+def _aim_fitted_xy(env, pose, obj_name, obj_aabb, fresh, why, est_centre,
+                   fresh_out, new_box):
+    """Fix C (pose_belief.PICK_FIXES['aim_fitted']): the xy the descent of a
+    fitted body aims at, the point the planner's reach check and the
+    blocked-pick descent used (pose_belief.pick_aim_xy).  When the
+    pre-descent re-observation passed execute_pick's gates and carries a
+    fitted centre from a COMPLETE render (the robot counts as an occluder:
+    the arm parked above the body can hide part of its top, REVIEW e-F4-2),
+    that centre is the aim; else the held centre plus the re-observation's
+    box shift (today's rule), or the held centre alone without one."""
+    reg_c = (np.asarray(obj_aabb[0], dtype=float)[:2]
+             + np.asarray(obj_aabb[1], dtype=float)[:2]) / 2.0
+    shift = np.asarray(est_centre, dtype=float)[:2] - reg_c
+    aim = pose_belief.pick_aim_xy(pose) + shift
+    held = ('the held centre' if pose.rect_center is not None
+            else 'the box centre')
+    src = held
+    if why is None:
+        src = held + ' plus the re-observation shift'
+        if fresh.yaw_valid and fresh.rect_center is not None:
+            render = (env._depth_buffer_to_meters(fresh_out[2]), fresh_out[3],
+                      *env._view_and_projection_matrices())
+            if detection_complete(env, new_box[0], new_box[1], fresh, render):
+                aim = np.asarray(fresh.rect_center, dtype=float)[:2].copy()
+                src = 'the fresh fitted centre'
+    if pose.rect_center is not None:
+        old = np.asarray(pose.rect_center, dtype=float)[:2] + shift
+    else:
+        old = np.asarray(est_centre, dtype=float)[:2]
+    print(f"    [C] {obj_name}: aim at {src}, "
+          f"{float(np.linalg.norm(aim - old)) * 1e3:.1f} mm from the old rule's")
+    return aim
+
+
 def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
                  obj_aabb=None, _retry: bool = False, pose=None
                  ) -> Tuple[Optional[int], Optional[RobotConfig]]:
@@ -895,7 +929,8 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     est_min = np.asarray(obj_aabb[0], dtype=float).copy()
     est_max = np.asarray(obj_aabb[1], dtype=float).copy()
     rigid_ext = est_max - est_min
-    fresh = env.detect_objects()[0].get(obj_name)
+    _fresh_out = env.detect_objects()
+    fresh = _fresh_out[0].get(obj_name)
     if fresh is None:
         _why = "no detection"
     elif fresh.pixel_count < DETECTION_MIN_PIXELS:
@@ -942,14 +977,35 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     # at the rectangle's centre, shifted by the pre-descent
     # re-observation like the AABB centre above.
     if pose_belief.uses_fitted_pose(pose):
+        _hull = pose_belief.body_hull(pose)
         pinch_half = pose_belief.sized_pinch_half(
             pinch_direction(grasp.orientation), pose.yaw, pose.body_extents,
-            rigid_ext)
-        if pose.rect_center is not None:
+            rigid_ext, hull=_hull)
+        if _hull is not None:
+            # Fix A: the pinch from the outline; the box rule's for the log.
+            _box_half = pose_belief.sized_pinch_half(
+                pinch_direction(grasp.orientation), pose.yaw, pose.body_extents,
+                rigid_ext)
+            print(f"    [A] {obj_name}: pinch half {pinch_half * 1e3:.1f} mm from the "
+                  f"outline (the box rule gave {_box_half * 1e3:.1f} mm)")
+        elif pose_belief.PICK_FIXES['width_outline']:
+            # Fix A on, but no complete view kept an outline of this body.
+            print(f"    [A] {obj_name}: no outline kept; the box rule sizes the "
+                  f"pinch ({pinch_half * 1e3:.1f} mm half)")
+        if pose_belief.PICK_FIXES['aim_fitted']:
+            est_centre = est_centre.copy()
+            est_centre[:2] = _aim_fitted_xy(env, pose, obj_name, obj_aabb, fresh,
+                                            _why, est_centre, _fresh_out,
+                                            None if _why else (_new_min, _new_max))
+        elif pose.rect_center is not None:
             _shift = est_centre[:2] - (np.asarray(obj_aabb[0], dtype=float)[:2]
                                        + np.asarray(obj_aabb[1], dtype=float)[:2]) / 2.0
             est_centre = est_centre.copy()
             est_centre[:2] = np.asarray(pose.rect_center, dtype=float)[:2] + _shift
+    elif pose is not None and pose_belief.awaiting_fit_reason(pose):
+        # Fix B's fallback, after one complete wrist view without a fit.
+        print(f"    [B] {obj_name}: no fitted pose after a complete wrist view; "
+              f"the box sizes the pinch ({pinch_half * 2e3:.1f} mm span)")
 
     _GRASP_MARGIN_FROM_TOP = 0.005  # 5 mm below cube top
     table_z = env.table_surface_height
@@ -1874,6 +1930,9 @@ def world_integrity_check(*, env, registry, belief, viz, shadows, occluders,
             # rectangle no longer describes its top.
             pose_belief.mark_pose_unknown(bd)
             bd.yaw, bd.yaw_valid, bd.body_extents, bd.rect_center = 0.0, False, None, None
+            if pose_belief.PICK_FIXES['width_outline']:
+                # Fix A: the outline went with the rectangle.
+                bd.body_hull = bd.body_hull_ref = None
             if viz is not None and viz.tracks_boxel(bd.id):
                 viz.remove_boxel_viz(bd.id)
                 viz.draw_boxel_data(bd)
@@ -1882,6 +1941,9 @@ def world_integrity_check(*, env, registry, belief, viz, shadows, occluders,
                            "box_cm": [round(float(v) * 100, 1)
                                       for v in (bd.max_corner - bd.min_corner)]})
         elif shift > INTEGRITY_DISTURB_M:
+            # Fix B: it moved, so its unfitted wrist views no longer count
+            # (whether or not this render saw it completely).
+            pose_belief.note_moved(bd)
             # M8 A: disturbed without a complete detection: pose unknown
             # (a complete one already set the radius in the refresh).
             if not detection_complete(env, bd.min_corner, bd.max_corner,
@@ -2069,15 +2131,19 @@ def refresh_object_aabbs(env, registry, viz=None, detections=None,
         # M8 A: the radius rule runs before the unchanged-box early
         # return, so a complete render confirming the box still tightens
         # the radius.
-        pose_belief.record_detection(
-            obj_boxel, det, 'eye',
-            detection_complete(env, new_min, new_max, det, render),
-            rigid_ext=cur_ext)
+        _complete = detection_complete(env, new_min, new_max, det, render)
+        _aim_renewed = pose_belief.record_detection(
+            obj_boxel, det, 'eye', _complete, rigid_ext=cur_ext)
         if (np.allclose(new_min, obj_boxel.min_corner, atol=_aabb_tol) and
                 np.allclose(new_max, obj_boxel.max_corner, atol=_aabb_tol)):
             continue
+        _old_box_xy = (np.asarray(obj_boxel.min_corner, dtype=float)[:2]
+                       + np.asarray(obj_boxel.max_corner, dtype=float)[:2]) / 2.0
         obj_boxel.min_corner = new_min
         obj_boxel.max_corner = new_max
+        pose_belief.aim_after_box_write(obj_boxel, _old_box_xy, _aim_renewed,
+                                        why='an eye re-pose without a fitted view',
+                                        camera='eye', complete=_complete)
         # Review 2026-09-19: a re-posed body may now overlap FREE cells
         # (a rejected release left the object where the cell still reads
         # free); the dirty flag makes the next replan re-carve free space.
@@ -2605,13 +2671,19 @@ def handle_observe_action(*, env, registry, viz, obj, robot_id, pose_known):
         new_min = new_max - canon_ext
         if not detection_complete(env, new_min, new_max, det, render):
             continue
-        pose_belief.record_detection(bd, det, 'wrist', True, rigid_ext=cur_ext)
+        _aim_renewed = pose_belief.record_detection(bd, det, 'wrist', True,
+                                                    rigid_ext=cur_ext)
         reposed.append(bd.id)
         if (np.allclose(new_min, bd.min_corner, atol=1e-4)
                 and np.allclose(new_max, bd.max_corner, atol=1e-4)):
             continue
+        _old_box_xy = (np.asarray(bd.min_corner, dtype=float)[:2]
+                       + np.asarray(bd.max_corner, dtype=float)[:2]) / 2.0
         bd.min_corner = new_min
         bd.max_corner = new_max
+        pose_belief.aim_after_box_write(bd, _old_box_xy, _aim_renewed,
+                                        why='a wrist re-pose without a fitted view',
+                                        camera='wrist', complete=True)
         setattr(registry, "_dirty", True)
         if viz is not None and viz.tracks_boxel(bd.id):
             viz.remove_boxel_viz(bd.id)

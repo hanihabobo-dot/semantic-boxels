@@ -189,6 +189,12 @@ def main():
     # find_dice in writing (rule 12, a deviation from TAMPURA's setup);
     # passed through and recorded always.
     ap.add_argument('--pick-blockers', choices=('off', 'on'), default='off')
+    # The pick fixes A to D of the box audit (pipeline_args, pose_belief.
+    # PICK_FIXES): off by default here as on our table, passed through and
+    # recorded always.
+    for flag in ('--grasp-width-outline', '--grasp-fit-first',
+                 '--grasp-aim-fitted', '--fitted-size-uncapped'):
+        ap.add_argument(flag, choices=('off', 'on'), default='off')
     # BF#65 option 1 (D6, model tweak M2): the hiding region under a cup
     # (interior_regions.py; task_spec.HOLLOW_CAVITY declares the cavities),
     # passed through like the switches; on unless asked.
@@ -353,6 +359,10 @@ def main():
                   'slip_fixes': slip_fixes.resolve(a.slip_fixes),
                   'save_screenshots': a.save_screenshots,
                   'pick_blockers': a.pick_blockers,
+                  'grasp_width_outline': a.grasp_width_outline,
+                  'grasp_fit_first': a.grasp_fit_first,
+                  'grasp_aim_fitted': a.grasp_aim_fitted,
+                  'fitted_size_uncapped': a.fitted_size_uncapped,
                   'look': a.look})
     cfg.switches['eye'] = a.eye                           # path 9, the arm camera only
     cfg.driver = {'events': events, 'seed': config['global_seed'],

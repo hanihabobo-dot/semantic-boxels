@@ -145,7 +145,10 @@ KNOWN_LIVE_DIFFERENCES = {}
 #     at the start, which no test here compares: a replay's console differs
 #     from the live one for other reasons).  A find_dice replay stores no run
 #     record.
-#     pick_blockers 'off' (PLAN_BLOCKED_PICK.md Part A) is accepted the same way.
+#     pick_blockers 'off' (PLAN_BLOCKED_PICK.md Part A) is accepted the same way,
+#     and so are the four pick fixes of the box audit (grasp_width_outline,
+#     grasp_fit_first, grasp_aim_fitted, fitted_size_uncapped), each 'off',
+#     in the run record and in the bridge's switches.
 #   * the bridge's switches (bridge_episode.json) and the ledger's domain row:
 #     nothing here.  The six already carry look and eye.  A branch that adds a
 #     switch which is off in the paper's setup (LW1's ``lw1: 'off'``) names it
@@ -156,8 +159,15 @@ KNOWN_LIVE_DIFFERENCES = {}
 PAPER_RECORDINGS = ('r140', 'r141', 'r204', 'r293', 'rp1o3_look', 'stack0_look')
 ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 'hide_from_redraws': 0,
                                        'hide_from_seen_refused': 0, 'interior_regions': 'off',
-                                       'eye_start_joints': '', 'pick_blockers': 'off'},
-                        'bridge_episode.json': {'pick_blockers': 'off'}, 'domain_row': {},
+                                       'eye_start_joints': '', 'pick_blockers': 'off',
+                                       'grasp_width_outline': 'off', 'grasp_fit_first': 'off',
+                                       'grasp_aim_fitted': 'off', 'fitted_size_uncapped': 'off'},
+                        'bridge_episode.json': {'pick_blockers': 'off',
+                                                'grasp_width_outline': 'off',
+                                                'grasp_fit_first': 'off',
+                                                'grasp_aim_fitted': 'off',
+                                                'fitted_size_uncapped': 'off'},
+                        'domain_row': {},
                         'bridge_record': {'gui_page': 'off', 'draw': ''}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
 # Partial success (2026-12-01): every counted collision notes what the hand held ('hand'), which

@@ -402,11 +402,17 @@ def _repose(bd, det, env, registry, viz, render) -> bool:
     new_min = new_max - canon
     if not detection_complete(env, new_min, new_max, det, render):
         return False
-    pose_belief.record_detection(bd, det, 'wrist', True, rigid_ext=cur_ext)
+    _aim_renewed = pose_belief.record_detection(bd, det, 'wrist', True,
+                                                rigid_ext=cur_ext)
     if not (np.allclose(new_min, bd.min_corner, atol=1e-4)
             and np.allclose(new_max, bd.max_corner, atol=1e-4)):
+        _old_box_xy = (np.asarray(bd.min_corner, dtype=float)[:2]
+                       + np.asarray(bd.max_corner, dtype=float)[:2]) / 2.0
         bd.min_corner = new_min
         bd.max_corner = new_max
+        pose_belief.aim_after_box_write(bd, _old_box_xy, _aim_renewed,
+                                        why='a look re-pose without a fitted view',
+                                        camera='wrist', complete=True)
         setattr(registry, "_dirty", True)
         if viz is not None and viz.tracks_boxel(bd.id):
             viz.remove_boxel_viz(bd.id)

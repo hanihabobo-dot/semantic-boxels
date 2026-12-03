@@ -1,0 +1,480 @@
+"""The pick fixes of the box audit (tracks/shadows/pick_size_audit; Hani,
+2026-12-03, "okay go"): A the pinch from the body outline, B no blind box
+grasp, C one aim point, D no 76 mm cut.  Each behind its own switch in
+pose_belief.PICK_FIXES, off by default; with every switch off the code is
+today's (the other suites pin that)."""
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pybullet as p
+import pytest
+
+from sensing import perception, pose_belief
+from sensing.perception import ObjectDetection
+from world.boxel_data import BoxelData, BoxelType
+
+STEPS = np.array([[0.0005, 0.0], [0.0, 0.0005]])
+
+
+@pytest.fixture
+def fixes():
+    """M8 to M10 and the aperture rule on (the paper's setup), every pick fix
+    off; the test turns on what it tests.  Everything is put back."""
+    saved, saved_fix = dict(pose_belief.SWITCHES), dict(pose_belief.PICK_FIXES)
+    saved_outline = perception.OUTLINE_XY
+    pose_belief.SWITCHES.update({k: True for k in saved})
+    pose_belief.PICK_FIXES.update({k: False for k in saved_fix})
+    yield pose_belief.PICK_FIXES
+    pose_belief.SWITCHES.clear()
+    pose_belief.SWITCHES.update(saved)
+    pose_belief.PICK_FIXES.clear()
+    pose_belief.PICK_FIXES.update(saved_fix)
+    perception.OUTLINE_XY = saved_outline
+
+
+def square_outline(side, yaw, centre=(0.0, 0.0), n=20):
+    """Points on the edges of a square of ``side`` turned by ``yaw``."""
+    h = side / 2.0
+    t = np.linspace(-h, h, n)
+    local = np.concatenate([np.stack([t, np.full(n, -h)], 1), np.stack([t, np.full(n, h)], 1),
+                            np.stack([np.full(n, -h), t], 1), np.stack([np.full(n, h), t], 1)])
+    c, s = math.cos(yaw), math.sin(yaw)
+    return local @ np.array([[c, s], [-s, c]]) + np.asarray(centre)
+
+
+def det(yaw=0.0, ext=(0.058, 0.058), valid=True, centre=(0.0, 0.0), outline=None,
+        box=None):
+    c = np.asarray(centre, dtype=float)
+    bx = np.asarray(box if box is not None else ext, dtype=float)
+    est_min = np.array([c[0] - bx[0] / 2, c[1] - bx[1] / 2, 0.0])
+    est_max = np.array([c[0] + bx[0] / 2, c[1] + bx[1] / 2, 0.14])
+    d = ObjectDetection(name='o', body_id=1, pixel_count=900, est_min=est_min,
+                        est_max=est_max, yaw=yaw, yaw_valid=valid,
+                        rect_center=c.copy() if valid else None,
+                        body_extents=np.array([ext[0], ext[1], 0.14]) if valid else None,
+                        pixel_steps=STEPS, raw_xy_ext=bx.copy())
+    d.outline_xy = outline
+    return d
+
+
+def boxel(box=(0.058, 0.058), centre=(0.0, 0.0)):
+    c = np.asarray(centre, dtype=float)
+    b = np.asarray(box, dtype=float)
+    return BoxelData(id='o', boxel_type=BoxelType.OBJECT,
+                     min_corner=np.array([c[0] - b[0] / 2, c[1] - b[1] / 2, 0.0]),
+                     max_corner=np.array([c[0] + b[0] / 2, c[1] + b[1] / 2, 0.14]))
+
+
+# ----- A: the pinch from the body outline -------------------------------------
+
+def test_a_seed78_turned_block_gets_its_own_width(fixes):
+    # Seed 78: a 58 mm block turned about 40 deg; its box is 78.4 mm, over
+    # the 76 mm limit, so Q-H (a) offers no grasp.  The outline gives 58 mm.
+    yaw = math.radians(40)
+    box = (0.058 * (math.cos(yaw) + math.sin(yaw)),) * 2
+    hull = square_outline(0.058, yaw)
+    off = pose_belief.fitted_grasp_candidates(yaw, [0.058, 0.058, 0.14], 0.005, np.array(box))
+    assert off[0][1] > 0.076
+    on = pose_belief.fitted_grasp_candidates(yaw, [0.058, 0.058, 0.14], 0.005,
+                                             np.array(box), hull=hull)
+    assert [s for _, s in on] == [pytest.approx(0.058, abs=1e-6)]
+
+
+def test_a_upturned_cup_keeps_its_base_width(fixes):
+    # Q-H (a)'s purpose: an upturned cup's top (52.8 mm) is narrower than its
+    # base (71.8 mm).  Seen from one side the near wall reaches the base rim,
+    # the far rim is hidden; the outline about the top's centre still gives
+    # the base diameter.
+    a = np.linspace(-math.pi / 2, math.pi / 2, 61)
+    near = 0.0359 * np.stack([np.cos(a), np.sin(a)], 1)
+    top = 0.0264 * np.stack([np.cos(2 * a), np.sin(2 * a)], 1)
+    hull = np.concatenate([near, top])
+    for gy in (0.0, 0.4, -1.1):
+        assert 2 * pose_belief.hull_half_along(pose_belief.pad_direction(gy), hull) \
+            == pytest.approx(0.0718, abs=2e-4)
+
+
+def test_a_eye_deadband_block_is_measured_along_the_real_pads(fixes):
+    # REVIEW e-F1-1: a 58 mm block truly at 9 deg, fitted by the eye, is
+    # stored at yaw 0 (the deadband).  The pads close along 0 deg, where the
+    # block is 58 (cos 9 + sin 9) = 66.4 mm wide: the margin stays under the
+    # eye's radius, so the planner looks with the wrist first, as today.
+    fixes['width_outline'] = True
+    yaw = math.radians(9)
+    b = boxel(box=(0.0664, 0.0664))
+    pose_belief.record_detection(
+        b, det(yaw=yaw, outline=square_outline(0.058, yaw), box=(0.0664, 0.0664)), 'eye', True)
+    assert b.yaw == 0.0
+    m = pose_belief.believed_margin(b, 0.04, 0.076, 0.005)
+    assert m == pytest.approx(0.04 - 0.058 * (math.cos(yaw) + math.sin(yaw)) / 2 - 0.002, abs=2e-4)
+    # Holds by about 0.5 mm here: the radius (5.3 mm) is the yaw term plus
+    # this test's 0.5 mm pixel step, against a 4.8 mm margin.  The real
+    # eye's pixels are larger, so its margin to the flip is wider.
+    assert not pose_belief.pose_known(b, 0.04, 0.076, 0.005)
+
+
+def test_a_wrist_outline_stays_over_a_consistent_eye_view_and_goes_after_a_move(fixes):
+    fixes['width_outline'] = True
+    b = boxel()
+    pose_belief.record_detection(b, det(outline=square_outline(0.058, 0.0)), 'wrist', True)
+    wrist = b.body_hull.copy()
+    pose_belief.record_detection(b, det(outline=square_outline(0.060, 0.0)), 'eye', True)
+    assert np.allclose(b.body_hull, wrist)
+    moved = det(centre=(0.05, 0.0), outline=square_outline(0.060, 0.0, centre=(0.05, 0.0)))
+    pose_belief.record_detection(b, moved, 'eye', True)
+    assert 2 * pose_belief.hull_half_along([1.0, 0.0], b.body_hull) == pytest.approx(0.060)
+    assert b.body_hull_ref['cam'] == 'eye'
+
+
+def test_a_an_eye_view_turned_in_place_replaces_the_wrist_outline_a_side_swap_does_not(fixes):
+    # REVIEW_BUILD R2-1: the fitted rectangle may name either side first, so
+    # a quarter turn between two views of an unmoved rectangle is the same
+    # pose (the wrist outline stays); a 20 deg turn in place is a new one.
+    fixes['width_outline'] = True
+    b = boxel(box=(0.07, 0.07))
+    pose_belief.record_detection(b, det(yaw=0.3, ext=(0.04, 0.07), box=(0.07, 0.07),
+                                        outline=square_outline(0.05, 0.3)), 'wrist', True)
+    pose_belief.record_detection(b, det(yaw=0.3 + math.pi / 2 + 0.01, ext=(0.07, 0.04),
+                                        box=(0.07, 0.07), outline=square_outline(0.05, 0.3)),
+                                 'eye', True)
+    assert b.body_hull_ref['cam'] == 'wrist'
+    turned = 0.3 + math.radians(20)
+    pose_belief.record_detection(b, det(yaw=turned, ext=(0.04, 0.07), box=(0.07, 0.07),
+                                        outline=square_outline(0.05, turned)), 'eye', True)
+    assert b.body_hull_ref['cam'] == 'eye'
+    assert b.body_hull_ref['yaw'] == pytest.approx(turned)
+
+
+def test_a_a_refused_larger_rectangle_still_renews_the_outline(fixes):
+    # REVIEW e-F1-3 / b3: a first reading too small sticks in the fused
+    # rectangle (a larger one is refused); the outline takes the latest.
+    fixes['width_outline'] = True
+    b = boxel(box=(0.06, 0.06))
+    pose_belief.record_detection(b, det(ext=(0.037, 0.075), outline=square_outline(0.04, 0.0)),
+                                 'wrist', True)
+    pose_belief.record_detection(b, det(ext=(0.053, 0.053), outline=square_outline(0.053, 0.0)),
+                                 'wrist', True)
+    assert np.allclose(b.body_extents[:2], [0.037, 0.075])          # refused, as today
+    assert 2 * pose_belief.hull_half_along([1.0, 0.0], b.body_hull) == pytest.approx(0.053)
+
+
+def test_a_off_reads_no_outline(fixes):
+    b = boxel(box=(0.0784, 0.0784))
+    b.yaw, b.yaw_valid, b.body_extents = math.radians(40), True, np.array([0.058, 0.058, 0.14])
+    b.body_hull = square_outline(0.058, math.radians(40))
+    assert pose_belief.body_hull(b) is None
+    assert pose_belief.believed_margin(b, 0.04, 0.076, 0.005) is None
+    fixes['width_outline'] = True
+    assert pose_belief.believed_margin(b, 0.04, 0.076, 0.005) == pytest.approx(0.04 - 0.029 - 0.002)
+
+
+def test_a_perception_outline_of_a_turned_block_is_its_size():
+    """A rendered 58 x 58 x 140 mm block turned 30 deg, seen obliquely: the
+    box is about 79 mm, the outline's width along the block's own axes is
+    58 mm within about two pixels."""
+    saved = perception.OUTLINE_XY
+    cid = p.connect(p.DIRECT)
+    try:
+        p.createMultiBody(0, p.createCollisionShape(p.GEOM_PLANE, physicsClientId=cid),
+                          physicsClientId=cid)
+        half = [0.029, 0.029, 0.07]
+        yaw = math.radians(30)
+        body = p.createMultiBody(
+            0.1, p.createCollisionShape(p.GEOM_BOX, halfExtents=half, physicsClientId=cid),
+            p.createVisualShape(p.GEOM_BOX, halfExtents=half, physicsClientId=cid),
+            basePosition=[0.5, 0.0, 0.07],
+            baseOrientation=p.getQuaternionFromEuler([0, 0, yaw]), physicsClientId=cid)
+        view = p.computeViewMatrix([0.0, 0.0, 0.6], [0.5, 0.0, 0.0], [0, 0, 1])
+        proj = p.computeProjectionMatrixFOV(50, 640 / 480, 0.02, 5.0)
+        _, _, _, d, seg = p.getCameraImage(640, 480, viewMatrix=view, projectionMatrix=proj,
+                                           renderer=p.ER_TINY_RENDERER, physicsClientId=cid)
+        buf = np.asarray(d, dtype=float).reshape(480, 640)
+        seg = np.asarray(seg).reshape(480, 640)
+        perception.OUTLINE_XY = False
+        off = perception.detect_objects_from_render(seg, buf, view, proj, {body: 'o'},
+                                                    (0.0, 0.0), 0.0)['o']
+        assert off.outline_xy is None
+        perception.OUTLINE_XY = True
+        on = perception.detect_objects_from_render(seg, buf, view, proj, {body: 'o'},
+                                                   (0.0, 0.0), 0.0)['o']
+        assert on.yaw_valid and len(on.outline_xy) <= 2 * perception.OUTLINE_DIRS
+        hull = perception._convex_hull(on.outline_xy) - on.rect_center[:2]
+        px = float(np.max(np.abs(on.pixel_steps)))
+        box = on.est_max[:2] - on.est_min[:2]
+        assert np.max(box) > 0.075
+        for axis in pose_belief.grasp_axes(yaw):
+            w = 2 * pose_belief.hull_half_along(axis, hull)
+            assert abs(w - 0.058) <= 2.5 * px + 1e-4, (w, px)
+    finally:
+        perception.OUTLINE_XY = saved
+        p.disconnect(cid)
+
+
+# ----- B: no blind box grasp --------------------------------------------------
+
+def test_b_unfitted_body_waits_for_one_complete_wrist_view(fixes):
+    fixes['fit_first'] = True
+    b = boxel(box=(0.04, 0.04))
+    b.pose_radius = 0.001                       # well inside the box margin
+    assert pose_belief.awaiting_fit(b)
+    assert not pose_belief.pose_known(b, 0.04, 0.076, 0.005)
+    assert pose_belief.look_eligible(b, 0.04, 0.076, 0.005)
+    pose_belief.record_detection(b, det(valid=False, box=(0.04, 0.04)), 'eye', True)
+    assert pose_belief.awaiting_fit(b)          # an eye view does not count
+    pose_belief.record_detection(b, det(valid=False, box=(0.04, 0.04)), 'wrist', False)
+    assert pose_belief.awaiting_fit(b)          # nor a partial wrist view
+    pose_belief.record_detection(b, det(valid=False, box=(0.04, 0.04)), 'wrist', True)
+    assert not pose_belief.awaiting_fit(b)      # the fallback: the box sizes it
+    assert pose_belief.pose_known(b, 0.04, 0.076, 0.005)
+    pose_belief.mark_pose_unknown(b)            # it moved: wait again
+    assert pose_belief.awaiting_fit(b)
+
+
+def test_b_box_too_wide_still_looked_at(fixes):
+    fixes['fit_first'] = True
+    b = boxel(box=(0.09, 0.09))
+    assert pose_belief.believed_margin(b, 0.04, 0.076, 0.005) is None
+    assert pose_belief.look_eligible(b, 0.04, 0.076, 0.005)
+    fixes['fit_first'] = False
+    assert not pose_belief.look_eligible(b, 0.04, 0.076, 0.005)
+
+
+def test_b_needs_m8_and_m9_and_leaves_fitted_bodies(fixes):
+    fixes['fit_first'] = True
+    b = boxel(box=(0.04, 0.04))
+    assert pose_belief.awaiting_fit(b)
+    for switch in ('M8', 'M9'):
+        pose_belief.SWITCHES[switch] = False
+        assert not pose_belief.awaiting_fit(b), switch
+        pose_belief.SWITCHES[switch] = True
+    pose_belief.record_detection(b, det(ext=(0.04, 0.04), box=(0.04, 0.04)), 'eye', True)
+    assert pose_belief.uses_fitted_pose(b) and not pose_belief.awaiting_fit(b)
+
+
+def test_b_every_move_resets_the_wait(fixes):
+    # The commanded place and the disturbed pose both reset the count.
+    fixes['fit_first'] = True
+    for mark in (pose_belief.mark_pose_commanded, pose_belief.mark_pose_unknown,
+                 pose_belief.note_moved):
+        b = boxel(box=(0.04, 0.04))
+        pose_belief.record_detection(b, det(valid=False, box=(0.04, 0.04)), 'wrist', True)
+        assert not pose_belief.awaiting_fit(b)
+        mark(b)
+        assert pose_belief.awaiting_fit(b), mark.__name__
+
+
+def test_b_parse_refuses_without_m8(fixes, capsys):
+    from console import run_logger
+    with pytest.raises(SystemExit):
+        run_logger.parse_pipeline_args(['--no-gui', '--grasp-fit-first', 'on', '--m8', 'off'])
+    assert '--grasp-fit-first on needs --m8 on and --m9 on (got --m8 off)' \
+        in capsys.readouterr().err
+    run_logger.parse_pipeline_args(['--no-gui', '--m8', 'off'])        # alone it parses
+    args = run_logger.parse_pipeline_args(['--no-gui'])
+    assert (args.grasp_width_outline, args.grasp_fit_first, args.grasp_aim_fitted,
+            args.fitted_size_uncapped) == ('off',) * 4
+
+
+# ----- C: one aim point -------------------------------------------------------
+
+def test_c_aim_is_the_fitted_centre_else_the_box_centre(fixes):
+    b = boxel(box=(0.07, 0.06), centre=(0.5, 0.1))
+    assert np.allclose(pose_belief.pick_aim_xy(b), [0.5, 0.1])
+    b.yaw, b.yaw_valid, b.body_extents = 0.3, True, np.array([0.05, 0.05, 0.14])
+    b.rect_center = np.array([0.505, 0.098])
+    assert np.allclose(pose_belief.pick_aim_xy(b), [0.505, 0.098])
+    b.rect_center = None
+    assert np.allclose(pose_belief.pick_aim_xy(b), [0.5, 0.1])
+
+
+def test_c_refused_rectangle_still_renews_the_centre(fixes):
+    fixes['aim_fitted'] = True
+    b = boxel(box=(0.06, 0.06))
+    assert pose_belief.record_detection(b, det(ext=(0.037, 0.075)), 'wrist', True)
+    later = det(ext=(0.053, 0.053), centre=(0.004, 0.0))
+    assert pose_belief.record_detection(b, later, 'wrist', True)
+    assert np.allclose(b.body_extents[:2], [0.037, 0.075])          # refused, as today
+    assert np.allclose(b.rect_center, [0.004, 0.0])
+    fixes['aim_fitted'] = False
+    assert not pose_belief.record_detection(b, det(ext=(0.053, 0.053), centre=(0.008, 0.0)),
+                                            'wrist', True)
+    assert np.allclose(b.rect_center, [0.004, 0.0])
+
+
+def test_c_box_writes_keep_move_or_drop_the_centre(fixes):
+    b = boxel(centre=(0.5, 0.0))
+    b.yaw, b.yaw_valid, b.body_extents = 0.0, True, np.array([0.05, 0.05, 0.14])
+    b.rect_center = np.array([0.5, 0.0])
+    pose_belief.aim_after_box_write(b, [0.4, 0.0], False)            # switch off
+    assert b.rect_center is not None
+    fixes['aim_fitted'] = True
+    pose_belief.aim_after_box_write(b, [0.49, 0.0], False)           # 10 mm: jitter
+    assert np.allclose(b.rect_center, [0.5, 0.0])
+    pose_belief.aim_after_box_write(b, [0.48, 0.0], True)            # renewed by its view
+    assert b.rect_center is not None
+    pose_belief.aim_after_box_write(b, None, False, set_to=[0.6, 0.1])
+    assert np.allclose(b.rect_center, [0.6, 0.1])
+    pose_belief.aim_after_box_write(b, [0.40, 0.0], False)           # 100 mm: it moved
+    assert b.rect_center is None
+    b.rect_center = np.array([0.5, 0.0])
+    pose_belief.aim_after_box_write(b, None, False, drop=True, why='stacked')
+    assert b.rect_center is None
+
+
+def test_c_contact_target_aims_at_the_fitted_centre(fixes):
+    from planning import streams
+    b = boxel(box=(0.07, 0.07), centre=(0.5, 0.0))
+    b.yaw, b.yaw_valid, b.body_extents = 0.2, True, np.array([0.05, 0.05, 0.14])
+    b.rect_center = np.array([0.507, 0.003])
+    s = SimpleNamespace(registry=SimpleNamespace(get_boxel=lambda i: b),
+                        surface_z_default=0.0, contact_floor=0.0,
+                        CONTACT_TOP_CLEARANCE=streams.BoxelStreams.CONTACT_TOP_CLEARANCE)
+    g = SimpleNamespace(position=np.array([0.0, 0.0, 0.1]))
+    off = streams.BoxelStreams.contact_target(s, 'o', b, g)
+    assert np.allclose(off[:2], [0.5, 0.0])
+    fixes['aim_fitted'] = True
+    on = streams.BoxelStreams.contact_target(s, 'o', b, g)
+    assert np.allclose(on[:2], [0.507, 0.003]) and on[2] == pytest.approx(off[2])
+
+
+def test_c_a_complete_view_moves_the_centre_only_after_a_box_by_the_same_camera(fixes):
+    # REVIEW_BUILD S3 and R2-2: that view re-set the radius around the new
+    # box, so the aim follows the box, when the box before it carried the
+    # same camera's completion; a partial view, a box by the other camera
+    # or by none (a commanded place) keeps the centre.
+    fixes['aim_fitted'] = True
+    b = boxel(centre=(0.5, 0.0))
+    assert pose_belief.record_detection(b, det(ext=(0.05, 0.05), centre=(0.5, 0.0)), 'eye', True)
+
+    def write(dx, camera, complete):
+        old = pose_belief._box_centre_xy(b).copy()
+        b.min_corner[0] += dx
+        b.max_corner[0] += dx
+        seen = det(valid=False, centre=pose_belief._box_centre_xy(b), box=(0.058, 0.058))
+        renewed = pose_belief.record_detection(b, seen, camera, complete)
+        pose_belief.aim_after_box_write(b, old, renewed, camera=camera, complete=complete)
+
+    def centre_x():
+        return None if b.rect_center is None else round(float(b.rect_center[0]), 6)
+    write(0.004, 'eye', False)
+    assert centre_x() == 0.5                                         # partial: kept
+    write(0.004, 'eye', True)
+    assert centre_x() == 0.504                                       # eye after eye: moves
+    write(0.004, 'wrist', True)
+    assert centre_x() == 0.504                                       # after the eye's box: kept
+    write(0.004, 'eye', True)
+    assert centre_x() == 0.504                                       # after the wrist's box: kept
+    write(0.004, 'eye', True)
+    assert centre_x() == 0.508                                       # eye after eye: moves
+    pose_belief.aim_after_box_write(b, None, False, set_to=[0.6, 0.0], why='commanded place')
+    write(0.004, 'eye', True)
+    assert centre_x() == 0.6                                         # after no camera's box: kept
+    write(0.004, 'eye', True)
+    assert centre_x() == 0.604
+    write(0.02, 'eye', True)
+    assert b.rect_center is None                                     # over 15 mm: dropped
+
+
+def test_c_pose_unknown_drops_the_centre(fixes):
+    b = boxel(centre=(0.5, 0.0))
+    b.yaw, b.yaw_valid, b.body_extents = 0.0, True, np.array([0.05, 0.05, 0.14])
+    b.rect_center = np.array([0.503, 0.0])
+    pose_belief.mark_pose_unknown(b)                                 # switch off: kept
+    assert b.rect_center is not None
+    fixes['aim_fitted'] = True
+    pose_belief.mark_pose_unknown(b)
+    assert b.rect_center is None and b._box_cam is None
+    assert np.allclose(pose_belief.pick_aim_xy(b), [0.5, 0.0])
+
+
+def _exec_case(monkeypatch, complete, rect_center=(0.505, 0.098)):
+    from acting import execution
+    monkeypatch.setattr(execution, 'detection_complete', lambda *a: complete)
+    b = boxel(box=(0.06, 0.06), centre=(0.5, 0.1))
+    b.yaw, b.yaw_valid, b.body_extents = 0.3, True, np.array([0.05, 0.05, 0.14])
+    b.rect_center = None if rect_center is None else np.array(rect_center)
+    env = SimpleNamespace(_depth_buffer_to_meters=lambda d: d,
+                          _view_and_projection_matrices=lambda: (None, None))
+    fresh = SimpleNamespace(yaw_valid=True, rect_center=np.array([0.51, 0.09]))
+    aabb = (b.min_corner.copy(), b.max_corner.copy())
+    shift = np.array([0.003, -0.002])
+    est = np.array([0.5 + shift[0], 0.1 + shift[1], 0.07])
+    return execution, b, env, fresh, aabb, shift, est
+
+
+def test_c_executor_aims_at_the_fresh_centre_only_from_a_complete_render(monkeypatch, fixes):
+    # REVIEW_BUILD S2, REVIEW e-F4-2: the arm above the body can hide part
+    # of its top, so only a complete pre-descent render gives the aim.
+    fixes['aim_fitted'] = True
+    box_after = ([0, 0, 0], [1, 1, 1])
+    ex, b, env, fresh, aabb, shift, est = _exec_case(monkeypatch, True)
+    aim = ex._aim_fitted_xy(env, b, 'o', aabb, fresh, None, est, (0, 0, 'd', 's'), box_after)
+    assert np.allclose(aim, [0.51, 0.09])
+    ex, b, env, fresh, aabb, shift, est = _exec_case(monkeypatch, False)
+    aim = ex._aim_fitted_xy(env, b, 'o', aabb, fresh, None, est, (0, 0, 'd', 's'), box_after)
+    assert np.allclose(aim, np.array([0.505, 0.098]) + shift)     # held centre + shift
+    ex, b, env, fresh, aabb, shift, est = _exec_case(monkeypatch, True)
+    reg = np.array([0.5, 0.1, 0.07])                                # no re-observation
+    aim = ex._aim_fitted_xy(env, b, 'o', aabb, None, 'not seen', reg, None, None)
+    assert np.allclose(aim, [0.505, 0.098])                          # the held centre
+    ex, b, env, fresh, aabb, shift, est = _exec_case(monkeypatch, False, rect_center=None)
+    aim = ex._aim_fitted_xy(env, b, 'o', aabb, fresh, None, est, (0, 0, 'd', 's'), box_after)
+    assert np.allclose(aim, np.array([0.5, 0.1]) + shift)          # box centre + shift
+
+
+def _grasp():
+    return SimpleNamespace(position=np.array([0.0, 0.0, 0.1]),
+                           orientation=np.array([1.0, 0.0, 0.0, 0.0]))
+
+
+def test_c_compute_kin_checks_the_reach_at_the_aim(fixes):
+    from planning import streams
+    b = boxel(box=(0.07, 0.07), centre=(0.5, 0.0))
+    b.yaw, b.yaw_valid, b.body_extents = 0.2, True, np.array([0.05, 0.05, 0.14])
+    b.rect_center = np.array([0.507, 0.003])
+    seen = []
+    s = SimpleNamespace(view_boxel_ids=set(), registry=SimpleNamespace(get_boxel=lambda i: b),
+                        place_centre=lambda o, bd: np.asarray(bd.center, dtype=float),
+                        ee_reachable=lambda t: seen.append(np.asarray(t)) or False,
+                        region_reach_aim=lambda *a: None)
+    assert list(streams.BoxelStreams.compute_kin_solution(s, 'o', 'o', _grasp())) == []
+    fixes['aim_fitted'] = True
+    assert list(streams.BoxelStreams.compute_kin_solution(s, 'o', 'o', _grasp())) == []
+    assert np.allclose(seen[0][:2], [0.5, 0.0]) and np.allclose(seen[1][:2], [0.507, 0.003])
+    assert seen[0][2] == pytest.approx(seen[1][2])
+
+
+def test_c_blocked_pick_descent_starts_above_the_aim(fixes):
+    from planning import pick_blockers
+    b = boxel(box=(0.07, 0.07), centre=(0.5, 0.0))
+    b.yaw, b.yaw_valid, b.body_extents = 0.2, True, np.array([0.05, 0.05, 0.14])
+    b.rect_center = np.array([0.507, 0.003])
+    seen = []
+    s = SimpleNamespace(robot_id=0, physics_client=0,
+                        ee_reachable=lambda t: seen.append(np.asarray(t)) or False)
+    assert pick_blockers.descent(s, b, _grasp()) is None
+    fixes['aim_fitted'] = True
+    assert pick_blockers.descent(s, b, _grasp()) is None
+    assert np.allclose(seen[0][:2], [0.5, 0.0]) and np.allclose(seen[1][:2], [0.507, 0.003])
+
+
+# ----- D: no 76 mm cut --------------------------------------------------------
+
+def test_d_wide_body_stored_as_measured_and_refused(fixes):
+    b = boxel(box=(0.09, 0.03))
+    pose_belief.record_detection(b, det(ext=(0.09, 0.03), box=(0.09, 0.03)), 'wrist', True)
+    assert b.body_extents[0] == pytest.approx(0.076)                 # today: cut
+    fixes['size_uncapped'] = True
+    c = boxel(box=(0.09, 0.03))
+    pose_belief.record_detection(c, det(ext=(0.09, 0.03), box=(0.09, 0.03)), 'wrist', True)
+    assert c.body_extents[0] == pytest.approx(0.09)
+    # From the rectangle alone (no box): today the cut stored 76 mm, so the
+    # family pinching along the body passes the 76 mm span gate; with D the
+    # measured 90 mm fails it.  The family across (30 mm) stays either way.
+    def passing(bd):
+        spans = [s for _, s in pose_belief.fitted_grasp_candidates(
+            bd.yaw, bd.body_extents, 0.005)]
+        return sorted(round(s, 6) for s in spans if s <= 0.076 + 1e-9)
+    assert passing(b) == [0.03, 0.076]
+    assert passing(c) == [0.03]

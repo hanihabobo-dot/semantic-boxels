@@ -16,6 +16,8 @@ meanings are in the help text):
       motion checks         --path-check-step  --search-sample-ratio
                             --sense-gate
     M8 to M10               --m8  --m9  --m10  --pick-aperture-from-pose
+                            --grasp-width-outline  --grasp-fit-first
+                            --grasp-aim-fitted  --fitted-size-uncapped
                             --sense-over-region
     look, eye, interior     --look  --eye  --eye-start-joints
       regions, M7           --pick-blockers  --interior-regions  --m7
@@ -37,6 +39,7 @@ The rules applied to the parsed arguments, one function each, in call order:
   _apply_random_pairs_rules          random-pairs errors, auto seed, distractor
   _default_scene_for_stack_goal      stack goal on the default scene: stack
   _check_pick_blockers               --pick-blockers on needs --look boxel
+  _check_grasp_fixes                 pick fixes A and C need --m9 on, B --m8 and --m9
 """
 
 import argparse
@@ -227,6 +230,29 @@ def parse_pipeline_args(argv=None):
         '--pick-aperture-from-pose', choices=['off', 'on'], default='on',
         help="M8's aperture rule: open the pads to the pinch half-width "
              "plus pose_radius plus 8 mm (capped at the finger limit).")
+    # The pick fixes of the box audit (tracks/shadows/pick_size_audit; Hani,
+    # 2026-12-03, "okay go"), one switch each, OFF by default until their
+    # paired runs and his word decide (pose_belief.PICK_FIXES).
+    parser.add_argument(
+        '--grasp-width-outline', choices=['off', 'on'], default='off',
+        help='Pick fix A: size the pinch on the body outline (the hull of '
+             'every body pixel of the latest complete fitted view, along '
+             'the pads) instead of the wider of the fitted rectangle and '
+             'the registry box (Q-H (a)).')
+    parser.add_argument(
+        '--grasp-fit-first', choices=['off', 'on'], default='off',
+        help='Pick fix B: a body with no fitted pose is not picked from its '
+             'box until one complete wrist view since it last moved; then '
+             'the box sizes the pick (logged).  Needs --m8 on and --m9 on.')
+    parser.add_argument(
+        '--grasp-aim-fitted', choices=['off', 'on'], default='off',
+        help='Pick fix C: the reach check, the blocked-pick descent and the '
+             'pick aim at one point, the fitted centre, kept fresh at every '
+             'box write (the box centre for a body without one).')
+    parser.add_argument(
+        '--fitted-size-uncapped', choices=['off', 'on'], default='off',
+        help='Pick fix D: store the fused top-face rectangle as measured, '
+             'not cut at the 76 mm grip limit.')
     # BF#52 (2026-10-30): with M8 on, the fixed eye senses a region from the
     # target's pick configuration over it when the arm there keeps out of
     # the view (static facts, pddlstream_planner.over_region_facts), and the
@@ -498,6 +524,7 @@ def parse_pipeline_args(argv=None):
     _apply_random_pairs_rules(args, parser, argv)
     _default_scene_for_stack_goal(args)
     _check_pick_blockers(args, parser)
+    _check_grasp_fixes(args, parser)
 
     return args
 
@@ -617,3 +644,19 @@ def _check_pick_blockers(args, parser):
         parser.error(f"--pick-blockers on needs --look boxel (got --look "
                      f"{args.look}): the pick-blocker domain is built on the "
                      f"boxel look's domain.")
+
+
+def _check_grasp_fixes(args, parser):
+    # The pick fixes A, B and C act on fitted bodies (M9), and B holds back
+    # M8's pose commit: an arm labelled "on" that cannot act would be
+    # mislabelled, so those combinations are refused.  D needs nothing.
+    need = [('grasp_width_outline', '--grasp-width-outline', ('m9',)),
+            ('grasp_fit_first', '--grasp-fit-first', ('m8', 'm9')),
+            ('grasp_aim_fitted', '--grasp-aim-fitted', ('m9',))]
+    for attr, flag, switches in need:
+        if getattr(args, attr, 'off') != 'on':
+            continue
+        off = [s for s in switches if getattr(args, s, 'on') != 'on']
+        if off:
+            parser.error(f"{flag} on needs " + ' and '.join(f'--{s} on' for s in switches)
+                         + f" (got {', '.join(f'--{s} off' for s in off)}).")
