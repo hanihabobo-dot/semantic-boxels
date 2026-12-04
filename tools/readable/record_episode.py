@@ -16,11 +16,11 @@ Episodes: r<seed> (the paper's arm R on a generated find_dice scene: the
 harness's command for arm O, then the declared string, see "The entries"),
 a tabletop base of TABLETOP with _look (the tabletop start `run boxels
 -Headless -Look boxel -Eye arm`), and any of these with _m7off (its --m7
-off twin).  The seven recordings made again on 4 Dec 2026 have a P after
-the letters: rP<seed> (r<seed>'s argv under the new tape's name) and a new
-tabletop base with _look (stackP<seed>, rpP<seed>, rpP<seed>o<n>: what
-`run boxels -Headless` builds today).  The parent takes an episode's argv
-from its entry only; it refuses positional arguments.
+off twin).  The seven recordings made again on Hani's word of 4 Dec 2026
+have a P after the letters: rP<seed> (r<seed>'s argv under the new tape's
+name) and a new tabletop base with _look (stackP<seed>, rpP<seed>,
+rpP<seed>o<n>: what `run boxels ... -Headless` builds).  The parent takes
+an episode's argv from its entry only; it refuses positional arguments.
 --record-set counts, at storing, the ledger rows SPEC D3 and D4 decide on
 (STORED.json beside each tape, STORE.json over the set), records a run
 that holds m7_suspension rows again at once with execution.M7_SUSPEND_S =
@@ -171,11 +171,11 @@ TABLETOP_NEW = {
 RUN_BOXELS_SETUP = ['--interior-regions', 'on', '--hide-from', 'arm']    # run.ps1 adds it to every run boxels
 _NEW_TABLETOP = re.compile(r'(?P<kind>stackP|rpP)(?P<seed>0|[1-9][0-9]*)(?:o(?P<occ>[1-9][0-9]*))?$')
 # The episodes of pin 47: arm R, the look with the robot camera, on generated
-# scenes and on the tabletop.  Since 4 Dec 2026 these are the seven runs made
-# again with that day's code (Hani, 4 Dec: "7 runs again with today's code"),
-# each under its old name with a P after the letters: the four find_dice
-# scenes again, and on the tabletop the same seed, counts and goal as
-# `run boxels -Headless` starts them now.  The seven tapes of 25 Nov
+# scenes and on the tabletop.  These are the seven runs made again on Hani's
+# word of 4 Dec 2026 ("7 runs again with today's code"), each under its old
+# name with a P after the letters: the four find_dice scenes again, and on
+# the tabletop the same seed, counts and goal as `run boxels ... -Headless`
+# starts them since then.  The seven tapes of 25 Nov
 # (ARM_R_EPISODES_25NOV) are kept and their entries still resolve; two later
 # changes of the planner's start facts have no switch, so they do not replay.
 ARM_R_EPISODES = ('rP140', 'rP141', 'rP204', 'rP293', 'rpP0_look', 'rpP1o3_look', 'stackP0_look')
@@ -199,8 +199,8 @@ ARM_R_EPISODES_25NOV = ('r140', 'r141', 'r204', 'r293', 'rp0_look', 'rp1o3_look'
 #                     The declared string names the look, the camera and
 #                     interior regions itself.
 #   rP<seed>          r<seed>'s entry, word for word, under the name of the
-#                     tape made again on 4 Dec 2026 (the spec's 'again_of'
-#                     names r<seed>).
+#                     tape made again on the word of 4 Dec 2026 (the spec's
+#                     'again_of' names r<seed>).
 #   <base>_look       a TABLETOP base as `run boxels -Headless -Look boxel
 #                     -Eye arm` starts it (PLAN 5.8's tabletop start in R;
 #                     run.ps1 adds ` --look boxel` and ` --eye arm` after the
@@ -408,7 +408,12 @@ def entry(name):
             scene[-1] = new['occ']
         argv = ([HEADLESS_WORD] + scene[:2] + ['--seed', new['seed']] + scene[2:] + LOOK_ARGV
                 + RUN_BOXELS_SETUP + [DEPARTURE_FLAG, 'normal', '--no-telemetry'])
-        spec = {'kind': 'boxels', 'argv': argv, 'config': 'R', 'tabletop_of': tabletop, 'new': True}
+        # The launcher's words for this base (run.ps1: -Scene, -Goal and
+        # -Occluders are named only where they differ from its own).
+        words = {'stackP': ' -Scene stack -Goal stack -Occluders 0',
+                 'rpP': f' -Occluders {new["occ"]}' if new['occ'] is not None else ''}[new['kind']]
+        spec = {'kind': 'boxels', 'argv': argv, 'config': 'R', 'tabletop_of': tabletop, 'new': True,
+                'launcher': f'run boxels -Seed {new["seed"]}{words} -Headless'}
     else:
         m = _CONFIG_ENTRY.match(base)
         if m is None:
@@ -493,7 +498,7 @@ def entry_notes(name):
     spec = entry(name)
     if spec.get('new'):
         lines = [f'episode {name}: configuration R on the tabletop, {spec["kind"]}, argv {spec["argv"]}',
-                 f'a new tabletop recording under today\'s defaults: {spec["tabletop_of"]} as run boxels -Headless '
+                 f'a new tabletop recording under today\'s defaults: {spec["tabletop_of"]} as {spec["launcher"]} '
                  f'builds it ({" ".join(LOOK_ARGV + RUN_BOXELS_SETUP)} are run.ps1\'s, {HEADLESS_WORD} is '
                  f'-Headless\'s); the recorder adds {DEPARTURE_FLAG} normal --no-telemetry']
     elif 'tabletop_of' in spec:
@@ -522,8 +527,8 @@ def entry_notes(name):
                  '--save-screenshots']
         if 'again_of' in spec:
             lines.append(f'made again: the entry of {spec["again_of"]}, word for word, under the name of the '
-                         f'tape recorded again on 4 Dec 2026 with that day\'s code; the tape of '
-                         f'{spec["again_of"]} (25 Nov 2026) is kept')
+                         f'tape made again on Hani\'s word of 4 Dec 2026 (the seven runs again with the code '
+                         f'of then); the tape of {spec["again_of"]} (25 Nov 2026) is kept')
     if spec['m7'] == 'off':
         lines.append(f'm7: the --m7 off twin of {spec["twin_of"]} (SPEC D3), --m7 off after the command it '
                      f'reproduces')

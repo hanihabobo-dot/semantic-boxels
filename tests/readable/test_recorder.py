@@ -217,7 +217,10 @@ def test_new_tabletop_entries_are_run_boxels_headless_of_today():
     assert len(found) == 1
     flags = re.findall(r'(--[a-z-]+) \$\w+', found[0])
     assert flags == ['--scene', '--seed', '--goal', '--n-occluders']
-    want = {'stackP7_look': ['stack', '7', 'stack', '0'], 'rpP0_look': ['random-pairs', '0', 'holding', '2']}
+    want = {'stackP7_look': ['stack', '7', 'stack', '0'], 'rpP0_look': ['random-pairs', '0', 'holding', '2'],
+            'rpP1o3_look': ['random-pairs', '1', 'holding', '3']}
+    launcher = {'stackP7_look': 'run boxels -Seed 7 -Scene stack -Goal stack -Occluders 0 -Headless',
+                'rpP0_look': 'run boxels -Seed 0 -Headless', 'rpP1o3_look': 'run boxels -Seed 1 -Occluders 3 -Headless'}
     for name, values in want.items():
         e = rec.entry(name)
         mine = [x for pair in zip(flags, values) for x in pair]
@@ -229,6 +232,7 @@ def test_new_tabletop_entries_are_run_boxels_headless_of_today():
         i = e['argv'].index('--log-level')
         assert twin == e['argv'][:i] + ['--m7', 'off'] + e['argv'][i:]
         assert rec.entry_notes(name)[1].startswith('a new tabletop recording under today')
+        assert f'{name[:-5]} as {launcher[name]} builds it' in rec.entry_notes(name)[1]
     for bad in ('stackP_look', 'stackP07_look', 'rpP3', 'stackp3_look', 'stackP3x_look'):
         with pytest.raises(rec.EntryError):
             rec.entry(bad)
@@ -278,17 +282,23 @@ def test_the_seven_made_again_have_a_p_after_the_letters():
 
 def test_made_again_names_resolve_their_twins_and_refuse_the_other_forms():
     """rP<seed> and rpP<seed>o<n>: the twin puts --m7 off before the
-    recorder's words.  Refused: a look on the bridge, a seed with a leading
-    zero, the launcher's own count as an o form (one argv, one name), a
-    count of zero, a count for the stack scene, a base without _look."""
+    recorder's words.  Refused by their own check: the launcher's own count
+    as an o form (one argv, one name) and a count for the stack scene.
+    Refused because no name form matches: a look on the bridge, a seed with a
+    leading zero, no seed, a seed that is no number, a capital R, a count of
+    zero, a count with a leading zero, an empty count, a base without _look."""
     for name in ('rP140', 'rpP1o3_look'):
         on, off = rec.entry(name), rec.entry(name + rec.TWIN_SUFFIX)
         i = on['argv'].index('--log-level')
         assert off['argv'] == on['argv'][:i] + ['--m7', 'off'] + on['argv'][i:]
         assert (off['m7'], off['twin_of'], on['m7']) == ('off', name, 'default')
-    for bad in ('rP140_look', 'rP0140', 'rP', 'rPx', 'RP140', 'rpP0o2_look', 'rpP1o0_look', 'rpP1o03_look',
-                'stackP0o3_look', 'rpP1o3', 'rpP1o_look'):
-        with pytest.raises(rec.EntryError):
+    with pytest.raises(rec.EntryError, match='is what run boxels passes itself'):
+        rec.entry('rpP0o2_look')
+    with pytest.raises(rec.EntryError, match='built without the occluder count'):
+        rec.entry('stackP0o3_look')
+    for bad in ('rP140_look', 'rP0140', 'rP', 'rPx', 'RP140', 'rpP1o0_look', 'rpP1o03_look', 'rpP1o3',
+                'rpP1o_look'):
+        with pytest.raises(rec.EntryError, match='the names are r<seed> or rP<seed>'):
             rec.entry(bad)
 
 

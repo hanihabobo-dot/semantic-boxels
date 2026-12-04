@@ -267,8 +267,8 @@ python tools/readable/record_episode.py --coverage DIR/rec/main_lines.json [...]
 ```
 
 Episodes (`ARM_R_EPISODES`, the default of `--episodes`): the seven runs
-made again on 4 Dec 2026 with that day's code, each under its old name with
-a P after the letters. `rP140`, `rP141`, `rP204`, `rP293`: arm R on
+made again on Hani's word of 4 Dec 2026 (the seven runs again with the code
+of then), each under its old name with a P after the letters. `rP140`, `rP141`, `rP204`, `rP293`: arm R on
 TAMPURA's generated find_dice scene of that seed (the harness's command for
 arm O, then the declared string, which names `--interior-regions on --look
 boxel --eye arm` itself); `rP<seed>` has the argv of `r<seed>`.

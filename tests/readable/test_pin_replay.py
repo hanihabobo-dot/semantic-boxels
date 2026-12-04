@@ -29,7 +29,7 @@ under the pipeline lock and through the health gate (PLAN rule 17):
         flock /root/sb_pipeline.lock /root/armO-venvA/bin/python -m pytest -q tests/readable/test_pin_replay.py
 
 READABLE_EPISODE_ONLY=p47_replay_rpP0_look,p30_planner_failed limits the fresh
-generation (an id the group does not hold selects nothing).  The unit tests
+generation (an id the group does not hold is refused).  The unit tests
 at the top need neither folder, start no
 physics client and import no pipeline module (they run on Windows too).
 """
@@ -68,6 +68,9 @@ import pin_outputs as po  # noqa: E402
 GOLDEN = po.readable_path(po.GOLDEN_VAR)   # absolute, or None when unset (SPEC D11)
 TAPES = os.environ.get('READABLE_TAPES')
 ONLY = [s for s in os.environ.get('READABLE_EPISODE_ONLY', '').split(',') if s]
+if [s for s in ONLY if s not in po.GROUPS['episode']]:
+    raise ValueError(f'READABLE_EPISODE_ONLY names no pin of the group episode: '
+                     f'{[s for s in ONLY if s not in po.GROUPS["episode"]]}')
 PINS = [p for p in po.GROUPS['episode'] if not ONLY or p in ONLY]
 REPLAY_PINS = [p for p in PINS if p.startswith('p47_replay_')]
 SCRIPTED_PINS = [p for p in PINS if p.startswith('p47_scripted_')]
@@ -105,26 +108,29 @@ SCRIPTED_EXPECT = {
 KNOWN_LIVE_DIFFERENCES = {}
 
 # The seven recordings of the paper's setup (the look, the robot camera): four
-# on find_dice and three on the tabletop, made again on 4 Dec 2026 with that
-# day's code (Hani, 4 Dec 2026: "7 runs again with today's code"; the tapes of
-# 25 Nov are kept, record_episode.ARM_R_EPISODES_25NOV, and no longer replay).
+# on find_dice and three on the tabletop, made again on Hani's word of 4 Dec
+# 2026 ("7 runs again with today's code"; the tapes of 25 Nov are kept,
+# record_episode.ARM_R_EPISODES_25NOV, and no longer replay).
 # A recording and its replay are made by the same code, so a replay equals
 # its live recording in every compared record: any difference that the
 # tables below do not name fails
 # test_paper_recordings_differ_from_live_only_by_accepted_off_entries, and
 # the tables are empty.
-# The tables are for a later change after which a run writes an entry these
-# seven lack (a switch that is off in the paper's setup, a new field of a
-# record).  It names the entry here with its value, by the record that holds
-# it, and a replay may then differ from its live recording by that entry
-# alone:
+# The tables are for a later change after which a run writes a switch these
+# seven lack (one that is off in the paper's setup).  It names the entry here
+# with its value, by the record that holds it, and a replay may then differ
+# from its live recording by that entry alone:
 #   * 'run_config': entries of the run record.  The test accepts each only
 #     as an entry that the replay's timing_summary.json holds and the live
 #     one lacks, and checks its value there.  A tabletop replay stores the
 #     run record in timing_summary.json; a find_dice replay stores none.
 #   * 'bridge_episode.json' and 'domain_row': switches of the bridge's
 #     record and of the ledger's domain row.
-#   * 'bridge_record': the bridge record's own entries beside its switches.
+#   * 'bridge_record': the bridge record's own top entries beside its
+#     switches.
+# The tables take nothing else: a new field of timing_summary.json outside
+# the run record, of world_counts.json or of a ledger row needs its own lines
+# in the test.
 # A red of that test is read first: the cause is found and written down, the
 # unequal outputs are kept, and neither a second recording nor an entry here
 # is made to turn it green.
@@ -384,6 +390,9 @@ def test_group_episode_registers_pins_30_34_46_47():
     assert [i for i in ids if i.startswith('p47_scripted_')] == [
         f'p47_scripted_{s}' for s in scripted_tapes.SCENARIOS]
     assert sorted(SCRIPTED_EXPECT) == sorted(scripted_tapes.SCENARIOS)
+    for source in (scripted_tapes.BOXELS + scripted_tapes.BRIDGE + scripted_tapes.PICK_GIVEUP_ONLY
+                   + (scripted_tapes.STACK,)):
+        rec.entry(source)                    # a source the recorder cannot record is a mistyped name
     for pid in ids:
         if pid.startswith('p46_') or pid in ('p47_scripted_home_split', 'p47_scripted_home_not_reached') or (
                 pid[len('p47_replay_'):] in arms and not pid.endswith('_look')):
@@ -637,6 +646,9 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     vs = json.loads((fresh / pin_id / 'vs_live.json').read_text(encoding='utf-8'))
     for name in EQUAL_TO_LIVE:
         assert name not in vs or vs[name]['equal'], f'{pin_id}: {name} differs from the live episode'
+    for key in ('status', 'rc', 'child_exit', 'exit_reason', 'success', 'solve_calls', 'outcome'):
+        assert vs['result']['replay'][key] == vs['result']['live'][key], \
+            f'{pin_id}: result.json {key} differs from the live episode: {vs["result"]}'
     led = vs['ledger']
     assert led['live_rows'] == led['replay_rows'] and led['kinds_live'] == led['kinds_replay'], led
     assert len(led['first_differences']) < 5, 'more ledger rows differ than the comparison lists'

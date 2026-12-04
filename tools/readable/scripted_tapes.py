@@ -36,8 +36,8 @@ import sys
 from pathlib import Path
 
 # Candidate sources: episodes ``record_episode.py --record-set`` records by
-# default (ARM_R_EPISODES, the seven runs made again on 4 Dec 2026), in the
-# order a rule tries them.
+# default (ARM_R_EPISODES, the seven runs made again on Hani's word of 4 Dec
+# 2026), in the order a rule tries them.
 BOXELS = ('rpP0_look', 'rpP1o3_look')
 STACK = 'stackP0_look'
 BRIDGE = ('rP140', 'rP141', 'rP204', 'rP293')
