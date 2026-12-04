@@ -163,7 +163,7 @@ def test_with_the_limit_at_zero_a_low_reading_is_recorded_but_stops_nothing():
         assert len(sim.started) == 1 and mem['avail_min_kb'] == 1 * GB and mem['min_avail_limit_kb'] == 0
 
 
-def test_the_lock_is_released_and_yielded_after_a_normal_episode():
+def test_the_lock_is_released_after_a_normal_episode_once_its_outputs_are_in():
     with tempfile.TemporaryDirectory() as tmp, Sim(lock_fd=9) as sim:
         posted = []
         batch.run_under_lock(_args(tmp, no_lock=False), ['x'], tmp, {}, os.path.join(tmp, 'c.log'), 60,
@@ -377,3 +377,141 @@ def test_the_stop_line_and_the_closing_report():
     text = out.getvalue()
     assert 'memory: 1 episodes' in text and 'processes of this batch left: none' in text
     assert "new in /dev/shm since the batch started: ['sem.new']" in text
+
+
+# ---- a first attempt the batch was stopped in: one row, never a second run ---------------------------
+
+def _stopped_episode_t(calls, stop_on=3, exc=SystemExit(128 + 15)):
+    """An episode_t whose process starts (its console exists) and that is stopped on seed stop_on,
+    as SIGTERM to the batch stops it; on any other seed it ends with a failure row."""
+    def fake(a, seed, stamp, target, source):
+        calls.append(seed)
+        d = batch.run_dir_of(a, seed, stamp, 'T')
+        os.makedirs(d, exist_ok=True)              # as episode_t makes it
+        with open(os.path.join(d, 'console.log'), 'w') as f:
+            f.write('started\n')
+        if seed == stop_on:
+            raise exc
+        return {'arm': 'T', 'seed': seed, 'attempt': 0, 'status': 'failure', 'success': False,
+                'wall_s': 1.0, 'target': target}
+    return fake
+
+
+def _rows(results):
+    with open(results) as f:
+        return [json.loads(line) for line in f]
+
+
+def test_a_batch_stopped_in_an_episode_writes_its_row_and_no_later_batch_runs_it_again():
+    calls = []
+    given = {'3': 'orange_object', '4': 'blue_object'}
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        results = os.path.join(tmp, 'results.jsonl')
+        a = _args(tmp, seeds='3,4')
+        with mock.patch.object(batch, 'episode_t', _stopped_episode_t(calls)):
+            try:
+                batch.run_seeds(a, ['T'], given, {}, results, [])
+                raise AssertionError('the stop was expected to pass through')
+            except SystemExit as e:
+                assert e.code == 143
+        rows = _rows(results)
+        assert calls == [3] and len(rows) == 1                       # seed 4 never started
+        r = rows[0]
+        assert (r['arm'], r['seed'], r['attempt'], r['status'], r['success']) == ('T', 3, 0, 'interrupted', False)
+        assert 'SystemExit(143)' in r['interrupted'] and r['own_record'] is None
+        assert (r['target'], r['target_source']) == ('orange_object', 'given (targets file)')
+        assert r['run_dir'].endswith('_T') and r['code'] == 'test'
+        # the batch is started again: seed 3 is on file and is not run, seed 4 runs
+        with mock.patch.object(batch, 'episode_t', _stopped_episode_t(calls, stop_on=None)):
+            batch.run_seeds(a, ['T'], given, batch.load_rows(results), results, [])
+        assert calls == [3, 4]
+        assert [(r['seed'], r['status']) for r in _rows(results)] == [(3, 'interrupted'), (4, 'failure')]
+
+
+def test_an_episode_a_killed_batch_left_without_a_row_gets_its_row_at_the_next_start():
+    calls = []
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        results = os.path.join(tmp, 'results.jsonl')
+        a = _args(tmp, seeds='3,4')
+        left = batch.run_dir_of(a, 3, '2026-12-04_10-00-00', 'T')    # what SIGKILL or a shutdown leaves
+        os.makedirs(os.path.join(left, 'run'))
+        with open(os.path.join(left, 'console.log'), 'w') as f:
+            f.write('started\n')
+        with open(os.path.join(left, 'run', 'tampura_on_sb_episode.json'), 'w') as f:
+            json.dump({'status': 'done', 'world_held': True, 'tampura_reward': True}, f)
+        other = batch.run_dir_of(a, 33, '2026-12-04_10-00-00', 'T')  # another seed's: not seed 3's
+        os.makedirs(other)
+        open(os.path.join(other, 'console.log'), 'w').close()
+        produced = []
+        with mock.patch.object(batch, 'episode_t', _stopped_episode_t(calls, stop_on=None)):
+            batch.run_seeds(a, ['T'], {'3': 'orange_object', '4': 'blue_object'}, {}, results, produced)
+        assert calls == [4]                                          # seed 3 is not run a second time
+        rows = _rows(results)
+        assert [(r['seed'], r['status']) for r in rows] == [(3, 'interrupted'), (4, 'failure')]
+        assert rows[0]['run_dir'] == left and 'found at the start of a batch' in rows[0]['interrupted']
+        assert rows[0]['own_record'] == {'status': 'done', 'world_held': True, 'tampura_reward': True}
+        assert len(produced) == 2 and json.loads(json.dumps(rows[0])) == rows[0]
+
+
+def test_a_run_directory_without_a_console_is_an_episode_that_never_started_and_runs():
+    calls = []
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        results = os.path.join(tmp, 'results.jsonl')
+        a = _args(tmp)
+        os.makedirs(batch.run_dir_of(a, 3, '2026-12-04_10-00-00', 'T'))    # stopped while it queued for the lock
+        with mock.patch.object(batch, 'episode_t', _stopped_episode_t(calls, stop_on=None)):
+            batch.run_seeds(a, ['T'], {'3': 'orange_object'}, {}, results, [])
+        assert calls == [3] and [(r['status'], r['attempt']) for r in _rows(results)] == [('failure', 0)]
+
+
+def test_low_memory_before_the_episode_starts_leaves_no_row_and_the_seed_runs_later():
+    def low(a, seed, stamp, target, source):
+        os.makedirs(batch.run_dir_of(a, seed, stamp, 'T'))                 # the folder, no console: nothing started
+        raise memguard.LowMemory('start', 3 * GB, 4 * GB, 'seed %d arm T' % seed)
+
+    calls = []
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        results = os.path.join(tmp, 'results.jsonl')
+        a = _args(tmp)
+        with mock.patch.object(batch, 'episode_t', low):
+            try:
+                batch.run_seeds(a, ['T'], {'3': 'orange_object'}, {}, results, [])
+                raise AssertionError('memguard.LowMemory was expected')
+            except memguard.LowMemory:
+                pass
+        assert not os.path.exists(results)
+        with mock.patch.object(batch, 'episode_t', _stopped_episode_t(calls, stop_on=None)):
+            batch.run_seeds(a, ['T'], {'3': 'orange_object'}, {}, results, [])
+        assert calls == [3] and [r['status'] for r in _rows(results)] == ['failure']
+
+
+def test_our_arms_stopped_episode_still_gives_the_target_its_console_named_to_the_planner():
+    seen = []
+
+    def fake_t(a, seed, stamp, target, source):
+        seen.append((seed, target, source))
+        return {'arm': 'T', 'seed': seed, 'attempt': 0, 'status': 'failure', 'success': False,
+                'wall_s': 1.0, 'target': target}
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        results = os.path.join(tmp, 'results.jsonl')
+        a = _args(tmp)
+        left = batch.run_dir_of(a, 3, '2026-12-04_10-00-00', 'S')
+        os.makedirs(left)
+        with open(os.path.join(left, 'console.log'), 'w') as f:
+            f.write('  Target: blue_object\n')
+        with mock.patch.object(batch, 'episode_t', fake_t), \
+                mock.patch.object(batch, 'episode_s', lambda *x: (_ for _ in ()).throw(AssertionError('ran again'))):
+            batch.run_seeds(a, ['S', 'T'], {}, {}, results, [])
+        rows = _rows(results)
+        assert [(r['arm'], r['status'], r['target']) for r in rows] == \
+            [('S', 'interrupted', 'blue_object'), ('T', 'failure', 'blue_object')]
+        assert seen == [(3, 'blue_object', 'S record')] and rows[0]['own_record'] is None
+
+
+def test_the_first_row_of_a_seed_and_arm_is_its_result():
+    with tempfile.TemporaryDirectory() as tmp:
+        results = os.path.join(tmp, 'results.jsonl')
+        batch.append_row(results, {'arm': 'T', 'seed': 3, 'status': 'crashed'})
+        batch.append_row(results, {'arm': 'T', 'seed': 3, 'status': 'success'})
+        assert batch.load_rows(results)[('T', 3)]['status'] == 'crashed'

@@ -194,24 +194,134 @@ def test_the_two_worlds_of_an_episode_have_the_same_body_numbers(tmp_path):
 
 # ----- the reward ------------------------------------------------------------
 
-def _env(monkeypatch, **switches):
+HELD_PDDL = '(exists (?o - physical) (and (is-target ?o) (holding ?o)))'
+
+
+def _env(monkeypatch, reward=None, **switches):
+    """The glue's env over a stand-in for their problem spec with the given reward (default:
+    the shape of find_dice's own, `And([holding_die, Atom("at-home")])`)."""
+    if reward is None:
+        reward = And([Exists(And([Atom("is-target", ["?o"]), Atom("holding", ["?o"])]),
+                             ["?o"], ["physical"]), Atom("at-home")])
     monkeypatch.setattr(FindDiceEnv, 'get_problem_spec',
-                        lambda self: types.SimpleNamespace(reward='THEIR REWARD', actions='THEIRS'))
+                        lambda self: types.SimpleNamespace(reward=reward, actions='THEIRS'))
     return sb_env.SbFindDiceEnv(config=dict({'vis': False, 'save_dir': 'unused'}, **switches))
 
 
-def test_under_held_the_reward_is_their_holding_die_expression_alone(monkeypatch):
-    spec = _env(monkeypatch, sb_goal='held').get_problem_spec()
-    holding_die = Exists(And([Atom("is-target", ["?o"]), Atom("holding", ["?o"])]),
-                         ["?o"], ["physical"])
-    assert spec.reward.pddl() == holding_die.pddl()
-    assert 'at-home' not in str(spec.reward.pddl())
+def test_under_held_the_reward_is_their_own_first_conjunct(monkeypatch):
+    env = _env(monkeypatch, sb_goal='held')
+    theirs = FindDiceEnv.get_problem_spec(env).reward
+    spec = env.get_problem_spec()
+    assert spec.reward is theirs.components[0]  # their object, not a copy of its text
+    assert spec.reward.pddl() == HELD_PDDL and 'at-home' not in spec.reward.pddl()
     assert spec.actions == 'THEIRS'             # nothing else of their problem is touched
 
 
 def test_as_shipped_the_reward_is_theirs(monkeypatch):
-    assert _env(monkeypatch).get_problem_spec().reward == 'THEIR REWARD'
-    assert _env(monkeypatch, sb_goal='shipped').get_problem_spec().reward == 'THEIR REWARD'
+    assert _env(monkeypatch, reward='THEIR REWARD').get_problem_spec().reward == 'THEIR REWARD'
+    assert _env(monkeypatch, reward='THEIR REWARD', sb_goal='shipped').get_problem_spec().reward == \
+        'THEIR REWARD'
+
+
+def test_under_held_a_reward_of_another_shape_is_refused(monkeypatch):
+    holding = Atom("holding", ["?o"])
+    for other in (holding,                                  # no conjunction
+                  And([holding, Atom("at-table")]),         # the second part is not at-home
+                  And([holding, Atom("at-home"), Atom("x")])):
+        with pytest.raises(ValueError, match='sb_goal held'):
+            _env(monkeypatch, reward=other, sb_goal='held').get_problem_spec()
+
+
+# (find_dice's real reward, nothing replaced, is read in the episode test at this file's end:
+# their problem spec needs the env's worlds)
+
+
+# ----- the world test (score.world_hold, score.arm_at_home) ------------------
+
+def _held_env(world, body, grasp=True):
+    state = types.SimpleNamespace(grasp=types.SimpleNamespace(body=body) if grasp else None)
+    return types.SimpleNamespace(world=world, target_body=world.objects[1], state=state)
+
+
+def test_the_world_test_reads_held_only_with_the_fingers_closed_on_the_target(tmp_path):
+    import tampura_environments.panda_utils.panda_env_utils as peu
+    from tampura_environments.find_dice import env as fd
+    from tampura_environments.panda_utils.robot import GRIPPER_GROUP, OPEN_GRIPPER_POS
+    start = [float(q) for q in arm_eye.TABLE_START_JOINTS]
+    world, robot, client = _world(tmp_path, start_conf=start, floor_mode='clip', grasps='tilted')
+    target = world.objects[1]
+    assert score.world_hold(_held_env(world, target, grasp=False)) == \
+        (False, {'tolerance_m': 0.005, 'reason': 'the executor holds nothing'})
+    held, detail = score.world_hold(_held_env(world, world.objects[0]))
+    assert held is False and detail['reason'] == 'the executor holds another body'
+    # the grasp on the target, the box still on the table: no finger is at it
+    held, detail = score.world_hold(_held_env(world, target))
+    assert held is False and detail['reason'].endswith('is not at the target')
+    # as their pick does it: a saved grasp, the box in the hand, the fingers at its closed position
+    g = peu.get_grasp(world, target, world.environment, grasp_mode=fd.GRASP_MODE, use_saved=False,
+                      client=client)
+    assert g is not None
+    joints = robot.get_group_joints(GRIPPER_GROUP, client=client)
+    pbu.set_pose(target, pbu.multiply(robot.get_tool_link_pose(client=client), g.grasp), client=client)
+    pbu.set_joint_positions(robot, joints, [g.closed_position] * len(joints), client=client)
+    held, detail = score.world_hold(_held_env(world, target))
+    assert held is True and all(detail[name + '_m'] <= score.PAD_TOLERANCE for name in score.FINGER_LINKS)
+    pbu.set_joint_positions(robot, joints, OPEN_GRIPPER_POS, client=client)
+    held, detail = score.world_hold(_held_env(world, target))
+    assert held is False and detail['reason'].endswith('is not at the target')
+
+
+def test_at_home_is_their_home_joints_and_not_our_start_joints(tmp_path):
+    world, robot, client = _world(tmp_path)
+    assert score.arm_at_home(types.SimpleNamespace(world=world)) is True
+    world, robot, client = _world(tmp_path, start_conf=[float(q) for q in arm_eye.TABLE_START_JOINTS])
+    assert score.arm_at_home(types.SimpleNamespace(world=world)) is False
+
+
+# ----- a whole episode's start under c2, on a real scene ----------------------
+
+def test_an_episode_under_c2_starts_at_our_joints_sees_through_its_hand_camera_and_is_not_at_home(
+        tmp_path, monkeypatch):
+    """The env as run_planner builds it (their parser, find_dice.yml as shipped, --sb-setup c2), up
+    to initialize: no planner, no motion.  Dev seed 3: one hidden target behind the red block."""
+    from tampura.config import config as tconfig
+    from tampura_on_sb import run_planner
+    monkeypatch.chdir(tmp_path)                 # TAMPURA writes temp/ relative to the cwd
+    cfg_file = os.path.join(os.environ.get('TAMPURA_WORK', '/root/tampura-work'),
+                            'tampura_environments', 'env_configs', 'find_dice.yml')
+    argv = ['--config', cfg_file, '--task', 'find_dice_sb', '--global-seed', '3', '--sb-seed', '3',
+            '--sb-setup', 'c2', '--save-dir', str(tmp_path / 'run')]
+    args = {k: v for k, v in vars(run_planner.create_parser().parse_args(argv)).items() if v is not None}
+    config = tconfig.load_config(config_file=args['config'], arg_dict=args)
+    config['sb_cache'] = str(tmp_path / 'models')
+    env = tconfig.get_env(config['task'])(config=config)
+    b0, store = env.initialize()
+    info = env.sb_info
+    start = [float(q) for q in arm_eye.TABLE_START_JOINTS]
+    assert info['setup'] == dict(C2, sb_setup='c2') and config['max_steps'] == 20
+    # their arm stands at our start joints, in the world and in their first belief, and touches nothing
+    assert np.allclose(info['start_conf'], start) and np.allclose(b0.current_conf, start)
+    assert info['start_conf_touches'] == []
+    # the first image is their hand camera's, from where our arm camera stands at our start
+    assert info['camera'] == 'hand' and info['start_view']['position_gap_mm'] < 0.1
+    assert info['target'] == 'orange_object' and info['target_source'] == 'only_hidden'
+    assert info['target_pixels_in_first_image'] == 0 and info['target_pixels_in_our_first_image'] == 0
+    assert info['grid_cells'] == 4216 and set(info['grasps_per_object'].values()) == {28}
+    # their first belief: the target is known by name, the arm is not at their home, no reward yet
+    first = sorted(str(a) for a in b0.abstract(store).items)
+    assert 'at-home' not in first and any(a.startswith('is-target') for a in first)
+    spec = env.problem_spec
+    assert spec.reward.pddl() == HELD_PDDL and float(spec.get_reward(b0.abstract(store), store)) == 0.0
+    # find_dice's own reward, nothing replaced: the shape the `held` reward is taken from
+    assert FindDiceEnv.get_problem_spec(env).reward.pddl() == '(and %s (at-home))' % HELD_PDDL
+    # each box's edge nearest their grid is the box's own; pybullet's box around the glue's mesh
+    # body reads a little nearer and is recorded beside it
+    for o in env.sb_scene.objects:
+        edge = info['footprint_near_edge_x'][o.name]
+        assert abs(edge - sb_scene.footprint_near_edge_x(o)) < 1e-5
+        assert abs(edge - (sb_scene.shifted(o.position)[0] - o.extents[0] / 2.0)) < 5e-4    # upright boxes
+        assert 0.0 < edge - info['body_aabb_near_edge_x'][o.name] < 0.004
+    assert info['footprints_below_grid_x'] == [] and info['objects_below_grid_x'] == []
 
 
 # ----- the times up to the first reward (score.episode_record) ---------------

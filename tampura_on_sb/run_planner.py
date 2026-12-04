@@ -150,9 +150,10 @@ def create_parser():
                              "from the arm camera, our start pose, clipped floor, reward = "
                              "target held, 28 grasps); a switch that contradicts it is refused")
     parser.add_argument("--sb-camera", choices=["fixed", "hand", "hand_looks"],
-                        help="fixed (default): every image from our env's own camera (batch 1); "
+                        help="fixed (default): every image from our env's own camera; "
                              "hand: TAMPURA's own hand camera for every image, as find_dice "
-                             "runs (deviation D-1); hand_looks: a variant, our camera at the "
+                             "runs (Hani's pick D2 a for the comparison on our table); "
+                             "hand_looks: a variant, our camera at the "
                              "home conf and the hand camera at every other conf")
     parser.add_argument("--sb-hide-from", choices=["fixed", "arm"],
                         help="the scene family (`run boxels --hide-from`): fixed (default) "
@@ -249,6 +250,9 @@ if __name__ == "__main__":
         )
         spans = time_get_action(
             policy, os.path.join(config["save_dir"], "get_action_spans.jsonl"))
+        # what ran in this process before TAMPURA's loop: the config, our scene read in a
+        # throwaway client, the two worlds, the first image and belief, the planner object
+        record['setup_s'] = round(time.perf_counter() - t_start, 3)
         (history, store) = policy.rollout(env, b0, store)
         # the report's picture is always our fixed camera's, whatever the arm's conf
         env.save_view(env.world.robot.fixed_camera.get_image(client=env.world.client),

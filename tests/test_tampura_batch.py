@@ -1,8 +1,13 @@
-"""tampura_on_sb/batch.py, arm S harness: the stable pipeline runs in place in
-its checkout (any other working directory crashes it at its first debug export,
-found 2026-11-06) and what it writes there (logs/, temp/, boxel_data.json, all
-gitignored) is moved into the episode's run directory.  No episode is started:
-the 'pipeline' is a stub that writes the same kinds of files."""
+"""tampura_on_sb/batch.py with real processes, real signals and the real lock
+(WSL only).  Our arm's harness: the pipeline runs in place in its checkout (any
+other working directory crashes it at its first debug export) and what it
+writes there (logs/, temp/, statistics/, boxel_data.json, all gitignored) is
+moved into the episode's run directory.  The lock: queued for first, free for
+the pause before the next queueing.  The memory guard.  The two arms' commands,
+their order and the one attempt per seed and arm, a batch stopped in an
+episode included.  The check before the first episode, PDDLStream for our arm,
+and what our arm's row reads from its run's own records.  No episode of either
+arm is started: the 'pipeline' is a stub that writes the same kinds of files."""
 import argparse
 import json
 import os
@@ -37,6 +42,14 @@ STUB = textwrap.dedent('''
     if 'sleep' in sys.argv:
         time.sleep(60)
 ''')
+
+
+@pytest.fixture(autouse=True)
+def no_pause_left_from_another_test():
+    """acquire_lock waits out the rest of the pause since this process last let go of the lock."""
+    batch._released_at[0] = None
+    yield
+    batch._released_at[0] = None
 
 
 def _setup(tmp_path, monkeypatch, *extra):
@@ -122,7 +135,7 @@ def _lock_args(tmp_path, monkeypatch, busy, wait_max=3600):
 
 
 def test_lock_is_queued_for_first_and_held_when_the_machine_is_quiet(tmp_path, monkeypatch):
-    # one run without the lock (Hani's) is alive at the first two looks: the lock is released between them
+    # one run without the lock (started by hand) is alive at the first two looks: the lock is released between them
     a, fcntl = _lock_args(tmp_path, monkeypatch, ['pid 1 python run', 'pid 1 python run'])
     fd, waited = batch.acquire_lock(a)
     other = os.open(str(tmp_path / 'lock'), os.O_RDWR)
@@ -133,24 +146,38 @@ def test_lock_is_queued_for_first_and_held_when_the_machine_is_quiet(tmp_path, m
     os.close(other)
 
 
-def test_the_lock_is_free_while_the_batch_yields_between_two_episodes(tmp_path, monkeypatch):
-    a, fcntl = _lock_args(tmp_path, monkeypatch, [''])
-    seen = {}
+def test_the_lock_is_free_for_the_pause_before_the_batch_queues_for_it_again(tmp_path, monkeypatch):
+    a, fcntl = _lock_args(tmp_path, monkeypatch, ['', ''])
+    monkeypatch.setattr(batch, 'LOCK_YIELD_S', 1000)               # so the pause stands out from any poll
+    pauses = []
 
     def fake_sleep(s):
+        if s < 900:
+            return
         other = os.open(str(tmp_path / 'lock'), os.O_RDWR)
         try:
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)      # a waiting job could take it now
-            seen['free'] = True
+            pauses.append((True, s))
         except BlockingIOError:
-            seen['free'] = False
+            pauses.append((False, s))
         finally:
-            os.close(other)
-        seen['slept'] = s
+            os.close(other)                                        # closing it lets go of it again
 
     monkeypatch.setattr(batch.time, 'sleep', fake_sleep)
     batch.run_under_lock(a, ['true'], str(tmp_path), os.environ.copy(), str(tmp_path / 'c.log'), 30)
-    assert seen == {'free': True, 'slept': batch.LOCK_YIELD_S}
+    assert pauses == []                        # none after the episode: its row is written at once
+    fd, waited = batch.acquire_lock(a)         # the next episode queues: the rest of the pause first
+    assert len(pauses) == 1 and pauses[0][0] is True and 990 < pauses[0][1] <= 1000
+    batch.release_lock(fd)
+
+
+def test_the_first_episode_of_a_batch_queues_without_a_pause(tmp_path, monkeypatch):
+    a, fcntl = _lock_args(tmp_path, monkeypatch, [''])
+    slept = []
+    monkeypatch.setattr(batch.time, 'sleep', slept.append)
+    fd, waited = batch.acquire_lock(a)
+    assert slept == []
+    batch.release_lock(fd)
 
 
 def test_a_run_without_the_lock_that_never_ends_stops_the_wait(tmp_path, monkeypatch):
@@ -541,3 +568,123 @@ def test_our_arms_first_eye_record_gives_the_scene_it_saw(tmp_path):
     (run / 'eye.jsonl').write_text('not json\n')
     assert batch.first_view(str(run)) is None
     assert batch.first_view(str(tmp_path / 'none')) is None and batch.first_view(None) is None
+
+
+# ---- a batch stopped in an episode: a real SIGTERM, the row, and no second run ---------------------------
+
+HARNESS_SEEDS = textwrap.dedent('''
+    import argparse, os, signal, sys
+    sys.path.insert(0, {tools!r})
+    import batch
+    signal.signal(signal.SIGTERM, batch._terminate)
+    batch.LOCK = sys.argv[1]
+    batch.foreign_pipelines = lambda glue: ''
+    batch.memguard.mem_available_kb = lambda *a, **k: 16 * 1024 * 1024
+    batch.t_command = lambda a, d, seed, target: (['sleep', '300'], os.environ.copy())
+    a = argparse.Namespace(no_lock=False, glue='x', wait_max=1, min_avail_gb=0.0, peak_report_gb=6.0,
+                           out=sys.argv[2], seeds='3,4', cap=600, setup='c2', occluders=2, code='t',
+                           sb_snapshot=None)
+    os.makedirs(os.path.join(a.out, 'runs'))
+    batch.run_seeds(a, ['T'], {{'3': 'orange_object', '4': 'blue_object'}}, {{}},
+                    os.path.join(a.out, 'results.jsonl'), [])
+''')
+
+
+def test_sigterm_to_a_batch_in_an_episode_leaves_its_row_and_a_later_batch_does_not_run_it(tmp_path, monkeypatch):
+    tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tampura_on_sb')
+    out = tmp_path / 'out'
+    h = subprocess.Popen([sys.executable, '-c', HARNESS_SEEDS.format(tools=tools), str(tmp_path / 'lock'),
+                          str(out)], cwd=str(tmp_path), stdout=subprocess.DEVNULL)
+    try:
+        kids = []
+        for _ in range(100):                                   # up to 10 s for the episode to start
+            kids = memguard.scan_children(h.pid)
+            if kids:
+                break
+            time.sleep(0.1)
+        assert [k['comm'] for k in kids] == ['sleep']
+        os.kill(h.pid, signal.SIGTERM)
+        assert h.wait(timeout=60) == 128 + signal.SIGTERM
+        assert not _alive(kids[0]['pid'])
+    finally:
+        if h.poll() is None:
+            h.kill()
+            h.wait()
+    results = str(out / 'results.jsonl')
+    with open(results) as f:
+        rows = [json.loads(line) for line in f]
+    assert [(r['arm'], r['seed'], r['attempt'], r['status'], r['success']) for r in rows] == \
+        [('T', 3, 0, 'interrupted', False)]                    # seed 4 never started
+    assert 'SystemExit(143)' in rows[0]['interrupted'] and rows[0]['target'] == 'orange_object'
+    assert os.path.isfile(os.path.join(rows[0]['run_dir'], 'console.log'))
+    # the batch is started again: seed 3 is not run a second time, seed 4 runs as its first attempt
+    ran = []
+
+    def fake_t(a, seed, stamp, target, source):
+        ran.append(seed)
+        return {'arm': 'T', 'seed': seed, 'attempt': 0, 'status': 'failure', 'success': False,
+                'wall_s': 1.0, 'target': target}
+
+    monkeypatch.setattr(batch, 'episode_t', fake_t)
+    a = _c2_args(out, seeds='3,4')
+    batch.run_seeds(a, ['T'], {'3': 'orange_object', '4': 'blue_object'}, batch.load_rows(results), results, [])
+    assert ran == [4]
+    assert [(r['seed'], r['status']) for r in batch.load_rows(results).values()] == \
+        [(3, 'interrupted'), (4, 'failure')]
+
+
+# ---- our arm's row for a crash, the cap, and a death after its summary ---------------------------------
+
+def _s_args(tmp_path, monkeypatch, body, cap=60):
+    a, checkout, d = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(batch, 'sb_command', lambda a, seed: ([sys.executable, '-c', body], os.environ.copy()))
+    a.code, a.peak_report_gb, a.cap = 'test', 6.0, cap
+    return a
+
+
+SUMMARY = ("import json, os; os.makedirs('logs/run_NEW', exist_ok=True); "
+           "open('logs/run_NEW/timing_summary.json', 'w').write(json.dumps({'success': True})); "
+           "print('Target: blue_object', flush=True); ")
+
+
+def test_our_run_that_crashes_before_its_summary_is_a_failure_with_the_consoles_end(tmp_path, monkeypatch):
+    a = _s_args(tmp_path, monkeypatch, "print('Traceback'); print('ValueError: boom'); raise SystemExit(1)")
+    row = batch.episode_s(a, 0, 'STAMP')
+    assert (row['status'], row['success'], row['rc'], row['target']) == ('crashed', False, 1, None)
+    assert row['crash'].endswith('ValueError: boom\n') and row['first_view'] is None and row['looks'] is None
+    assert json.loads(json.dumps(row)) == row
+
+
+def test_our_run_that_dies_after_writing_its_summary_keeps_that_result(tmp_path, monkeypatch):
+    a = _s_args(tmp_path, monkeypatch, SUMMARY + 'raise SystemExit(3)')
+    row = batch.episode_s(a, 0, 'STAMP')
+    assert (row['status'], row['success'], row['rc'], row['target']) == ('success', True, 3, 'blue_object')
+
+
+def test_our_run_over_the_cap_is_a_failure_even_when_its_summary_was_written(tmp_path, monkeypatch):
+    a = _s_args(tmp_path, monkeypatch, SUMMARY + 'import time; time.sleep(60)', cap=1)
+    row = batch.episode_s(a, 0, 'STAMP')
+    assert (row['status'], row['success'], row['timed_out']) == ('cap', False, True)
+    assert row['record_written_before_cap'] is True and row['wall_s'] < 30
+
+
+# ---- the target when our own episode named none -----------------------------------------------------------
+
+def test_the_setup_only_pass_names_the_target_its_console_prints_and_is_ended(tmp_path, monkeypatch):
+    a, checkout, d = _setup(tmp_path, monkeypatch, 'sleep')    # the stub prints `Target:` and would run on for 60 s
+    a.peak_report_gb = 6.0
+    t0 = time.time()
+    assert batch.derive_target(a, 0, 'STAMP') == 'orange_object'
+    assert time.time() - t0 < 30
+    assert (tmp_path / 'out' / 'runs' / 's0_headless_STAMP_D' / 'console.log').is_file()
+    assert batch.started_before(a, 0, 'S') == []               # the pass is no attempt of our arm
+
+
+def test_when_even_the_setup_only_pass_names_none_the_glues_own_draw_is_the_target(tmp_path, monkeypatch, capsys):
+    log = []
+    fake_s, fake_t = _fake_episodes(log, s_target=None)
+    monkeypatch.setattr(batch, 'episode_s', fake_s)
+    monkeypatch.setattr(batch, 'episode_t', fake_t)
+    monkeypatch.setattr(batch, 'derive_target', lambda a, seed, stamp: None)
+    batch.run_seeds(_c2_args(tmp_path), ['S', 'T'], {}, {}, str(tmp_path / 'results.jsonl'), [])
+    assert log == [('S', 3), ('T', 3, None, 'scene default (replicated draw)')]

@@ -1,5 +1,5 @@
-"""tampura_on_sb/sb_robot.py: which camera renders (config `sb_camera`, deviation
-D-1 of our env).  Needs TAMPURA's venv (tampura_environments, pybullet); under any
+"""tampura_on_sb/sb_robot.py: which camera renders (config `sb_camera`; `hand` is
+Hani's pick D2 a).  Needs TAMPURA's venv (tampura_environments, pybullet); under any
 other interpreter the module is skipped:
 
   PYTHONPATH=<this checkout> /root/tampura-work/.venv/bin/python -m pytest \\

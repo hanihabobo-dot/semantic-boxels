@@ -3,8 +3,7 @@
 TAMPURA's planner, its find_dice task model and `find_dice.yml`, run on the
 scene `run boxels` builds (card C2: ours against the TAMPURA planner on our
 table). The glue is data and a driver; TAMPURA's own tree is never edited.
-First written 6 Nov 2026 on the code of that day, ported to this layout on
-4 Dec 2026 with Hani's picks for the comparison as switches.
+Hani's picks for the comparison are switches of the glue.
 
 | file | what |
 |---|---|
@@ -19,12 +18,12 @@ First written 6 Nov 2026 on the code of that day, ported to this layout on
 
 ## The switches (each a deviation from find_dice as shipped)
 
-| switch | default (the batches up to 12 Nov) | other value | Hani's pick for C2 |
+| switch | default | other value | Hani's pick for C2 |
 |---|---|---|---|
 | `--sb-camera` | `fixed`: our env's own camera | `hand`: their hand camera for every image; `hand_looks`: a variant | `hand` |
 | `--sb-hide-from` | `fixed`: targets hidden from our env's own camera | `arm`: hidden from the arm camera's start view, as our own runs | `arm` |
-| `--sb-start` | `home`: their arm starts at their home joints | `ours`: at our arm's start joints on our table; their home stays their home | `ours` |
-| `--sb-floor` | `table`: find_dice's floor is our whole table top | `clip`: the part inside their own table's outline (x 0.15 to 0.865, y -0.5 to 0.5 in their frame); the whole top stays an obstacle | `clip` |
+| `--sb-start` | `home`: their arm starts at their home joints | `ours`: at our arm's start joints on our table; their home stays their home, so their first belief has no `at-home` atom | `ours` |
+| `--sb-floor` | `table`: find_dice's floor is our whole table top | `clip`: the part inside their own table's outline (x 0.15 to 0.865, y -0.5 to 0.5 in their frame); the whole top stays an obstacle of every motion plan and grasp check, and their two samplers that test the floor alone (`look_sample_fn`, the placement's `ik`) see the clipped part | `clip` |
 | `--sb-goal` | `shipped`: target held and arm at home | `held`: their `holding_die` expression alone | `held` |
 | `--sb-grasps` | `top`: 4 saved grasps per box | `tilted`: 28 | `tilted` |
 
@@ -60,13 +59,18 @@ cd RUNDIR && PATH=$TW/.venv/bin:/usr/bin:/bin VIRTUAL_ENV=$TW/.venv PYTHONPATH=C
 its console). Without it the glue takes the only hidden target, or replicates
 our driver's draw among several (`random.Random(seed).choice(hidden)`, flagged
 in the record as `replicated_draw`); with it the replica is recorded beside it
-as a cross-check (`target_replica`, `target_matches_replica`). `--vis 1` opens
-the GUI. The record is `RUNDIR/run/tampura_on_sb_episode.json`: status done or
-crashed, the switches, TAMPURA's reward, `world_held`, the actions, the looks,
-planning and loop time (whole episode and up to the first reward), and the
-scene record: the target's pixels in its first image and in ours, the grid's
-size and box, the floor box, the start conf and what it touches, the two start
-views and their gap, each object's footprint against the grid's start, the
+(`target_replica`, `target_matches_replica`). The replica draws among the
+targets the scene generator hid, our driver among those its ray check and its
+first image call hidden, so on a scene with two hidden targets the two can
+name different objects. `--vis 1` opens the GUI. The record is
+`RUNDIR/run/tampura_on_sb_episode.json`: status done or crashed, the switches,
+TAMPURA's reward, `world_held`, the actions, the looks, planning and loop time
+(whole episode and up to the first reward), `setup_s` (what ran in the process
+before TAMPURA's loop: our scene read, the two worlds, the first image), and
+the scene record: the target's pixels in its first image and in ours, the
+grid's size and box, the floor box, the start conf and what it touches, the two
+start views and their gap, each box's edge nearest the grid's start (the box
+itself; pybullet's box around the mesh body, about 2 mm wider, beside it), the
 grasps per object.
 
 ## Watching one episode
@@ -96,12 +100,27 @@ python3 -I -B CHECKOUT/tampura_on_sb/batch.py --out OUT --seeds 33045,33087 \
   otherwise (a missing piece would end every episode as a crash, and a crash
   counts). Our arm gets the library as `PDDLSTREAM_PATH`; every row names it.
 - Both arms per seed, ours first (the TAMPURA planner's target is the one ours
-  named), each episode under the pipeline lock for itself, at nice 10, with a
-  10 s pause after it; `--dry-run` prints every command line and stops.
+  named), each episode under the pipeline lock for itself, at nice 10; after
+  it the lock stays free for 10 s before the batch queues again; `--dry-run`
+  prints every command line and stops.
 - One result per seed and arm: the first attempt. A crash, a hang and an
-  episode over the cap are failures of that arm; nothing is run again. A
-  process that dies after writing its result record keeps that result. A rerun
-  of the batch skips every episode `results.jsonl` already holds.
+  episode over the cap are failures of that arm (the cap also when the record
+  was already written); nothing is run again. A process that dies after writing
+  its result record keeps that result. A rerun of the batch skips every episode
+  `results.jsonl` already holds.
+- An episode that was running when the batch was stopped (SIGTERM, SIGHUP,
+  Ctrl-C, a kill, a shutdown) gets a row with status `interrupted`, at once or
+  at the next start of the batch (which finds its run directory with a console
+  and no row), and is never run again. The tables take its pair out of the
+  counts and list it; whether it counts is Hani's call. A run directory
+  without a console is an episode that never started; it runs at the next
+  start as its first attempt.
+- Wall time is each arm's whole process. Both arms run with
+  `PYTHONHASHSEED=0` and `PYTHONDONTWRITEBYTECODE=1` (every episode compiles
+  its modules; nothing is written into the snapshot), ours also with
+  `PYTHONUNBUFFERED=1`. The TAMPURA planner's wall time holds the glue's own
+  work (our scene read in a throwaway client, two worlds, the record); the
+  tables give its wall time outside its loop beside it.
 - Our arm runs in place in `--sb-snapshot` (cwd = the checkout, as under the
   launcher). What it writes there (`logs/`, `temp/`, `statistics/`,
   `boxel_data.json`, all gitignored) is moved into the episode's run directory
@@ -115,7 +134,7 @@ python3 -I -B CHECKOUT/tampura_on_sb/batch.py --out OUT --seeds 33045,33087 \
   an episode is moved aside and reported (`harvest.statistics_found_before`;
   the tables list such seeds, and the list must be empty).
 - `OUT/results.jsonl` gets one row per episode: seed, arm, status (success,
-  failure, cap, crashed), `success` (target held at the end, in that arm's own
+  failure, cap, crashed, interrupted), `success` (target held at the end, in that arm's own
   world), `wall_s`, `loadavg` (start and end), `target` and `target_source`,
   the drop and collision fields of rule 18 with clean and partial success, the
   code, and per arm its own record's fields. Our arm's row counts its dispatched
@@ -123,9 +142,19 @@ python3 -I -B CHECKOUT/tampura_on_sb/batch.py --out OUT --seeds 33045,33087 \
   sum of its looking actions (`look`, and the older `sense` and `observe`), so
   a look is one action on both sides.
 - `python3 -I -B CHECKOUT/tampura_on_sb/analysis.py OUT` writes `OUT/summary.txt`:
-  the checks that must be empty, success with Wilson intervals, the pairs,
-  partial success, wall time and load, actions, how each failure ends, a line
-  per seed.
+  the checks, success with Wilson intervals, the pairs, partial success, wall
+  time and load, actions, how each failure ends, a line per seed. The checks
+  end with one line, `CHECKS: clean` or `CHECKS NOT CLEAN` with the lists that
+  are not empty. A pair is void (left out of every count, named) when the two
+  arms did not have the same task or one has no first attempt to count: the
+  target differs between the arms, or is not the replica's and not our own
+  driver's draw; an object's position, our camera or our arm's start joints
+  differ between our run's first record and the scene the TAMPURA planner ran
+  on; an object stands in front of its grid; its start pose touches a body;
+  the batch was stopped in one of the two episodes. Two lists must be empty
+  and leave the pair in: other pixel counts of the two renders of our first
+  image, and stream statistics found before our run (moved aside). An arm's
+  crash before its first record is that arm's failure and voids nothing.
 - A TAMPURA episode folder is about 24 MB (their `pddl_t=*` folders): keep the
   records and `get_action_spans.jsonl`, drop the rest once the row is written.
 

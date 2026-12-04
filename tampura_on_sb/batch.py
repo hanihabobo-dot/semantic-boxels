@@ -13,6 +13,9 @@ both arms before the next seed starts:
      snapshot's path: test_full_pipeline.py --no-gui --scene random-pairs
      --seed N --goal holding --n-occluders 2 --look boxel --eye arm
      --interior-regions on --hide-from arm, arm O's venv, PYTHONHASHSEED=0.
+     The harness adds PYTHONDONTWRITEBYTECODE=1 (nothing is written into the
+     snapshot, so every episode compiles its modules inside its wall time)
+     and PYTHONUNBUFFERED=1 (the console shows `Target:` when it is printed).
      It runs first on every seed, because its console names the target it
      drew, and that object is TAMPURA's "dice" for the seed.
      It runs IN the snapshot (cwd = the checkout, as under the launcher): the
@@ -31,19 +34,31 @@ both arms before the next seed starts:
 
 Each episode takes the lock (fcntl.flock on /root/sb_pipeline.lock, the same
 lock `flock` uses, queued for like the other threads' runs) for its own run
-only, runs at nice 10, and starts only if no pipeline process without the lock
-is alive (Hani's runs, which do not take the lock, come first), under a wall
-cap (default 1800 s; over the cap is a failure of that arm).  After each
-episode the lock stays free for 10 s.  A run directory per episode, named
-s<seed>_headless_<stamp>_<arm> (a name tools/prune_runs.ps1 knows), holds its
-console and its records; one row per episode goes to OUT/results.jsonl, with
-the load average at its start and end.
+only, runs at nice 10, and starts only if no pipeline process is alive that
+does not hold the lock (a run started by hand without it: it comes first),
+under a wall cap (default 1800 s; over the cap is a failure of that arm, also
+when its record was already written).  After each episode the lock stays free
+for 10 s before this batch queues for it again.  A run directory per episode,
+named s<seed>_headless_<stamp>_<arm> (a name tools/prune_runs.ps1 knows),
+holds its console and its records; one row per episode goes to
+OUT/results.jsonl the moment the episode ends, with the load average at its
+start and end.
 
 One result per seed and arm: the first attempt.  A crash or a hang is a
 failure of that arm and is never run again (Hani's rule; no rerun counts).  A
 process that dies after it wrote its result record keeps that result.  A rerun
 of the batch skips the episodes results.jsonl already holds, crashed ones
 included.
+
+An episode that was running when the batch itself was stopped (SIGTERM, SIGHUP,
+Ctrl-C, a kill, a shutdown) is a first attempt too.  It gets a row with status
+`interrupted`: at once when the batch can still write, else at the next start
+of the batch, which looks for a run directory of the seed and arm that holds a
+console (the episode's process was started) and has no row.  It is never run
+again.  The tables take its pair out of the counts and list it; whether it
+counts is Hani's call.  A run directory without a console is an episode that
+never started (the batch was stopped while it queued for the lock, or memory
+was low): that seed and arm runs at the next start, as its first attempt.
 
 Memory (rule 16 of the dev tracks, Hani 2026-11-07: no memory build-up in any run;
 memguard.py has the record's fields).  Every episode is its own child in its own process
@@ -63,11 +78,15 @@ without the lock).  At its end the batch prints the memory summary, the processe
 
 The target: arm T takes the object arm S named (its `Target:` line).  If no S
 episode of the seed named one, the snapshot's own driver runs up to its draw
-(suffix _D, stopped the moment its console prints `Target:`: a set-up-only
-pass) and the row says target_source = 'derived from the SB setup'; only if
-that fails too does the glue's own default (its replica of SB's draw,
-`sb_scene.sb_draw`) apply.  Every T row also carries the replica draw as a
-cross-check (`target_matches_replica`); a mismatch voids the pair.
+(suffix _D, ended at the first 2 s poll after its console prints `Target:`: a
+set-up-only pass that writes no row) and the row says target_source =
+'derived from the SB setup'; only if that fails too does the glue's own
+default (its replica of SB's draw, `sb_scene.sb_draw`) apply.  Every T row
+also carries the replica draw (`target_matches_replica`).  The replica draws
+among the targets the scene generator hid, our driver among the targets its
+ray check and its first image call hidden, so the two can name different
+objects on a scene with two hidden targets; the tables list such seeds and
+void the pair only when the target did not come from our own driver.
 
 PDDLStream: our pipeline looks for it beside its checkout (../pddlstream_lib)
 or where PDDLSTREAM_PATH points.  A snapshot has no such sibling, so the batch
@@ -106,9 +125,11 @@ import memguard  # noqa: E402
 LOCK = os.environ.get('SB_PIPELINE_LOCK', '/root/sb_pipeline.lock')
 # flock is not FIFO: a batch that released the lock and re-queued in the same
 # millisecond would win it again and again against other threads' waiting jobs.
-# After each episode it sleeps this long, lock free, so the waiters the unlock
-# woke take it first; its next episode then queues behind them (the Paper
-# coordinator's rule of 27 Nov 2026: 10 s).
+# After it let go of the lock it does not queue again for this long, so the
+# waiters the unlock woke take it first; its next episode then queues behind
+# them (the Paper coordinator's rule of 27 Nov 2026: 10 s).  The pause is taken
+# before the next queueing, not after the release: the episode's row is written
+# first, so a batch stopped in the pause has lost no result.
 LOCK_YIELD_S = 10
 NICE = ['nice', '-n', '10']     # every episode of either arm (C2_DECLARATION.md section 5)
 TW = os.environ.get('TAMPURA_WORK', '/root/tampura-work')
@@ -125,7 +146,8 @@ SB_TABLE_FLAGS = ['--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on',
 # it runs in; all four are gitignored there), moved into the run directory.
 SB_OUTPUTS = ('logs', 'temp', 'boxel_data.json', 'statistics')
 STATS = 'statistics'            # PDDLStream's stream statistics, loaded from the cwd by every solve (TB-24)
-COUNTED = ('success', 'failure', 'cap', 'crashed')      # every first attempt counts
+INTERRUPTED = 'interrupted'     # the status of a first attempt the batch was stopped in
+_released_at = [None]           # when this batch last let go of the lock (see LOCK_YIELD_S)
 
 
 def log(*a):
@@ -165,13 +187,15 @@ def loadavg():
 
 
 def load_rows(path):
+    """{(arm, seed): row} of a results file: the first row of a pair is its result (the batch
+    writes one; analysis.load reads a hand-joined file the same way)."""
     rows = {}
     if os.path.isfile(path):
         with open(path, encoding='utf-8') as f:
             for line in f:
                 if line.strip():
                     r = json.loads(line)
-                    rows[(r['arm'], r['seed'])] = r
+                    rows.setdefault((r['arm'], r['seed']), r)
     return rows
 
 
@@ -196,12 +220,17 @@ def acquire_lock(a):
     thread's run does: polling for a quiet machine before queueing starves
     behind runs that follow one another (the first S episode waited 44 min).
     While we hold the lock every pipeline process that is alive holds none
-    (Hani's own runs, which do not take it): they come first, so the lock is
+    (a run started by hand without it): it comes first, so the lock is
     released and the check repeated every 20 s, for at most wait_max s.
-    With --no-lock (a cluster batch job: one episode at a time per node by
-    construction) nothing is waited for and there is no fd."""
+    Before queueing, the rest of LOCK_YIELD_S since this batch's last release
+    is waited out.  With --no-lock (a cluster batch job: one episode at a time
+    per node by construction) nothing is waited for and there is no fd."""
     if a.no_lock:
         return None, 0.0
+    if _released_at[0] is not None:
+        rest = LOCK_YIELD_S - (time.time() - _released_at[0])
+        if rest > 0:
+            time.sleep(rest)
     t_wait = time.time()
     t_busy = None
     fd = os.open(LOCK, os.O_RDWR | os.O_CREAT)
@@ -224,6 +253,7 @@ def release_lock(fd):
     if fd is not None:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+        _released_at[0] = time.time()
 
 
 def common_fields(a):
@@ -347,9 +377,7 @@ def run_under_lock(a, cmd, cwd, env, console, cap, stop_at=None, pre=None, post=
             if post is not None:
                 post()
         finally:
-            if fd is not None:
-                release_lock(fd)
-                time.sleep(LOCK_YIELD_S)       # see LOCK_YIELD_S
+            release_lock(fd)                   # the pause before the next queueing: acquire_lock
     return rc, wall, killed_rc == -1, waited, load
 
 
@@ -446,14 +474,75 @@ def run_sb(a, seed, d, cap, stop_at=None, mem=None, label=''):
                                                     'statistics_found_before': bool(st.get('stats_before'))}
 
 
+def run_dir_of(a, seed, stamp, arm):
+    """An episode's run directory: OUT/runs/s<seed>_headless_<stamp>_<arm> (arm D: the set-up-only
+    pass that names a target)."""
+    return os.path.join(a.out, 'runs', 's%d_headless_%s_%s' % (seed, stamp, arm))
+
+
+def started_before(a, seed, arm):
+    """The run directories of this seed and arm whose episode process was started (the console
+    file is opened right before the process starts), oldest first.  One that has no row is a
+    first attempt the batch was stopped in."""
+    pattern = os.path.join(a.out, 'runs', 's%d_headless_*_%s' % (seed, arm))
+    return sorted(d for d in glob.glob(pattern) if os.path.isfile(os.path.join(d, 'console.log')))
+
+
+def own_record(arm, d):
+    """What the episode itself had written into run directory d when it was stopped: our run's
+    timing summary, or the TAMPURA planner's episode record.  None without one (the usual case:
+    the process was ended mid-run)."""
+    try:
+        if arm == 'S':
+            runs = sorted(glob.glob(os.path.join(d, 'logs', 'run_*')))
+            path = os.path.join(runs[-1], 'timing_summary.json') if runs else None
+            if not path or not os.path.isfile(path):
+                return None
+            with open(path) as f:
+                s = json.load(f)
+            return {'success': bool(s.get('success')), 'exit_reason': s.get('exit_reason')}
+        path = os.path.join(d, 'run', 'tampura_on_sb_episode.json')
+        if not os.path.isfile(path):
+            return None
+        with open(path) as f:
+            rec = json.load(f)
+        return {'status': rec.get('status'), 'world_held': rec.get('world_held'),
+                'tampura_reward': rec.get('tampura_reward')}
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def interrupted_row(a, arm, seed, d, why, target=None, target_source=None):
+    """The row of a first attempt that was started in run directory d and has no result, because
+    the batch was stopped while it ran (why says how that is known).  It is never run again; the
+    tables take its pair out of the counts and list it.  Our arm's row names the target its
+    console printed, so the TAMPURA planner's episode of the seed can still take it."""
+    row = {'arm': arm, 'seed': seed, 'attempt': 0, 'run_dir': d, 'rc': None, 'wall_s': None,
+           'timed_out': False, 'cap_s': a.cap, 'status': INTERRUPTED, 'success': False,
+           'interrupted': why, 'own_record': own_record(arm, d), 'target': target}
+    if arm == 'S':
+        try:
+            with open(os.path.join(d, 'console.log'), errors='replace') as f:
+                m = TARGET_RE.search(f.read())
+            row['target'] = m.group(1) if m else None
+        except OSError:
+            pass
+    else:
+        row['target_source'] = target_source
+        row['setup'] = getattr(a, 'setup', None)
+    row.update(common_fields(a))
+    return row
+
+
 def derive_target(a, seed, stamp):
     """The target arm S draws for the seed, from the scene setup alone: the
     snapshot's own driver up to its draw (test_full_pipeline.py,
-    `random.choice(hidden_targets_ordered)`), stopped the moment its console
-    prints `Target:`; nothing after the draw runs.  Used only when no S episode
-    of the seed named its target.  None if even that prints no target (the
-    setup itself fails)."""
-    d = os.path.join(a.out, 'runs', 's%d_headless_%s_D' % (seed, stamp))
+    `random.choice(hidden_targets_ordered)`), ended at the first 2 s poll after
+    its console prints `Target:` (so up to 2 s of the episode run after the
+    draw; its outputs go to this pass's own folder and no row is written).
+    Used only when no S episode of the seed named its target.  None if even
+    that prints no target (the setup itself fails)."""
+    d = run_dir_of(a, seed, stamp, 'D')
     os.makedirs(d, exist_ok=True)
     console = os.path.join(d, 'console.log')
     cmd, rc, wall, timed_out, waited, load, _ = run_sb(
@@ -513,7 +602,7 @@ def ledger_steps(run_dir):
 
 def episode_s(a, seed, stamp):
     """Our arm: `run boxels -Seed N -Headless` with the snapshot's path."""
-    d = os.path.join(a.out, 'runs', 's%d_headless_%s_S' % (seed, stamp))
+    d = run_dir_of(a, seed, stamp, 'S')
     os.makedirs(d, exist_ok=True)
     # cwd is the snapshot, as under the launcher; logs/ etc. are moved into d afterwards.
     mem = {}
@@ -600,12 +689,12 @@ def t_command(a, d, seed, target):
 T_RECORD_KEYS = ('tampura_reward', 'world_held', 'arm_at_home_world', 'world_held_and_home',
                  'n_actions_executed', 't_first_reward', 'loop_s_at_first_reward',
                  'planning_s_at_first_reward', 'max_steps', 'loop_s', 'planning_s', 'actions',
-                 'looks', 'world_held_detail')
+                 'looks', 'world_held_detail', 'setup_s', 'wall_s_in_process')
 
 
 def episode_t(a, seed, stamp, target, target_source):
     """The TAMPURA planner on our scene (the glue's driver), arm T's venv, find_dice.yml as is."""
-    d = os.path.join(a.out, 'runs', 's%d_headless_%s_T' % (seed, stamp))
+    d = run_dir_of(a, seed, stamp, 'T')
     os.makedirs(d, exist_ok=True)
     cmd, env = t_command(a, d, seed, target)
     mem = {}
@@ -659,11 +748,29 @@ def episode_t(a, seed, stamp, target, target_source):
 def run_seeds(a, arms, given, done, results, produced):
     """The batch's loop: seeds in order, the arms of a seed one after another, one episode at a
     time, each once.  Appends each row to results (and to produced); raises memguard.LowMemory
-    before an episode starts or after its row is written when MemAvailable is under the limit."""
+    before an episode starts or after its row is written when MemAvailable is under the limit.
+    A first attempt the batch was stopped in gets its `interrupted` row (interrupted_row): here
+    when the stop passes through this loop, else at the next start, from its run directory."""
+    def keep(row):
+        append_row(results, row)
+        produced.append(row)
+        done[(row['arm'], row['seed'])] = row
+
     for seed in parse_seeds(a.seeds):
         target, target_source = None, None
         for arm in arms:
             had = done.get((arm, seed))
+            if had is None:
+                earlier = started_before(a, seed, arm)
+                if earlier:                 # started by an earlier batch that wrote no row for it
+                    had = interrupted_row(a, arm, seed, earlier[0],
+                                          'found at the start of a batch: its run directory holds a '
+                                          'console and results.jsonl no row')
+                    if len(earlier) > 1:
+                        had['other_started_run_dirs'] = earlier[1:]
+                    keep(had)
+                    log('seed', seed, 'arm', arm, '-> interrupted in an earlier batch (%s): its row is '
+                        'written now, it is not run again' % earlier[0])
             if had is not None:             # its first attempt is in the file: never run again
                 if arm == 'S' and had.get('target'):
                     target, target_source = had['target'], 'S record'
@@ -679,11 +786,22 @@ def run_seeds(a, arms, given, done, results, produced):
                     target_source = 'derived from the SB setup' if target else 'scene default (replicated draw)'
             stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
             log('seed', seed, 'arm', arm, 'start')
-            row = (episode_s(a, seed, stamp) if arm == 'S'
-                   else episode_t(a, seed, stamp, target, target_source))
-            append_row(results, row)
-            produced.append(row)
-            done[(arm, seed)] = row
+            try:
+                row = (episode_s(a, seed, stamp) if arm == 'S'
+                       else episode_t(a, seed, stamp, target, target_source))
+            except BaseException as e:
+                # SIGTERM, SIGHUP or Ctrl-C to the batch, or an error of the harness itself: if the
+                # episode's process was started, this was its first attempt and its row says so
+                d = run_dir_of(a, seed, stamp, arm)
+                if os.path.isfile(os.path.join(d, 'console.log')):
+                    keep(interrupted_row(a, arm, seed, d,
+                                         'the batch stopped before this episode had a row: %r' % (e,),
+                                         target if arm == 'T' else None,
+                                         target_source if arm == 'T' else None))
+                    log('seed', seed, 'arm', arm, '-> interrupted (%r): its row is written, it is not '
+                        'run again' % (e,))
+                raise
+            keep(row)
             log('seed', seed, 'arm', arm, '->', row['status'],
                 'wall %.0f s' % row['wall_s'], 'target', row.get('target'))
             if arm == 'S' and row.get('target'):
@@ -741,8 +859,8 @@ def main():
     ap.add_argument('--arms', default='S,T')
     ap.add_argument('--setup', choices=['c2', 'none'], default='c2',
                     help='arm T: c2 = Hani\'s picks for the comparison on our table (run_planner '
-                         '--sb-setup c2); none = the switches\' defaults with --camera, the set-up of '
-                         'the batches up to 12 Nov 2026; arm S is not affected')
+                         '--sb-setup c2); none = every switch at its default (sb_env.DEFAULTS) with '
+                         '--camera; arm S is not affected')
     ap.add_argument('--camera', choices=['fixed', 'hand', 'hand_looks'], default='fixed',
                     help='arm T under --setup none only')
     ap.add_argument('--no-lock', action='store_true',

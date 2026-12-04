@@ -94,12 +94,28 @@ def sb_draw(seed: int, hidden: List[str]) -> str:
     """The target `run boxels -Seed seed` draws among the scene's hidden targets,
     replicated: test_full_pipeline.py seeds the global `random` with the seed
     and later calls `random.choice(hidden_targets_ordered)`.  It holds while no
-    other draw from the global `random` sits between the two; checked against
-    the S rows of batch 1 and 2 on seeds 5, 7, 10 and 11 (4 of 4, both hidden
-    targets drawn) on the code of 6 Nov 2026.  A counted batch does not rest on
-    it: it passes the target our own arm named (`--sb-target`), and this draw
-    is the cross-check."""
+    other draw from the global `random` sits between the two and while the
+    list given here is the driver's own.  For a scene hidden from the arm
+    camera the driver's list is the targets its ray check calls hidden plus
+    those its first image registered no boxel for; load_sb_scene gives the
+    targets the generator hid, so on a scene with two hidden targets the two
+    draws can name different objects.  A counted batch does not rest on it: it
+    passes the target our own arm named (`--sb-target`), and this draw is
+    recorded beside it."""
     return random.Random(seed).choice(hidden)
+
+
+def footprint_near_edge_x(obj: SbObject) -> float:
+    """The smallest x of a box's footprint in TAMPURA's frame: its centre less
+    the reach in x of the box as it stands (extents turned by its orientation).
+    It is the box our own env has and the measure the scene check before the
+    runs uses (the x where a block starts against the belief grid's start).
+    pybullet's AABB of the glue's mesh body is not that measure: it reads about
+    2 mm wider on every side."""
+    x, y, z, w = (float(v) for v in obj.orientation)
+    first_row = np.array([1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)])
+    reach_x = float(np.abs(first_row) @ (np.asarray(obj.extents, dtype=float) / 2.0))
+    return shifted(obj.position)[0] - reach_x
 
 
 def load_sb_scene(seed: int, n_occluders: int = 2,

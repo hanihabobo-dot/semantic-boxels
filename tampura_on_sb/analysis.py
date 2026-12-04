@@ -23,10 +23,23 @@ section 6, names:
   failures  how each one ends, with the action it repeated.
   per seed  hidden targets (1 or 2), the target's pixels in either first image.
 
-It also lists what must be empty or small before a batch counts: a target that
-is not our own run's or not the replica draw's (voids the pair), an object in
-front of the TAMPURA planner's grid, a start pose that touches a body, and the
-gap between the two start views.
+Before the tables it lists what must be empty, and ends that part with one
+line: CHECKS: clean, or CHECKS NOT CLEAN with the lists that are not empty.
+A pair (a seed's two episodes) is void, left out of every count and named,
+when the two arms did not have the same task or one of them has no first
+attempt to count:
+  the target differs between the arms; the target is not the replica draw's
+  and did not come from our own driver; an object's position, our camera or
+  our arm's start joints differ between our run's first record and the scene
+  the TAMPURA planner ran on; an object stands in front of its grid; its start
+  pose touches a body; the batch was stopped in one of the two episodes.
+Lists that must be empty and leave the pair in the counts: the two renders of
+our first image give an object different pixel counts (same positions and
+camera); our run found stream statistics of an earlier run (they were moved
+aside, it ran without them).  Listed only, an arm's own outcome or a known
+property: where the target came from, a replica draw that names another
+hidden target than our driver drew, a pair without a scene comparison (an
+arm that crashed before its first record; a crash is that arm's failure).
 """
 import json
 import math
@@ -110,8 +123,10 @@ def ending_theirs(r):
     if len(executed) >= (r.get('max_steps') or 20):
         words.append('step limit (%s steps, all executed)' % r.get('max_steps'))
     elif len(actions) >= (r.get('max_steps') or 20):
-        words.append('step limit (%s steps, %d of them no-op: no plan)'
-                     % (r.get('max_steps'), len(actions) - len(executed)))
+        # its policy answers no-op when it has no plan, and also once its reward is true
+        words.append('step limit (%s steps, %d of them no-op: %s)'
+                     % (r.get('max_steps'), len(actions) - len(executed),
+                        'after its reward' if r.get('tampura_reward') else 'no plan'))
     else:
         words.append('ended after %d steps' % len(actions))
     same = Counter(executed).most_common(1)
@@ -139,20 +154,27 @@ def ending_ours(r):
 
 
 SCENE_TOL_MM = 0.1      # our eye record rounds a position to 0.1 mm
+JOINT_TOL_RAD = 1e-3    # both records carry the start joints unrounded
+INITIAL_TAG = 'initial observation'     # how our run's eye record names its first image
+# target sources that are our own driver's draw: its episode, or its set-up-only pass
+OWN_DRAW = ('S record', 'derived from the SB setup')
 
 
 def scene_gaps(s_row, t_row):
     """Our run's first eye record against the scene record of the TAMPURA planner's episode of
-    the same seed.  Returns None when one of the two is missing, else (positions, pixels,
-    camera): objects whose position differs by more than SCENE_TOL_MM on an axis, as (name,
-    largest gap in mm, or None when only one side has the object); objects whose pixel count in
-    our first image differs between our run and the glue's own render of it, as (name, the
-    glue's count, our run's); and the gap in mm between our run's camera and the arm camera the
-    glue built its scene for (None when not recorded)."""
+    the same seed.  Returns None when one of the two is missing or our record is not of the
+    initial observation, else (positions, pixels, camera, joints): objects whose position
+    differs by more than SCENE_TOL_MM on an axis, as (name, largest gap in mm, or None when only
+    one side has the object); objects whose pixel count in our first image differs between our
+    run and the glue's own render of it, as (name, the glue's count, our run's); the gap in mm
+    between our run's camera and the arm camera the glue built its scene for; and the largest
+    gap in rad between our arm's joints at that image and the TAMPURA planner's start joints
+    (the last two None when not recorded)."""
     view = (s_row or {}).get('first_view')
     sc = (t_row or {}).get('scene') or {}
     theirs = sc.get('object_positions_our_frame')
-    if not view or not view.get('objects') or theirs is None:
+    if (not view or not view.get('objects') or theirs is None
+            or not str(view.get('tag') or '').startswith(INITIAL_TAG)):
         return None
     ours = view['objects']
     positions, pixels = [], []
@@ -173,7 +195,11 @@ def scene_gaps(s_row, t_row):
     camera = None
     if cam and shift and arm:
         camera = round(max(abs(c + d - e) for c, d, e in zip(cam, shift, arm)) * 1000.0, 2)
-    return positions, pixels, camera
+    q, start = view.get('q'), sc.get('start_conf')
+    joints = None
+    if q and start and len(q) == len(start):
+        joints = round(max(abs(a - b) for a, b in zip(q, start)), 5)
+    return positions, pixels, camera, joints
 
 
 def ours_steps(r, action):
@@ -207,50 +233,73 @@ def summarize(final, extra):
     # ----- what must be empty before the batch counts -------------------------
     out.append('')
     out.append('CHECKS')
+    sc = lambda s: (T(s) or {}).get('scene') or {}
+    gaps_of = {s: scene_gaps(S(s), T(s)) for s in both}
+    gap = lambda s, i: gaps_of[s][i] if gaps_of[s] else None
     not_s = [(s, T(s).get('target_source')) for s in both if T(s).get('target_source') != 'S record']
-    mismatch = [(s, T(s).get('target'), T(s).get('target_replica')) for s in both
-                if T(s).get('target_matches_replica') is False]
-    differ = [(s, S(s).get('target'), T(s).get('target')) for s in both
-              if S(s).get('target') is not None and S(s).get('target') != T(s).get('target')]
+    mismatch = [(s, T(s).get('target'), T(s).get('target_replica'), T(s).get('target_source'))
+                for s in both if T(s).get('target_matches_replica') is False]
+    pools = [(s, sc(s).get('hidden_by_oracle'), sc(s)['hidden_by_generator']) for s in seeds
+             if sc(s).get('hidden_by_generator') is not None
+             and sorted(sc(s).get('hidden_by_oracle') or []) != sorted(sc(s)['hidden_by_generator'])]
+    no_scene = [s for s in seeds if T(s) and not sc(s)]
     out.append('  listed: the TAMPURA planner\'s target is not from our run\'s `Target:` line, because '
                'our run printed none (seed, source): %s' % not_s)
-    out.append('  each list below must be empty:')
-    out.append('  target differs between the arms; voids the pair (seed, ours, its): %s' % differ)
-    out.append('  target is not the replica draw\'s; voids the pair (seed, target, replica): %s' % mismatch)
-    sc = lambda s: (T(s) or {}).get('scene') or {}
-    out.append('  objects in front of its grid, by centre (seed, names): %s'
-               % [(s, sc(s)['objects_below_grid_x']) for s in seeds if sc(s).get('objects_below_grid_x')])
-    out.append('  objects in front of its grid, by footprint (seed, names): %s'
-               % [(s, sc(s)['footprints_below_grid_x']) for s in seeds if sc(s).get('footprints_below_grid_x')])
-    out.append('  its start pose touches a body (seed, names): %s'
-               % [(s, sc(s)['start_conf_touches']) for s in seeds if sc(s).get('start_conf_touches')])
-    gaps_of = {s: scene_gaps(S(s), T(s)) for s in both}
-    out.append('  listed: no scene comparison, our run has no first eye record or its row no scene '
-               'record (seed): %s' % [s for s in both if gaps_of[s] is None])
-    out.append('  the scene differs between the arms: an object\'s position, our run against its scene '
-               'record (seed, object, mm): %s'
-               % [(s, n, g) for s in both if gaps_of[s] for n, g in gaps_of[s][0]])
-    out.append('  an object\'s pixels in our first image: the glue\'s render differs from our run\'s own '
-               '(seed, object, glue, ours): %s'
-               % [(s, n, a, b) for s in both if gaps_of[s] for n, a, b in gaps_of[s][1]])
-    out.append('  our run\'s camera at its first image is not where the glue built the scene for '
-               '(seed, mm): %s'
-               % [(s, gaps_of[s][2]) for s in both
-                  if gaps_of[s] and gaps_of[s][2] is not None and gaps_of[s][2] > SCENE_TOL_MM])
-    out.append('  our run found stream statistics of an earlier run in its snapshot (moved aside before '
-               'it started) (seed): %s'
-               % [s for s in seeds if ((S(s) or {}).get('harvest') or {}).get('statistics_found_before')])
-    no_scene = [s for s in seeds if T(s) and not sc(s)]
-    out.append('  TAMPURA planner rows without a scene record (seed): %s' % no_scene)
+    out.append('  listed: the replica draw names another hidden target than our own driver drew; the '
+               'TAMPURA planner ran with our driver\'s (seed, target, replica, source): %s'
+               % [m for m in mismatch if m[3] in OWN_DRAW])
+    out.append('  listed: the targets the ray check calls hidden are not the ones the generator hid '
+               '(seed, by ray, by generator): %s' % pools)
+    out.append('  listed: no scene comparison, our run has no first eye record of its initial '
+               'observation or its row no scene record (seed): %s' % [s for s in both if gaps_of[s] is None])
+    out.append('  listed: TAMPURA planner rows without a scene record (seed): %s' % no_scene)
+    # (short name, the line's text, its entries with the seed first, whether an entry voids the pair)
+    checks = [
+        ('target differs', 'target differs between the arms (seed, ours, its)',
+         [(s, S(s).get('target'), T(s).get('target')) for s in both
+          if S(s).get('target') is not None and S(s).get('target') != T(s).get('target')], True),
+        ('replica', 'target is not the replica draw\'s and did not come from our own driver '
+         '(seed, target, replica, source)', [m for m in mismatch if m[3] not in OWN_DRAW], True),
+        ('interrupted', 'a first attempt the batch was stopped in, never run again; whether it counts '
+         'is Hani\'s call (seed, arm, what it had written itself)',
+         [(s, arm, row(s).get('own_record')) for s in seeds for arm, row in ((OURS, S), (THEIRS, T))
+          if row(s) and row(s).get('status') == 'interrupted'], True),
+        ('grid by centre', 'objects in front of its grid, by centre (seed, names)',
+         [(s, sc(s)['objects_below_grid_x']) for s in seeds if sc(s).get('objects_below_grid_x')], True),
+        ('grid by footprint', 'objects in front of its grid, by footprint (seed, names)',
+         [(s, sc(s)['footprints_below_grid_x']) for s in seeds if sc(s).get('footprints_below_grid_x')], True),
+        ('start pose', 'its start pose touches a body (seed, names)',
+         [(s, sc(s)['start_conf_touches']) for s in seeds if sc(s).get('start_conf_touches')], True),
+        ('object position', 'the scene differs between the arms: an object\'s position, our run against '
+         'its scene record (seed, object, mm)', [(s, n, g) for s in both for n, g in gap(s, 0) or []], True),
+        ('camera', 'our run\'s camera at its first image is not where the glue built the scene for '
+         '(seed, mm)', [(s, gap(s, 2)) for s in both if (gap(s, 2) or 0) > SCENE_TOL_MM], True),
+        ('start joints', 'our arm\'s joints at its first image are not the TAMPURA planner\'s start '
+         'joints (seed, rad)', [(s, gap(s, 3)) for s in both if (gap(s, 3) or 0) > JOINT_TOL_RAD], True),
+        ('pixels', 'an object\'s pixels in our first image: the glue\'s render differs from our run\'s '
+         'own (seed, object, glue, ours)', [(s, n, a, b) for s in both for n, a, b in gap(s, 1) or []], False),
+        ('statistics', 'our run found stream statistics of an earlier run in its snapshot (moved aside '
+         'before it started) (seed)',
+         [(s,) for s in seeds if ((S(s) or {}).get('harvest') or {}).get('statistics_found_before')], False),
+    ]
+    for voids, head in ((True, '  each list below must be empty; an entry voids its pair:'),
+                        (False, '  each list below must be empty; the pair still counts:')):
+        out.append(head)
+        for _, text, entries, v in checks:
+            if v == voids:
+                out.append('  %s: %s' % (text, [e[0] if len(e) == 1 else e for e in entries]))
     gaps = [(sc(s).get('start_view') or {}) for s in seeds]
     out.append('  the two start views (its hand camera, our arm camera): position gap up to %s mm, '
                'optical axis gap up to %s deg'
                % (max([g['position_gap_mm'] for g in gaps if 'position_gap_mm' in g], default=None),
                   max([g['axis_gap_deg'] for g in gaps if 'axis_gap_deg' in g], default=None)))
-    void = sorted({s for s, *_ in mismatch} | {s for s, *_ in differ})
+    void = sorted({e[0] for _, _, entries, v in checks if v for e in entries})
     pairs = [s for s in both if s not in void]
     if void:
         out.append('  VOID PAIRS (left out of every count below): %s' % void)
+    dirty = [name for name, _, entries, _ in checks if entries]
+    out.append('  CHECKS: clean (every list that must be empty is empty)' if not dirty else
+               '  CHECKS NOT CLEAN, not empty: %s' % ', '.join(dirty))
 
     # ----- success -------------------------------------------------------------
     ok = lambda r: bool(r and r.get('success'))
@@ -294,7 +343,8 @@ def summarize(final, extra):
 
     # ----- time and load -------------------------------------------------------
     out.append('')
-    out.append('WALL TIME per episode, s: median (min to max); the wait for the lock is not in it')
+    out.append('WALL TIME per episode, s: median (min to max); each arm\'s whole process from its start '
+               'to its end, the wait for the lock is not in it')
     for arm, row in ((OURS, S), (THEIRS, T)):
         rows = [row(s) for s in pairs]
         out.append('  %-16s all %s | successes %s | at the cap: %s'
@@ -303,6 +353,13 @@ def summarize(final, extra):
                       [r['seed'] for r in rows if r['status'] == 'cap']))
         out.append('  %-16s load average (1 min) at the start: %s'
                    % ('', span([load1(r) for r in rows], 2)))
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    out.append('  TAMPURA planner, wall time outside its own loop (the interpreter\'s start, the imports, '
+               'the glue\'s scene build and its record): %s s; of it measured in the process before the '
+               'loop: %s s'
+               % (span([T(s)['wall_s'] - T(s)['loop_s'] for s in pairs
+                        if num(T(s).get('wall_s')) and num(T(s).get('loop_s'))], 1),
+                  span([T(s).get('setup_s') for s in pairs], 1)))
     out.append('  TAMPURA planner, up to its first reward: loop %s s, planning %s s'
                % (span([T(s).get('loop_s_at_first_reward') for s in pairs]),
                   span([T(s).get('planning_s_at_first_reward') for s in pairs])))
@@ -357,16 +414,21 @@ def summarize(final, extra):
                       tr.get('tampura_reward') if tr else '-',
                       tr.get('n_actions_executed') if tr else '-', tr.get('wall_s') if tr else '-',
                       load1(sr or {}), load1(tr or {}), '  VOID' if s in void else ''))
-    seen = lambda key: [s for s in pairs if (sc(s).get(key) or 0) > 0]
+    # the three counts below are over the pairs whose TAMPURA planner row has a scene record
+    known = [s for s in pairs if sc(s)]
+    seen = lambda key: [s for s in known if (sc(s).get(key) or 0) > 0]
     out.append('  target with pixels in our first image: %d of %d seeds %s'
-               % (len(seen('target_pixels_in_our_first_image')), len(pairs),
+               % (len(seen('target_pixels_in_our_first_image')), len(known),
                   seen('target_pixels_in_our_first_image')))
     out.append('  target with pixels in its first image: %d of %d seeds %s'
-               % (len(seen('target_pixels_in_first_image')), len(pairs),
+               % (len(seen('target_pixels_in_first_image')), len(known),
                   seen('target_pixels_in_first_image')))
-    n_hidden = Counter(len(sc(s).get('hidden_by_generator') or []) for s in pairs)
+    n_hidden = Counter(len(sc(s).get('hidden_by_generator') or []) for s in known)
     out.append('  hidden targets per scene: %s' % ', '.join('%d target(s): %d seeds' % kv
                                                            for kv in sorted(n_hidden.items())))
+    if len(known) < len(pairs):
+        out.append('  pairs without a scene record, not in the three lines above: %s'
+                   % [s for s in pairs if s not in known])
     return out
 
 

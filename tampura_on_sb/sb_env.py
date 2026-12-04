@@ -9,8 +9,8 @@ with four things swapped, each marked `# SWAP`:
   1. the scene data comes from our own `run boxels` scene (sb_scene),
   2. the robot is their PandaRobot at our base pose with our fixed camera
      (sb_robot; config `sb_camera`: `fixed`; `hand` = their own hand camera for
-     every image, deviation D-1; `hand_looks` = their hand camera at every conf
-     but home, a variant of it),
+     every image, as find_dice runs it, Hani's pick D2 a; `hand_looks` = their
+     hand camera at every conf but home, a variant of it),
   3. the world is our table, our boxes (with a saved-grasp library) and the
      robot, in TAMPURA's frame (setup_sb_world),
   4. what the glue records for the report (scene, target, grid size).
@@ -21,20 +21,23 @@ stays find_dice.yml (the driver passes --task find_dice_sb).
 
 Four more switches, each a deviation from find_dice as shipped that Hani
 picked for the comparison on our table (C2; tracks/paper_jobs/C2_SETUP.md 4b).
-Each defaults to the value every batch up to 12 Nov 2026 ran with:
+The first value of each is its default (DEFAULTS):
 
   sb_start   home    their arm starts at their home conf (DEFAULT_ARM_POS).
              ours    their arm starts where our arm starts on our table (the
                      scene's start joints, arm_eye.TABLE_START_JOINTS): the
                      conf of the first image and of the first motion plan.
-                     Their home stays their home (the at-home atom, go-home).
-                     Pick D10 b.
+                     Their home stays their home (the at-home atom, go-home),
+                     so their first belief has no at-home atom.  Pick D10 b.
   sb_floor   table   find_dice's floor is our whole table top.
              clip    the floor is the part of our table top that lies inside
                      their own table's outline (x and y), so the belief grid
                      and the placement sampler cover what they cover on their
-                     table and never leave ours; the whole top stays in the
-                     world as an obstacle.  Pick D7 b.
+                     table and never leave ours.  The whole top stays in the
+                     world as an obstacle of every motion plan and grasp
+                     check; their two samplers that test the floor alone
+                     (look_sample_fn, and ik for a placement) see the clipped
+                     box.  Pick D7 b.
   sb_goal    shipped their reward: the target held and the arm at home.
              held    the reward is their own `holding_die` expression alone:
                      the target held (get_problem_spec below).  Pick D5 b.
@@ -54,7 +57,7 @@ from scipy.spatial.transform import Rotation as R
 
 import tampura_environments.panda_utils.pb_utils as pbu
 from tampura.structs import AliasStore, NoOp
-from tampura.symbolic import And, Atom, Exists
+from tampura.symbolic import And, Atom
 from tampura.config.config import register_env
 from tampura_environments.find_dice.env import (FindDiceEnv, SceneBelief,
                                                 obs_from_camera_image)
@@ -68,7 +71,7 @@ from tampura_on_sb import box_models, sb_robot, sb_scene
 TASK_NAME = 'find_dice_sb'
 DEFAULT_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_models')
 
-# the switches: their values, and the value every batch up to 12 Nov ran with
+# the switches: their values, and each one's default
 CHOICES = {
     'sb_camera': sb_robot.CAMERA_MODES,
     'sb_hide_from': ('fixed', 'arm'),
@@ -208,7 +211,9 @@ def setup_sb_world(robot, client, scene: sb_scene.SbScene, cache_dir: str,
         obstacles = [floor]
     else:
         # the floor their grid and their placement sampler read is the clipped
-        # box; the whole top stays solid for every motion plan
+        # box; the whole top stays solid for every motion plan and grasp check
+        # (they take `environment`).  look_sample_fn and the placement's ik
+        # test `floor` alone, so for those two the top ends where the box ends.
         floor = create_floor_box(client, *clipped_floor_bounds())
         obstacles = [floor, slab]
 
@@ -273,14 +278,18 @@ class SbFindDiceEnv(FindDiceEnv):
 
     def get_problem_spec(self):
         """TAMPURA's problem, and under sb_goal held its reward without the
-        at-home conjunct: the `holding_die` expression of find_dice/env.py:993-
-        1002 alone.  Predicates, streams and actions (go-home among them) are
-        theirs, untouched."""
+        at-home conjunct: their own `holding_die` expression (find_dice/env.py:
+        993-1004, `And([holding_die, Atom("at-home")])`), taken from their
+        reward, not written again.  A reward of another shape is refused.
+        Predicates, streams and actions (go-home among them) are theirs,
+        untouched."""
         spec = super().get_problem_spec()
         if self.sb_setup['sb_goal'] == 'held':
-            spec.reward = Exists(
-                And([Atom("is-target", ["?o"]), Atom("holding", ["?o"])]),
-                ["?o"], ["physical"])
+            parts = list(spec.reward.components) if isinstance(spec.reward, And) else []
+            if len(parts) != 2 or parts[1] != Atom("at-home"):
+                raise ValueError("sb_goal held: find_dice's reward is not `<the target held> and "
+                                 f"at-home` ({spec.reward})")
+            spec.reward = parts[0]
         return spec
 
     def initialize(self) -> Tuple[SceneBelief, AliasStore]:
@@ -396,7 +405,10 @@ class SbFindDiceEnv(FindDiceEnv):
         seg = np.asarray(camera_image.segmentationMaskBuffer)[:, :, 0].astype(int)
         pixels = {o.name: int(np.sum(seg == int(body)))
                   for o, body in zip(scene.objects, world.objects)}
-        near_edge = {o.name: round(float(pbu.get_aabb(body, client=client).lower[0]), 5)
+        # the box itself (sb_scene.footprint_near_edge_x), the measure of the scene check
+        # before the runs; pybullet's AABB of the mesh body, about 2 mm wider, beside it
+        near_edge = {o.name: round(sb_scene.footprint_near_edge_x(o), 5) for o in scene.objects}
+        body_edge = {o.name: round(float(pbu.get_aabb(body, client=client).lower[0]), 5)
                      for o, body in zip(scene.objects, world.objects)}
         touched = sorted(
             o.name for o, body in zip(scene.objects, world.objects)
@@ -421,6 +433,7 @@ class SbFindDiceEnv(FindDiceEnv):
             'footprint_near_edge_x': near_edge,
             'footprints_below_grid_x': sorted(n for n, x in near_edge.items()
                                               if x < GRID_X_START),
+            'body_aabb_near_edge_x': body_edge,
             'grasps_per_object': {
                 o.name: len(os.listdir(os.path.join(
                     box_models.write_box_model(cache_dir, o.extents, setup['sb_grasps']),

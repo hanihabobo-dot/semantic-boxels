@@ -10,6 +10,7 @@ import analysis  # noqa: E402
 SCENE = {'target_replica': 'blue_object', 'target_matches_replica': True, 'grid_cells': 4020,
          'objects_below_grid_x': [], 'footprints_below_grid_x': [], 'start_conf_touches': [],
          'hidden_by_generator': ['orange_object', 'blue_object'],
+         'hidden_by_oracle': ['orange_object', 'blue_object'],
          'target_pixels_in_first_image': 0, 'target_pixels_in_our_first_image': 0,
          'start_view': {'position_gap_mm': 0.2, 'axis_gap_deg': 0.01}}
 
@@ -67,16 +68,44 @@ def test_rates_pairs_and_outcomes_count_every_first_attempt():
     assert 's4: wall cap (1800 s)' in text
 
 
-def test_a_pair_whose_targets_differ_or_miss_the_replica_is_void_and_left_out():
-    odd = dict(SCENE, target_replica='orange_object', target_matches_replica=False)
+def test_a_pair_whose_targets_differ_is_void_and_left_out():
     text = text_of(s_row(1, True), t_row(1, True),
-                   s_row(2, True), t_row(2, True, scene=odd),                  # not the replica's
                    s_row(3, True, target='orange_object'), t_row(3, True))    # the arms differ
-    assert 'VOID PAIRS (left out of every count below): [2, 3]' in text
+    assert 'VOID PAIRS (left out of every count below): [3]' in text
     assert 'SUCCESS: target held at the episode\'s end, each arm in its own world (1 pairs)' in text
     assert 'ours:            1 of 1' in text and 'TAMPURA planner: 1 of 1' in text
     assert "(seed, ours, its): [(3, 'orange_object', 'blue_object')]" in text
-    assert "(seed, target, replica): [(2, 'blue_object', 'orange_object')]" in text
+    assert 'CHECKS NOT CLEAN, not empty: target differs' in text
+
+
+def test_a_replica_that_names_another_target_voids_only_when_the_target_is_not_our_drivers():
+    odd = dict(SCENE, target_replica='orange_object', target_matches_replica=False)
+    text = text_of(s_row(1, True), t_row(1, True),
+                   s_row(2, True), t_row(2, True, scene=odd),      # our driver drew it: the pair counts
+                   s_row(4, False, status='crashed', target=None, crash='x'),
+                   t_row(4, True, scene=odd, target_source='given (targets file)'))
+    assert "ran with our driver's (seed, target, replica, source): " \
+           "[(2, 'blue_object', 'orange_object', 'S record')]" in text
+    assert "our own driver (seed, target, replica, source): " \
+           "[(4, 'blue_object', 'orange_object', 'given (targets file)')]" in text
+    assert 'VOID PAIRS (left out of every count below): [4]' in text and '(2 pairs)' in text
+    assert 'CHECKS NOT CLEAN, not empty: replica' in text
+
+
+def test_a_scene_whose_ray_hidden_targets_are_not_the_generators_is_listed():
+    one = dict(SCENE, hidden_by_oracle=['blue_object'])
+    text = text_of(s_row(1, True), t_row(1, True, scene=one), s_row(2, True), t_row(2, True))
+    assert "(seed, by ray, by generator): [(1, ['blue_object'], ['orange_object', 'blue_object'])]" in text
+    assert 'VOID' not in text and 'CHECKS: clean' in text
+
+
+def test_a_first_attempt_the_batch_was_stopped_in_voids_its_pair_and_is_listed():
+    stopped = t_row(2, False, status='interrupted', scene=None, own_record=None, wall=None, actions=())
+    text = text_of(s_row(1, True), t_row(1, True), s_row(2, True), stopped)
+    assert "(seed, arm, what it had written itself): [(2, 'TAMPURA planner', None)]" in text
+    assert 'VOID PAIRS (left out of every count below): [2]' in text and '(1 pairs)' in text
+    assert 'CHECKS NOT CLEAN, not empty: interrupted' in text
+    assert 'TAMPURA planner by outcome: success 1' in text          # the stopped one is in no count
 
 
 def test_a_target_from_the_setup_only_pass_is_listed_and_not_void():
@@ -97,18 +126,29 @@ def test_a_target_the_glue_chose_itself_is_listed_with_its_name_and_not_void():
 def test_what_must_be_empty_is_listed_when_it_is_not():
     bad = dict(SCENE, objects_below_grid_x=['red_object'], footprints_below_grid_x=['red_object'],
                start_conf_touches=['green_object'])
-    text = text_of(s_row(1, True), t_row(1, True, scene=bad))
+    text = text_of(s_row(1, True), t_row(1, True, scene=bad), s_row(2, True), t_row(2, True))
     assert "by centre (seed, names): [(1, ['red_object'])]" in text
     assert "by footprint (seed, names): [(1, ['red_object'])]" in text
     assert "touches a body (seed, names): [(1, ['green_object'])]" in text
     assert 'position gap up to 0.2 mm, optical axis gap up to 0.01 deg' in text
+    # the planner did not get the task the declaration describes: the pair leaves the counts
+    assert 'VOID PAIRS (left out of every count below): [1]' in text and '(1 pairs)' in text
+    assert 'CHECKS NOT CLEAN, not empty: grid by centre, grid by footprint, start pose' in text
 
 
-def test_a_run_of_ours_that_found_stream_statistics_of_an_earlier_run_is_listed():
+def test_a_clean_batch_says_so_in_one_line():
+    text = text_of(s_row(1, True), t_row(1, True))
+    assert 'CHECKS: clean (every list that must be empty is empty)' in text
+    assert 'VOID' not in text and 'NOT CLEAN' not in text
+
+
+def test_a_run_of_ours_that_found_stream_statistics_of_an_earlier_run_is_listed_and_still_counts():
     found = {'moved': ['logs'], 'unexpected': [], 'statistics_found_before': True}
     clean = dict(found, statistics_found_before=False)
     text = text_of(s_row(1, True, harvest=clean), t_row(1, True), s_row(2, True, harvest=found), t_row(2, True))
     assert 'moved aside before it started) (seed): [2]' in text
+    assert 'CHECKS NOT CLEAN, not empty: statistics' in text
+    assert 'VOID' not in text and '(2 pairs)' in text       # it ran without them: its pair counts
     assert 'moved aside before it started) (seed): []' in text_of(s_row(1, True), t_row(1, True))
 
 
@@ -127,34 +167,64 @@ SAME = dict(SCENE, frame_shift=[0.4, 0.0, -0.325],
 
 
 def test_a_scene_that_agrees_between_the_arms_lists_nothing():
-    assert analysis.scene_gaps(s_row(1, True, first_view=VIEW), t_row(1, True, scene=SAME)) == ([], [], 0.05)
-    text = text_of(s_row(1, True, first_view=VIEW), t_row(1, True, scene=SAME))
+    assert analysis.scene_gaps(s_row(1, True, first_view=VIEW), t_row(1, True, scene=SAME)) == \
+        ([], [], 0.05, None)                     # this scene record carries no start joints
+    same = dict(SAME, start_conf=[0.0] * 7)
+    assert analysis.scene_gaps(s_row(1, True, first_view=VIEW), t_row(1, True, scene=same))[3] == 0.0
+    text = text_of(s_row(1, True, first_view=VIEW), t_row(1, True, scene=same))
     assert 'its scene record (seed, object, mm): []' in text
     assert '(seed, object, glue, ours): []' in text
     assert 'built the scene for (seed, mm): []' in text
+    assert "start joints (seed, rad): []" in text
     assert 'no scene record (seed): []' in text
+    assert 'CHECKS: clean' in text
 
 
-def test_a_moved_object_a_missing_one_other_pixels_and_another_camera_are_listed():
+def test_a_moved_object_a_missing_one_another_camera_and_other_start_joints_void_the_pair():
     odd = dict(SAME,
                object_positions_our_frame={'red_object': [0.1745, 0.0085, 0.3927],      # 2 mm in y
                                            'green_object': [0.1, 0.1, 0.35]},          # ours has no such object
                pixels_in_our_first_image={'red_object': 10650, 'blue_object': 0},
-               start_view={'our_arm_camera_position': [0.1798, 0.06055, 0.34058]})     # 1 mm in y
-    positions, pixels, camera = analysis.scene_gaps(s_row(1, True, first_view=VIEW), t_row(1, True, scene=odd))
+               start_view={'our_arm_camera_position': [0.1798, 0.06055, 0.34058]},     # 1 mm in y
+               start_conf=[0.0] * 6 + [0.01])                                          # 0.01 rad in joint 7
+    positions, pixels, camera, joints = analysis.scene_gaps(s_row(1, True, first_view=VIEW),
+                                                            t_row(1, True, scene=odd))
     assert positions == [('blue_object', None), ('green_object', None), ('red_object', 2.0)]
-    assert pixels == [('red_object', 10650, 10653)] and camera == 1.05
+    assert pixels == [('red_object', 10650, 10653)] and camera == 1.05 and joints == 0.01
     text = text_of(s_row(1, True, first_view=VIEW), t_row(1, True, scene=odd))
     assert "(seed, object, mm): [(1, 'blue_object', None), (1, 'green_object', None), (1, 'red_object', 2.0)]" in text
     assert "(seed, object, glue, ours): [(1, 'red_object', 10650, 10653)]" in text
     assert 'built the scene for (seed, mm): [(1, 1.05)]' in text
+    assert 'start joints (seed, rad): [(1, 0.01)]' in text
+    assert 'VOID PAIRS (left out of every count below): [1]' in text
+    assert 'CHECKS NOT CLEAN, not empty: object position, camera, start joints, pixels' in text
+
+
+def test_other_pixel_counts_alone_are_listed_and_the_pair_counts():
+    px = dict(SAME, pixels_in_our_first_image={'red_object': 10650, 'blue_object': 0})
+    text = text_of(s_row(1, True, first_view=VIEW), t_row(1, True, scene=px))
+    assert "(seed, object, glue, ours): [(1, 'red_object', 10650, 10653)]" in text
+    assert 'VOID' not in text and '(1 pairs)' in text
+    assert 'CHECKS NOT CLEAN, not empty: pixels' in text
 
 
 def test_a_pair_without_one_of_the_two_records_is_listed_as_not_compared():
     assert analysis.scene_gaps(s_row(1, False, status='crashed'), t_row(1, True, scene=SAME)) is None
     assert analysis.scene_gaps(s_row(1, True, first_view=VIEW), t_row(1, True)) is None
+    later = dict(VIEW, tag='after pick')           # not the image the run started with
+    assert analysis.scene_gaps(s_row(1, True, first_view=later), t_row(1, True, scene=SAME)) is None
     text = text_of(s_row(1, False, status='crashed', crash='x'), t_row(1, True, scene=SAME))
     assert 'no scene record (seed): [1]' in text
+    assert 'VOID' not in text and '(1 pairs)' in text       # a crash is that arm's failure, not a void
+
+
+def test_counts_over_the_scene_record_leave_out_a_pair_that_has_none():
+    text = text_of(s_row(1, True), t_row(1, True),
+                   s_row(2, True), t_row(2, False, status='crashed', crash='x', scene=None))
+    assert 'target with pixels in its first image: 0 of 1 seeds []' in text
+    assert 'hidden targets per scene: 2 target(s): 1 seeds' in text
+    assert 'pairs without a scene record, not in the three lines above: [2]' in text
+    assert 'listed: TAMPURA planner rows without a scene record (seed): [2]' in text
 
 
 def test_reward_and_world_test_that_disagree_are_listed():
@@ -180,6 +250,9 @@ def test_how_a_failure_of_the_tampura_planner_ends():
     assert 'by kind: look 20' in end
     idle = t_row(1, False, actions=['pick(a, g)'] + ['no-op()'] * 19)
     assert 'step limit (20 steps, 19 of them no-op: no plan)' in analysis.ending_theirs(idle)
+    # its policy also answers no-op once its reward is true: not "no plan" when the world test disagrees
+    done = t_row(1, False, reward=True, actions=['pick(a, g)'] + ['no-op()'] * 19)
+    assert 'step limit (20 steps, 19 of them no-op: after its reward)' in analysis.ending_theirs(done)
     held_other = t_row(1, False, world_held_detail={'reason': 'the executor holds another body'})
     assert 'at the end: the executor holds another body' in analysis.ending_theirs(held_other)
     assert analysis.ending_theirs(t_row(1, False, status='cap', record_written_before_cap=True)) == \
@@ -197,7 +270,10 @@ def test_how_a_failure_of_ours_ends():
 def test_actions_time_and_the_per_seed_lines():
     text = text_of(s_row(33045, True, wall=120.0), t_row(33045, True, wall=600.0,
                                                            loop_s_at_first_reward=350.0,
-                                                           planning_s_at_first_reward=300.0))
+                                                           planning_s_at_first_reward=300.0,
+                                                           loop_s=590.0, setup_s=7.5))
+    assert 'scene build and its record): 10.0 (10.0 to 10.0) s; of it measured in the process before the ' \
+           'loop: 7.5 (7.5 to 7.5) s' in text
     assert 'ours, all episodes: moves 6 (6 to 6), picks 2 (2 to 2), places 1 (1 to 1), looks 1 (1 to 1), ' \
            'plan calls 3 (3 to 3)' in text
     assert 'TAMPURA planner, all episodes: steps executed 2 (2 to 2), picks 1 (1 to 1), places 0 (0 to 0), ' \

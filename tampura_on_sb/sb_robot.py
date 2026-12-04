@@ -17,8 +17,9 @@ Three camera modes (PLAN section 11, Q1; the config key `sb_camera`):
                intrinsics CAMERA_MATRIX) for EVERY image, the first one at the
                home conf included: find_dice as released (option C).  Hani,
                2026-11-07: "it should be able to run exactly like it did in
-               their env, and sense its standard anyway".  DEVIATION D-1 of our
-               env (GLUE.md): a sensor SB does not have.
+               their env, and sense its standard anyway".  A sensor our own
+               pipeline does not have; for the comparison on our table it is
+               Hani's pick D2 a (C2_SETUP.md 4b).
   hand_looks   a variant (option B, run on five seeds before Hani's words above
                reached the session): our fixed camera while the arm is at its
                home conf, their hand camera at every other conf.  find_dice
