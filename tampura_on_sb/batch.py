@@ -64,8 +64,17 @@ that fails too does the glue's own default (its replica of SB's draw,
 `sb_scene.sb_draw`) apply.  Every T row also carries the replica draw as a
 cross-check (`target_matches_replica`); a mismatch voids the pair.
 
+PDDLStream: our pipeline looks for it beside its checkout (../pddlstream_lib)
+or where PDDLSTREAM_PATH points.  A snapshot has no such sibling, so the batch
+names the library itself (--pddlstream-lib, else PDDLSTREAM_PATH, else the
+snapshot's sibling), hands it to our arm as PDDLSTREAM_PATH and writes it into
+every row.  Before the first episode the batch checks that the interpreters,
+the drivers, the config and that library are in place and refuses to start
+otherwise: a missing piece would end every episode as a crash, and a crash is
+a counted failure of its arm.
+
 Environment overrides (the cluster snapshot has other places): SB_PIPELINE_LOCK,
-TAMPURA_WORK, SB_ARM_O_PYTHON.
+TAMPURA_WORK, SB_ARM_O_PYTHON, PDDLSTREAM_PATH.
 """
 import argparse
 import fcntl
@@ -214,7 +223,44 @@ def release_lock(fd):
 def common_fields(a):
     """What every row carries: where it ran, on which code, which scene family."""
     return {'host': socket.gethostname(), 'slurm_job_id': os.environ.get('SLURM_JOB_ID'),
-            'occluders': a.occluders, 'code': a.code, 'nice': 10}
+            'occluders': a.occluders, 'code': a.code, 'nice': 10, 'pddlstream_lib': pddlstream_lib(a)}
+
+
+def pddlstream_lib(a):
+    """Where our arm finds PDDLStream: --pddlstream-lib, else PDDLSTREAM_PATH, else the
+    snapshot's sibling pddlstream_lib (the pipeline's own default, test_full_pipeline.py and
+    planning/pddlstream_planner.py).  None without any of the three."""
+    given = getattr(a, 'pddlstream_lib', None) or os.environ.get('PDDLSTREAM_PATH')
+    if given:
+        return os.path.abspath(given)
+    if getattr(a, 'sb_snapshot', None):
+        return os.path.abspath(os.path.join(a.sb_snapshot, '..', 'pddlstream_lib'))
+    return None
+
+
+def preflight(a, arms):
+    """What has to be in place before the first episode, as a list of what is missing (empty:
+    go).  Without it a missing interpreter or library ends every episode as a crash, and a
+    crash is a counted failure of its arm."""
+    missing = []
+
+    def need(path, what):
+        if not path or not os.path.exists(path):
+            missing.append('%s: %s' % (what, path))
+
+    if 'S' in arms and not a.sb_snapshot:
+        missing.append('--sb-snapshot (arm S runs in it)')
+    if a.sb_snapshot:           # arm S, and the set-up-only pass that names a target for arm T
+        need(PY_O, "our arm's interpreter (SB_ARM_O_PYTHON)")
+        need(os.path.join(a.sb_snapshot, 'test_full_pipeline.py'), "our pipeline's driver")
+        lib = pddlstream_lib(a)
+        need(lib and os.path.join(lib, 'pddlstream', 'algorithms', 'meta.py'),
+             'PDDLStream (--pddlstream-lib, PDDLSTREAM_PATH or the snapshot\'s sibling pddlstream_lib)')
+    if 'T' in arms:
+        need(PY_T, "the TAMPURA planner's interpreter (TAMPURA_WORK)")
+        need(CONFIG, 'find_dice.yml')
+        need(os.path.join(a.glue, 'tampura_on_sb', 'run_planner.py'), "the glue's driver (--glue)")
+    return missing
 
 
 def watch(proc, console, cap, stop_at, em):
@@ -308,6 +354,9 @@ def sb_command(a, seed):
     env['PYTHONHASHSEED'] = '0'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     env['PYTHONUNBUFFERED'] = '1'      # the console shows `Target:` the moment it is printed
+    lib = pddlstream_lib(a)
+    if lib:
+        env['PDDLSTREAM_PATH'] = lib    # a snapshot has no ../pddlstream_lib of its own
     if not a.sb_snapshot:
         raise SystemExit('--sb-snapshot is needed for arm S and for deriving a target')
     cmd = NICE + [PY_O, os.path.join(a.sb_snapshot, 'test_full_pipeline.py'), '--no-gui',
@@ -529,6 +578,8 @@ def episode_t(a, seed, stamp, target, target_source):
         row['success'] = False
         row['record_written_before_cap'] = record_done
     sc = row.get('scene') or {}
+    if not row['target']:       # none was handed over: the glue's own default chose (its record says which)
+        row['target'] = sc.get('target')
     row['target_replica'] = sc.get('target_replica')
     row['target_matches_replica'] = sc.get('target_matches_replica')
     # their carry is kinematic: a drop cannot happen, a collision is not detected (rule 18)
@@ -614,6 +665,9 @@ def main():
                                           'of a target when no S row names one, and the reader of the '
                                           'drop and collision counts)')
     ap.add_argument('--glue', required=True, help='the checkout that holds tampura_on_sb, WSL path')
+    ap.add_argument('--pddlstream-lib',
+                    help='the PDDLStream checkout our arm plans with, WSL path (default: PDDLSTREAM_PATH, '
+                         'else the sibling pddlstream_lib of --sb-snapshot); written into every row')
     ap.add_argument('--code', default='', help='the commit(s) the two checkouts hold, written into every row')
     ap.add_argument('--occluders', type=int, default=2)
     ap.add_argument('--cap', type=int, default=1800,
@@ -651,7 +705,11 @@ def main():
     if a.targets:
         with open(a.targets, encoding='utf-8') as f:
             given = {str(k): v for k, v in json.load(f).items()}
+    missing = preflight(a, arms)
     if a.dry_run:
+        print('preflight: ' + ('all in place' if not missing else 'MISSING, a batch would not start: '
+                               + '; '.join(missing)))
+        print('PDDLStream for our arm: %s' % pddlstream_lib(a))
         print('memory guard: stop under %s MemAvailable (any reading of an episode; code %d), flag over %s peak RSS'
               % (memguard.fmt_gb(memguard.limit_kb(a, 'min_avail_gb', memguard.MIN_AVAIL_GB)),
                  memguard.EXIT_LOW_MEMORY,
@@ -667,6 +725,8 @@ def main():
                     cwd = d
                 print('seed %d arm %s, cwd %s:\n  %s' % (seed, arm, cwd, ' '.join(cmd)))
         return
+    if missing:
+        raise SystemExit('nothing started, missing: ' + '; '.join(missing))
     os.makedirs(os.path.join(a.out, 'runs'), exist_ok=True)
     results = os.path.join(a.out, 'results.jsonl')
     done = load_rows(results)
@@ -678,7 +738,7 @@ def main():
     signal.signal(signal.SIGHUP, _terminate)
     log('batch', a.out, 'seeds', a.seeds, 'arms', arms, 'cap', a.cap, 'occluders', a.occluders,
         'setup', a.setup, 'no-lock' if a.no_lock else 'lock', 'targets file' if given else '',
-        'code', a.code or '(not given)',
+        'code', a.code or '(not given)', '| PDDLStream', pddlstream_lib(a),
         '| memory: stop under %s MemAvailable, flag over %s peak RSS'
         % (memguard.fmt_gb(memguard.limit_kb(a, 'min_avail_gb', memguard.MIN_AVAIL_GB)),
            memguard.fmt_gb(memguard.limit_kb(a, 'peak_report_gb', memguard.PEAK_REPORT_GB))))

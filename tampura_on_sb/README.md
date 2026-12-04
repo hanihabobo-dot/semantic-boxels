@@ -38,6 +38,8 @@ and those come from environment variables:
 SB_PIPELINE_LOCK   the laptop's pipeline lock (unused with --no-lock)
 TAMPURA_WORK       TAMPURA's tree with its .venv           (default /root/tampura-work)
 SB_ARM_O_PYTHON    the interpreter of our pipeline (arm S) (default /root/armO-venvA/bin/python)
+PDDLSTREAM_PATH    the PDDLStream checkout our pipeline plans with (default: the sibling
+                   pddlstream_lib of --sb-snapshot; --pddlstream-lib names it on the command line)
 ```
 
 ## One episode
@@ -71,10 +73,15 @@ grasps per object.
 
 ```
 python3 -I -B CHECKOUT/tampura_on_sb/batch.py --out OUT --seeds 33045,33087 \
-  --sb-snapshot CHECKOUT --glue CHECKOUT --code "<commit>" [--cap 1800] [--arms S,T] \
-  [--setup c2|none] [--targets targets.json] [--dry-run] [--min-avail-gb 4] [--peak-report-gb 6]
+  --sb-snapshot CHECKOUT --glue CHECKOUT --pddlstream-lib LIB --code "<commit>" [--cap 1800] \
+  [--arms S,T] [--setup c2|none] [--targets targets.json] [--dry-run] [--min-avail-gb 4] \
+  [--peak-report-gb 6]
 ```
 
+- Before the first episode the batch checks that both interpreters, both
+  drivers, `find_dice.yml` and PDDLStream are in place, and starts nothing
+  otherwise (a missing piece would end every episode as a crash, and a crash
+  counts). Our arm gets the library as `PDDLSTREAM_PATH`; every row names it.
 - Both arms per seed, ours first (the TAMPURA planner's target is the one ours
   named), each episode under the pipeline lock for itself, at nice 10, with a
   10 s pause after it; `--dry-run` prints every command line and stops.

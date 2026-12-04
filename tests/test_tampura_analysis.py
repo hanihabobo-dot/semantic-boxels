@@ -86,6 +86,14 @@ def test_a_target_from_the_setup_only_pass_is_listed_and_not_void():
     assert 'VOID' not in text and '(1 pairs)' in text
 
 
+def test_a_target_the_glue_chose_itself_is_listed_with_its_name_and_not_void():
+    text = text_of(s_row(1, False, status='crashed', target=None, crash='x'),
+                   t_row(1, True, target_source='scene default (replicated draw)'))
+    assert "(seed, source): [(1, 'scene default (replicated draw)')]" in text
+    assert 'VOID' not in text and '(1 pairs)' in text
+    assert '| blue_object' in text          # the per-seed line names the object, not None
+
+
 def test_what_must_be_empty_is_listed_when_it_is_not():
     bad = dict(SCENE, objects_below_grid_x=['red_object'], footprints_below_grid_x=['red_object'],
                start_conf_touches=['green_object'])

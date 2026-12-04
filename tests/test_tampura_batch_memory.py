@@ -297,10 +297,13 @@ def test_run_seeds_runs_every_seed_when_memory_is_fine():
 
 
 def _main(argv, run_seeds=None):
-    """batch.main() with the given command line; returns (exit code or None, what it printed)."""
+    """batch.main() with the given command line; returns (exit code or None, what it printed).
+    The check before the first episode is switched off: no interpreter or library of the laptop is
+    there under the test (tests/test_tampura_batch.py tests the check itself)."""
     out = io.StringIO()
     with mock.patch.object(sys, 'argv', ['batch.py'] + argv), \
             mock.patch.object(batch, 'run_seeds', run_seeds or (lambda *a: None)), \
+            mock.patch.object(batch, 'preflight', lambda a, arms: []), \
             mock.patch.object(signal, 'signal', lambda *a: None), \
             mock.patch.object(signal, 'SIGHUP', 1, create=True), \
             contextlib.redirect_stdout(out):

@@ -169,8 +169,8 @@ def summarize(final, extra):
                 if T(s).get('target_matches_replica') is False]
     differ = [(s, S(s).get('target'), T(s).get('target')) for s in both
               if S(s).get('target') is not None and S(s).get('target') != T(s).get('target')]
-    out.append('  listed: our run named no target, so a set-up-only pass of our driver did '
-               '(seed, source): %s' % not_s)
+    out.append('  listed: the TAMPURA planner\'s target is not from our run\'s `Target:` line, because '
+               'our run printed none (seed, source): %s' % not_s)
     out.append('  each list below must be empty:')
     out.append('  target differs between the arms; voids the pair (seed, ours, its): %s' % differ)
     out.append('  target is not the replica draw\'s; voids the pair (seed, target, replica): %s' % mismatch)

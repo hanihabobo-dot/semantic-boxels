@@ -384,8 +384,79 @@ def test_an_episode_over_the_cap_is_a_failure_even_when_its_record_was_written(t
     assert row['partial_success'] is False
 
 
+def test_a_row_without_a_handed_over_target_names_the_one_its_scene_record_holds(tmp_path, monkeypatch):
+    rec = dict(DONE, scene=dict(DONE['scene'], target='blue_object'))
+    monkeypatch.setattr(batch, 'run_under_lock', _fake_t_process(0, False, rec))
+    row = batch.episode_t(_c2_args(tmp_path, glue=REPO, sb_snapshot=REPO), 3, 'STAMP', None,
+                          'scene default (replicated draw)')
+    assert (row['target'], row['target_source']) == ('blue_object', 'scene default (replicated draw)')
+    row = batch.episode_t(_c2_args(tmp_path, glue=REPO, sb_snapshot=REPO), 3, 'STAMP2', 'orange_object', 'S record')
+    assert row['target'] == 'orange_object'           # a handed-over target stays what was handed over
+
+
 def test_a_crash_without_a_record_is_a_failure_with_the_consoles_end(tmp_path, monkeypatch):
     monkeypatch.setattr(batch, 'run_under_lock', _fake_t_process(1, False, None))
     row = batch.episode_t(_c2_args(tmp_path, glue=REPO, sb_snapshot=REPO), 3, 'STAMP', 'blue_object', 'S record')
     assert (row['status'], row['success']) == ('crashed', False)
     assert row['crash'].endswith('last line of the console\n') and row['target_replica'] is None
+
+# ---- PDDLStream for our arm, and the check before the first episode -------------------------------
+
+def test_our_arm_gets_the_named_library_else_the_environments_else_the_snapshots_sibling(tmp_path, monkeypatch):
+    monkeypatch.delenv('PDDLSTREAM_PATH', raising=False)
+    a = _c2_args(tmp_path, sb_snapshot='/snap/abc')
+    assert batch.pddlstream_lib(a) == '/snap/pddlstream_lib'
+    assert batch.sb_command(a, 7)[1]['PDDLSTREAM_PATH'] == '/snap/pddlstream_lib'
+    monkeypatch.setenv('PDDLSTREAM_PATH', '/env/lib')
+    assert batch.pddlstream_lib(a) == '/env/lib'
+    a = _c2_args(tmp_path, sb_snapshot='/snap/abc', pddlstream_lib='/named/lib')
+    assert batch.pddlstream_lib(a) == '/named/lib'
+    assert batch.sb_command(a, 7)[1]['PDDLSTREAM_PATH'] == '/named/lib'
+    assert batch.common_fields(a)['pddlstream_lib'] == '/named/lib'
+
+
+def _places(tmp_path, monkeypatch):
+    """A snapshot, a glue, a library and the two interpreters as empty files where the batch looks."""
+    snap, glue, lib = tmp_path / 'snap', tmp_path / 'glue', tmp_path / 'lib'
+    (snap).mkdir()
+    (snap / 'test_full_pipeline.py').write_text('')
+    (glue / 'tampura_on_sb').mkdir(parents=True)
+    (glue / 'tampura_on_sb' / 'run_planner.py').write_text('')
+    (lib / 'pddlstream' / 'algorithms').mkdir(parents=True)
+    (lib / 'pddlstream' / 'algorithms' / 'meta.py').write_text('')
+    for name in ('PY_O', 'PY_T', 'CONFIG'):
+        f = tmp_path / name
+        f.write_text('')
+        monkeypatch.setattr(batch, name, str(f))
+    monkeypatch.delenv('PDDLSTREAM_PATH', raising=False)
+    return snap, glue, lib
+
+
+def test_the_check_before_the_first_episode_passes_when_all_is_in_place(tmp_path, monkeypatch):
+    snap, glue, lib = _places(tmp_path, monkeypatch)
+    a = _c2_args(tmp_path, sb_snapshot=str(snap), glue=str(glue), pddlstream_lib=str(lib))
+    assert batch.preflight(a, ['S', 'T']) == []
+
+
+def test_the_check_names_each_missing_piece(tmp_path, monkeypatch):
+    snap, glue, lib = _places(tmp_path, monkeypatch)
+    a = _c2_args(tmp_path, sb_snapshot=str(snap), glue=str(glue))           # no library named: the sibling
+    assert [m.split(':')[0] for m in batch.preflight(a, ['S', 'T'])] == \
+        ["PDDLStream (--pddlstream-lib, PDDLSTREAM_PATH or the snapshot's sibling pddlstream_lib)"]
+    monkeypatch.setattr(batch, 'PY_T', str(tmp_path / 'no_python'))
+    a = _c2_args(tmp_path, sb_snapshot=str(snap), glue=str(tmp_path / 'no_glue'), pddlstream_lib=str(lib))
+    assert [m.split(':')[0] for m in batch.preflight(a, ['S', 'T'])] == \
+        ["the TAMPURA planner's interpreter (TAMPURA_WORK)", "the glue's driver (--glue)"]
+    assert batch.preflight(a, ['S']) == []                                    # arm T's pieces are not asked for
+    assert batch.preflight(_c2_args(tmp_path, sb_snapshot=None, glue=str(glue)), ['S'])[0].startswith('--sb-snapshot')
+
+
+def test_a_batch_with_a_missing_piece_starts_nothing_and_writes_nothing(tmp_path, monkeypatch):
+    snap, glue, lib = _places(tmp_path, monkeypatch)
+    out = tmp_path / 'o'
+    monkeypatch.setattr(sys, 'argv', ['batch.py', '--out', str(out), '--glue', str(glue),
+                                      '--sb-snapshot', str(snap), '--seeds', '3'])
+    monkeypatch.setattr(batch, 'run_seeds', lambda *x: pytest.fail('an episode loop started'))
+    with pytest.raises(SystemExit) as e:
+        batch.main()
+    assert 'nothing started, missing: PDDLStream' in str(e.value) and not out.exists()
