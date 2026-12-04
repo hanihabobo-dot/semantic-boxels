@@ -96,10 +96,29 @@ from acting.execution_render import (_observe_release, frame_judgement,  # noqa:
                               record_initial_detections)
 
 
-# The pick's contact floor above the table (#P1 F24): the pads reach
-# 35 mm below panda_grasptarget, so a pinch lower than this grinds the
-# fingertips into the table.  A scene may declare its own (D8).
+# The pick's default contact floor (#P1 F24): the lowest height above the
+# table of the grasp point (panda_grasptarget).  A scene may declare its own
+# (D8).  It is not the fingers' reach: the fingertips end _FINGER_TIP_REACH
+# below the grasp point.
 _FINGER_TIP_DEPTH = 0.035
+
+# How far the fingertips reach below panda_grasptarget with the gripper
+# pointing down, open or closed: the bottom of the finger links' collision
+# AABB on both Panda URDFs (pybullet_data's, our table; TAMPURA's srl one,
+# find_dice), measured by archive/tampura_bridge_plan_2026-10-25/tracks/
+# shadows/pick_size_audit/a2_review/probe_reach.py (2026-12-04); BF#26's
+# probe read 11.2 mm (tampura_bridge/task_spec.py, PICK_CONTACT_FLOOR).
+# The AABB is the larger, safe-side number: the fingers' closest point to
+# a floor under them is 8.25 mm below the grasp point (the same probe).
+_FINGER_TIP_REACH = 0.01125
+
+# execute_pick lowers the grasp point this far below the body's top, never
+# under the contact floor; the planner's twin is
+# streams.BoxelStreams.CONTACT_TOP_CLEARANCE.  With _FINGER_TIP_REACH it
+# bounds the band of the body the pads can touch, the top 16.25 mm (a higher
+# grasp point only narrows it): the slice pick fix A2 measures (main() sets
+# perception.OUTLINE_TOP_DEPTH to the sum).
+_GRASP_MARGIN_FROM_TOP = 0.005  # 5 mm below cube top
 
 
 def _capture_freeze(label: str) -> None:
@@ -887,7 +906,7 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     """
     # --- Contact height from cube TOP, not cube centre (audit #81 refine) ---
     # panda_grasptarget (link 11) sits at the centre of the finger-
-    # pad closing area; pads extend ~3.5 cm below the grasptarget.
+    # pad closing area; the fingertips end 11.25 mm below it.
     # Pre-refine we used obj_pos[2] (cube centre) clamped to
     # table_z + 0.035 — for 4 cm cubes this happened to land 5 mm
     # below the cube top (good wrap-around), but for larger cubes
@@ -1007,7 +1026,6 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
         print(f"    [B] {obj_name}: no fitted pose after a complete wrist view; "
               f"the box sizes the pinch ({pinch_half * 2e3:.1f} mm span)")
 
-    _GRASP_MARGIN_FROM_TOP = 0.005  # 5 mm below cube top
     table_z = env.table_surface_height
     min_contact_z = table_z + pick_contact_floor(env)
     contact_z = max(cube_top_z - _GRASP_MARGIN_FROM_TOP, min_contact_z)
@@ -1303,7 +1321,7 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
 
 def pick_contact_floor(env) -> float:
     """The pick's lowest contact height above the table: our Panda's
-    35 mm finger-tip depth, unless the scene declares its own (#P4
+    35 mm default contact floor, unless the scene declares its own (#P4
     B3(d), D8: env.pick_contact_floor)."""
     floor = getattr(env, "pick_contact_floor", None)
     return _FINGER_TIP_DEPTH if floor is None else float(floor)
@@ -1331,7 +1349,7 @@ def _grasp_ee_to_obj_z(held_aabb, table_z: float,
                        contact_floor: float = None) -> float:
     """EE-to-object-centre vertical offset the pick established (#P1
     WP2b, 2026-09-19).  execute_pick descends to max(top - 5 mm,
-    table + 35 mm finger-tip depth) and pinches there, so with the
+    table + the 35 mm default contact floor) and pinches there, so with the
     object's rigid box (the registry estimate it was picked with) the
     offset is known without reading the held body's pose.  Negative:
     the object's centre hangs below the EE.  A vertical slip inside the

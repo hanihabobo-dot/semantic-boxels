@@ -3,7 +3,10 @@
 grasp, C one aim point, D no 76 mm cut.  Each behind its own switch in
 pose_belief.PICK_FIXES, off by default; with every switch off the code is
 today's (the other suites pin that)."""
+import ast
+import inspect
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -22,15 +25,16 @@ def fixes():
     """M8 to M10 and the aperture rule on (the paper's setup), every pick fix
     off; the test turns on what it tests.  Everything is put back."""
     saved, saved_fix = dict(pose_belief.SWITCHES), dict(pose_belief.PICK_FIXES)
-    saved_outline = perception.OUTLINE_XY
+    saved_outline = perception.OUTLINE_XY, perception.OUTLINE_TOP_DEPTH
     pose_belief.SWITCHES.update({k: True for k in saved})
     pose_belief.PICK_FIXES.update({k: False for k in saved_fix})
+    perception.OUTLINE_TOP_DEPTH = None
     yield pose_belief.PICK_FIXES
     pose_belief.SWITCHES.clear()
     pose_belief.SWITCHES.update(saved)
     pose_belief.PICK_FIXES.clear()
     pose_belief.PICK_FIXES.update(saved_fix)
-    perception.OUTLINE_XY = saved_outline
+    perception.OUTLINE_XY, perception.OUTLINE_TOP_DEPTH = saved_outline
 
 
 def square_outline(side, yaw, centre=(0.0, 0.0), n=20):
@@ -169,46 +173,253 @@ def test_a_off_reads_no_outline(fixes):
     assert pose_belief.believed_margin(b, 0.04, 0.076, 0.005) == pytest.approx(0.04 - 0.029 - 0.002)
 
 
-def test_a_perception_outline_of_a_turned_block_is_its_size():
-    """A rendered 58 x 58 x 140 mm block turned 30 deg, seen obliquely: the
-    box is about 79 mm, the outline's width along the block's own axes is
-    58 mm within about two pixels."""
-    saved = perception.OUTLINE_XY
+def _render_stack(layers, yaw=0.0):
+    """Boxes stacked into one body on a plane at x = 0.5, ``layers`` =
+    [(side_x, side_y, z_low, z_high)], all turned by ``yaw``, seen obliquely
+    by a 640 x 480 camera at (0, 0, 0.6).  The boxes' pixels carry the first
+    box's id in the mask, so perception sees one body.  Returns (seg, depth,
+    view, proj, body id)."""
     cid = p.connect(p.DIRECT)
     try:
         p.createMultiBody(0, p.createCollisionShape(p.GEOM_PLANE, physicsClientId=cid),
                           physicsClientId=cid)
-        half = [0.029, 0.029, 0.07]
-        yaw = math.radians(30)
-        body = p.createMultiBody(
-            0.1, p.createCollisionShape(p.GEOM_BOX, halfExtents=half, physicsClientId=cid),
-            p.createVisualShape(p.GEOM_BOX, halfExtents=half, physicsClientId=cid),
-            basePosition=[0.5, 0.0, 0.07],
-            baseOrientation=p.getQuaternionFromEuler([0, 0, yaw]), physicsClientId=cid)
+        orn = p.getQuaternionFromEuler([0, 0, yaw])
+        ids = []
+        for sx, sy, z0, z1 in layers:
+            half = [sx / 2, sy / 2, (z1 - z0) / 2]
+            ids.append(p.createMultiBody(
+                0, p.createCollisionShape(p.GEOM_BOX, halfExtents=half, physicsClientId=cid),
+                p.createVisualShape(p.GEOM_BOX, halfExtents=half, physicsClientId=cid),
+                basePosition=[0.5, 0.0, (z0 + z1) / 2], baseOrientation=orn,
+                physicsClientId=cid))
         view = p.computeViewMatrix([0.0, 0.0, 0.6], [0.5, 0.0, 0.0], [0, 0, 1])
         proj = p.computeProjectionMatrixFOV(50, 640 / 480, 0.02, 5.0)
         _, _, _, d, seg = p.getCameraImage(640, 480, viewMatrix=view, projectionMatrix=proj,
                                            renderer=p.ER_TINY_RENDERER, physicsClientId=cid)
-        buf = np.asarray(d, dtype=float).reshape(480, 640)
-        seg = np.asarray(seg).reshape(480, 640)
-        perception.OUTLINE_XY = False
-        off = perception.detect_objects_from_render(seg, buf, view, proj, {body: 'o'},
-                                                    (0.0, 0.0), 0.0)['o']
-        assert off.outline_xy is None
-        perception.OUTLINE_XY = True
-        on = perception.detect_objects_from_render(seg, buf, view, proj, {body: 'o'},
-                                                   (0.0, 0.0), 0.0)['o']
-        assert on.yaw_valid and len(on.outline_xy) <= 2 * perception.OUTLINE_DIRS
-        hull = perception._convex_hull(on.outline_xy) - on.rect_center[:2]
-        px = float(np.max(np.abs(on.pixel_steps)))
-        box = on.est_max[:2] - on.est_min[:2]
-        assert np.max(box) > 0.075
-        for axis in pose_belief.grasp_axes(yaw):
-            w = 2 * pose_belief.hull_half_along(axis, hull)
-            assert abs(w - 0.058) <= 2.5 * px + 1e-4, (w, px)
     finally:
-        perception.OUTLINE_XY = saved
         p.disconnect(cid)
+    seg = np.asarray(seg).reshape(480, 640)
+    seg = np.where(np.isin(seg, ids), ids[0], seg)
+    return seg, np.asarray(d, dtype=float).reshape(480, 640), view, proj, ids[0]
+
+
+def _detect(scene, depth, outline=True):
+    """detect_objects_from_render on a _render_stack scene, with fix A's
+    switch and the slice depth as given."""
+    seg, buf, view, proj, body = scene
+    perception.OUTLINE_XY, perception.OUTLINE_TOP_DEPTH = outline, depth
+    return perception.detect_objects_from_render(seg, buf, view, proj, {body: 'o'},
+                                                 (0.0, 0.0), 0.0)['o']
+
+
+def _widths(found, yaw):
+    """The outline's widths along the body's own two axes, about the fitted
+    centre, and the pixel step."""
+    assert found.yaw_valid
+    hull = perception._convex_hull(found.outline_xy) - found.rect_center[:2]
+    return ([2 * pose_belief.hull_half_along(a, hull) for a in pose_belief.grasp_axes(yaw)],
+            float(np.max(np.abs(found.pixel_steps))))
+
+
+def test_a_perception_outline_of_a_turned_block_is_its_size(fixes):
+    """A rendered 58 x 58 x 140 mm block turned 30 deg, seen obliquely: the
+    box is about 79 mm, the outline's width along the block's own axes is
+    58 mm within about two pixels."""
+    yaw = math.radians(30)
+    scene = _render_stack([(0.058, 0.058, 0.0, 0.14)], yaw)
+    assert _detect(scene, None, outline=False).outline_xy is None
+    on = _detect(scene, None)
+    assert on.yaw_valid and len(on.outline_xy) <= 2 * perception.OUTLINE_DIRS
+    widths, px = _widths(on, yaw)
+    assert np.max(on.est_max[:2] - on.est_min[:2]) > 0.075
+    for w in widths:
+        assert abs(w - 0.058) <= 2.5 * px + 1e-4, (w, px)
+
+
+# ----- A2: the outline of the top slice the pads can touch --------------------
+
+# The slice depth main() sets for --grasp-width-outline top: execute_pick's
+# 5 mm contact margin below the top plus the fingertips' 11.25 mm reach
+# below the grasp point (test_a2_main_sets_the_slice_from_the_executors_
+# constants pins the sum).
+PAD_SLICE = 0.01625
+REPO = Path(__file__).resolve().parent.parent
+
+
+def test_a2_the_slice_of_a_cone_cloud_is_its_width_at_the_pads_reach(fixes):
+    """Cup e as a straight cone (top 55.4 mm, the eye's M9 fit; base 76.7 mm
+    and height 71.9 mm, task_spec.CLASS_EXTENTS), its top face and the near
+    half of its wall, through perception's own outline step: the whole cloud
+    gives the base (fix A, over the 76 mm limit, no grasp family), its top
+    16.25 mm give 55.4 + 21.3 * 16.25 / 71.9 = 60.2 mm along any pad
+    direction (A2, under the limit, a family is offered)."""
+    h, r_top, r_base = 0.0719, 0.0277, 0.03835
+    z, a = np.meshgrid(np.linspace(0.0, h, 145), np.linspace(-math.pi / 2, math.pi / 2, 181))
+    r = r_base + (r_top - r_base) * z / h
+    wall = np.stack([-r * np.cos(a), r * np.sin(a), z], -1).reshape(-1, 3)
+    rr, aa = np.meshgrid(np.linspace(0.0, r_top, 12), np.linspace(-math.pi, math.pi, 73))
+    face = np.stack([rr * np.cos(aa), rr * np.sin(aa), np.full_like(rr, h)], -1).reshape(-1, 3)
+    pts = np.concatenate([wall, face])
+    want = {None: 2 * r_base, PAD_SLICE: 2 * (r_top + (r_base - r_top) * PAD_SLICE / h)}
+    assert want[None] > 0.076 > want[PAD_SLICE]
+    assert want[PAD_SLICE] == pytest.approx(0.0602, abs=1e-4)
+    # The cup's belief: the top face as its fitted rectangle, the outline
+    # about the face's centre as its hull (with a hull the box is not read).
+    fixes['width_outline'] = True
+    b = boxel(box=(0.0745, 0.0745))
+    b.yaw, b.yaw_valid, b.body_extents = 0.0, True, np.array([2 * r_top, 2 * r_top, h])
+    for depth, width in want.items():
+        perception.OUTLINE_TOP_DEPTH = depth
+        hull = perception._convex_hull(perception._cloud_outline(pts, float(pts[:, 2].max())))
+        for gy in (0.0, 0.4, -1.1):
+            got = 2 * pose_belief.hull_half_along(pose_belief.pad_direction(gy), hull)
+            assert got == pytest.approx(width, abs=3e-4), (depth, gy)
+        b.body_hull = hull
+        margin = pose_belief.believed_margin(b, 0.04, 0.076, 0.005)
+        if depth is None:
+            assert margin is None
+        else:
+            assert margin == pytest.approx(0.04 - width / 2 - 0.002, abs=2e-4)
+
+
+def test_a2_the_rendered_slice_ends_between_10_and_20_mm_below_the_top(fixes):
+    """A 30 x 30 mm knob on a 90 x 90 x 50 mm base, rendered.  The whole
+    outline is the base (fix A, over the 76 mm limit).  A knob 20 mm high:
+    the slice stays on the knob, A2 measures 30 mm.  The same knob 10 mm
+    high: the slice reaches the base's top face, A2 measures 90 mm, as the
+    fingertips would reach it.  So the depth lies between 10 and 20 mm; the
+    two widths differ by 60 mm, far above the pixel tolerance."""
+    for knob, want in ((0.020, 0.030), (0.010, 0.090)):
+        scene = _render_stack([(0.090, 0.090, 0.0, 0.050),
+                               (0.030, 0.030, 0.050, 0.050 + knob)])
+        whole, px = _widths(_detect(scene, None), 0.0)
+        sliced = _detect(scene, PAD_SLICE)
+        top, _ = _widths(sliced, 0.0)
+        tol = 2.5 * px + 1e-4
+        assert sliced.est_max[2] == pytest.approx(0.050 + knob, abs=2e-3)
+        for w in whole:
+            assert abs(w - 0.090) <= tol, (knob, w, px)
+        for w in top:
+            assert abs(w - want) <= tol, (knob, w, px)
+
+
+def test_a2_a_prism_keeps_its_whole_outline(fixes):
+    """A 58 x 58 x 140 mm block turned 40 deg (seed 78's kind; its box is
+    over 75 mm): its top 16.25 mm hold its whole footprint, so A2 measures
+    58 mm as A does."""
+    yaw = math.radians(40)
+    scene = _render_stack([(0.058, 0.058, 0.0, 0.14)], yaw)
+    whole_det = _detect(scene, None)
+    whole, px = _widths(whole_det, yaw)
+    top, _ = _widths(_detect(scene, PAD_SLICE), yaw)
+    assert np.max(whole_det.est_max[:2] - whole_det.est_min[:2]) > 0.075
+    for a, b in zip(whole, top):
+        assert abs(b - 0.058) <= 2.5 * px + 1e-4, (b, px)
+        assert abs(b - a) <= px + 1e-4, (a, b, px)
+
+
+def test_a2_a_body_under_the_slice_depth_keeps_its_whole_cloud(fixes):
+    """A block 12 mm tall (30 x 20 mm, turned 20 deg) is lower than the
+    slice, so A2's outline points are A's, point for point; with fix A off
+    there is no outline, whatever the depth."""
+    scene = _render_stack([(0.030, 0.020, 0.0, 0.012)], math.radians(20))
+    whole = _detect(scene, None)
+    assert whole.outline_xy is not None and len(whole.outline_xy) >= 3
+    assert np.array_equal(whole.outline_xy, _detect(scene, PAD_SLICE).outline_xy)
+    assert _detect(scene, PAD_SLICE, outline=False).outline_xy is None
+    assert _detect(scene, None, outline=False).outline_xy is None
+
+
+def test_a2_a_slice_too_small_for_a_hull_keeps_no_outline(fixes):
+    """One path: a cloud whose top slice holds one point gives one outline
+    point, the belief keeps no outline from it, and the pinch is sized by
+    the box rule (execute_pick's "[A] ...: no outline kept"), as with fix A.
+    The same cloud's whole outline (fix A) is kept and sizes the pinch."""
+    fixes['width_outline'] = True
+    low = [[x, y, 0.05] for x in (-0.03, 0.03) for y in (-0.03, 0.03)]   # 50 mm down
+    pts = np.array([[0.0, 0.0, 0.10]] + low)
+    pads = pose_belief.pad_direction(0.0)
+    for depth, kept, half in ((PAD_SLICE, False, 0.0745 / 2), (None, True, 0.03)):
+        perception.OUTLINE_TOP_DEPTH = depth
+        outline = perception._cloud_outline(pts, 0.10)
+        assert (len(outline) >= 3) == kept, (depth, outline)
+        b = boxel(box=(0.0745, 0.0745))
+        pose_belief.record_detection(b, det(outline=outline), 'wrist', True)
+        hull = pose_belief.body_hull(b)
+        assert (hull is not None) == kept, depth
+        got = pose_belief.sized_pinch_half(pads, 0.0, [0.058, 0.058, 0.14],
+                                           np.array([0.0745, 0.0745]), hull=hull)
+        assert got == pytest.approx(half), depth
+
+
+def test_a2_the_outline_line_names_the_slice(fixes, capsys):
+    fixes['width_outline'] = True
+    for depth, words in ((None, 'outline from the wrist view, '),
+                         (PAD_SLICE, 'outline (top 16 mm) from the wrist view, ')):
+        perception.OUTLINE_TOP_DEPTH = depth
+        pose_belief.record_detection(boxel(), det(outline=square_outline(0.058, 0.0)),
+                                     'wrist', True)
+        assert f'[A] o: {words}58.0 x 58.0 mm along its fitted axes' \
+            in capsys.readouterr().out
+
+
+def test_a2_parse_takes_top_with_m9_and_refuses_it_without(fixes, capsys):
+    from console import run_logger
+    args = run_logger.parse_pipeline_args(['--no-gui', '--grasp-width-outline', 'top'])
+    assert args.grasp_width_outline == 'top' and args.m9 == 'on'
+    for value in ('top', 'on'):
+        with pytest.raises(SystemExit):
+            run_logger.parse_pipeline_args(['--no-gui', '--grasp-width-outline', value,
+                                            '--m9', 'off'])
+        assert f'--grasp-width-outline {value} needs --m9 on (got --m9 off)' \
+            in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        run_logger.parse_pipeline_args(['--no-gui', '--grasp-width-outline', 'slice'])
+
+
+def test_a2_the_bridge_takes_top_and_records_it_as_given():
+    """The find_dice driver (read from its source: it imports TAMPURA's
+    trees) declares top for this flag only, records a.grasp_width_outline
+    as parsed, and the pipeline parses the flag with that value."""
+    tree = ast.parse((REPO / 'tampura_bridge' / 'run_bridge_on_finddice.py')
+                     .read_text(encoding='utf-8'))
+    calls = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == 'add_argument' and n.args
+             and isinstance(n.args[0], ast.Constant)
+             and n.args[0].value == '--grasp-width-outline']
+    assert len(calls) == 1
+    kw = {k.arg: ast.literal_eval(k.value) for k in calls[0].keywords}
+    assert tuple(kw['choices']) == ('off', 'on', 'top') and kw['default'] == 'off'
+    recorded = [v for n in ast.walk(tree) if isinstance(n, ast.Dict)
+                for k, v in zip(n.keys, n.values)
+                if isinstance(k, ast.Constant) and k.value == 'grasp_width_outline']
+    assert len(recorded) == 1
+    assert isinstance(recorded[0], ast.Attribute) and recorded[0].attr == 'grasp_width_outline'
+    from console import run_logger
+    argv = ['--no-gui', '--goal', 'holding', '--grasp-width-outline', 'top', '--m9', 'on']
+    assert run_logger.parse_pipeline_args(argv).grasp_width_outline == 'top'
+
+
+def test_a2_main_sets_the_slice_from_the_executors_constants():
+    from acting import execution
+    assert (execution._GRASP_MARGIN_FROM_TOP + execution._FINGER_TIP_REACH
+            == pytest.approx(PAD_SLICE))
+    # The contact floor of every run keeps its value.
+    assert execution._FINGER_TIP_DEPTH == 0.035
+    # execute_pick reads the module's margin: no local of the same name.
+    src = inspect.getsource(execution.execute_pick)
+    assert 'cube_top_z - _GRASP_MARGIN_FROM_TOP' in src
+    assert '_GRASP_MARGIN_FROM_TOP =' not in src
+    main_src = (REPO / 'test_full_pipeline.py').read_text(encoding='utf-8')
+    assert 'execution._GRASP_MARGIN_FROM_TOP + execution._FINGER_TIP_REACH' in main_src
+    assert "getattr(args, 'grasp_width_outline', 'off') == 'top' else None)" in main_src
+    # Only fix A takes top; the other three switch on for on alone.
+    assert "('width_outline', 'grasp_width_outline', ('on', 'top'))," in main_src
+    assert "getattr(args, _flag, 'off') in _values" in main_src
+    # The run record keeps the value given (off, on or top).
+    assert ("\"grasp_width_outline\": getattr(args, 'grasp_width_outline', 'off'),"
+            in main_src)
 
 
 # ----- B: no blind box grasp --------------------------------------------------

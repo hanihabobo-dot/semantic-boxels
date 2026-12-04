@@ -234,11 +234,12 @@ def parse_pipeline_args(argv=None):
     # 2026-12-03, "okay go"), one switch each, OFF by default until their
     # paired runs and his word decide (pose_belief.PICK_FIXES).
     parser.add_argument(
-        '--grasp-width-outline', choices=['off', 'on'], default='off',
+        '--grasp-width-outline', choices=['off', 'on', 'top'], default='off',
         help='Pick fix A: size the pinch on the body outline (the hull of '
              'every body pixel of the latest complete fitted view, along '
              'the pads) instead of the wider of the fitted rectangle and '
-             'the registry box (Q-H (a)).')
+             'the registry box (Q-H (a)).  top (A2): the outline only of '
+             'the pixels in the band the pads can touch, the top 16.25 mm.')
     parser.add_argument(
         '--grasp-fit-first', choices=['off', 'on'], default='off',
         help='Pick fix B: a body with no fitted pose is not picked from its '
@@ -650,13 +651,15 @@ def _check_grasp_fixes(args, parser):
     # The pick fixes A, B and C act on fitted bodies (M9), and B holds back
     # M8's pose commit: an arm labelled "on" that cannot act would be
     # mislabelled, so those combinations are refused.  D needs nothing.
+    # A's second value, top (A2), needs what on needs.
     need = [('grasp_width_outline', '--grasp-width-outline', ('m9',)),
             ('grasp_fit_first', '--grasp-fit-first', ('m8', 'm9')),
             ('grasp_aim_fitted', '--grasp-aim-fitted', ('m9',))]
     for attr, flag, switches in need:
-        if getattr(args, attr, 'off') != 'on':
+        value = getattr(args, attr, 'off')
+        if value == 'off':
             continue
         off = [s for s in switches if getattr(args, s, 'on') != 'on']
         if off:
-            parser.error(f"{flag} on needs " + ' and '.join(f'--{s} on' for s in switches)
+            parser.error(f"{flag} {value} needs " + ' and '.join(f'--{s} on' for s in switches)
                          + f" (got {', '.join(f'--{s} off' for s in off)}).")

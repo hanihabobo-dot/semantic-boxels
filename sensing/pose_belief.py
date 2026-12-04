@@ -72,7 +72,9 @@ SWITCHES = {'M8': False, 'M9': False, 'M10': False,
 # each, set once per run by main(), all off by default:
 #   width_outline (A): the pinch is sized on the body's outline (the convex
 #       hull of every body pixel of the latest complete detection), measured
-#       along the real pad direction, not on the registry box;
+#       along the real pad direction, not on the registry box; with
+#       --grasp-width-outline top (A2) only of the pixels in the band the
+#       pads can touch, the top 16.25 mm (perception.OUTLINE_TOP_DEPTH);
 #   fit_first (B): a body with no fitted pose is not picked from its box
 #       until one complete wrist view since it last moved (then the box,
 #       logged);
@@ -217,7 +219,9 @@ def hull_half_along(pinch_dir_xy, hull) -> float:
     from that centre).  The pads close about the aim point, so each pad
     must clear the farther side; doubled, it is the pinch span.  For an
     upturned cup seen from one side the near wall gives the base radius, so
-    the span is the base diameter, the reason of Q-H (a)."""
+    the span is the base diameter, the reason of Q-H (a); with A2 the
+    outline is the top slice's, and the span is the cup's widest within
+    the band the pads can touch."""
     d = np.asarray(pinch_dir_xy, dtype=float)[:2]
     d = d / np.linalg.norm(d)
     return float(np.max(np.abs(np.asarray(hull, dtype=float)[:, :2] @ d)))
@@ -633,9 +637,9 @@ _OUTLINE_LOG_MM = 1.0
 
 
 def _keep_outline(boxel, det, camera: str) -> None:
-    from sensing.perception import _convex_hull
+    from sensing import perception
     centre = np.asarray(det.rect_center, dtype=float)[:2]
-    hull = _convex_hull(np.asarray(det.outline_xy, dtype=float)[:, :2]) - centre
+    hull = perception._convex_hull(np.asarray(det.outline_xy, dtype=float)[:, :2]) - centre
     if len(hull) < 3:
         return
     r = pose_radius(det, YAW_NOISE[camera])
@@ -665,7 +669,9 @@ def _keep_outline(boxel, det, camera: str) -> None:
     if w_old is None or max(abs(w[0] - w_old[0]), abs(w[1] - w_old[1])) * 1e3 > _OUTLINE_LOG_MM:
         box = (np.asarray(boxel.max_corner, dtype=float)
                - np.asarray(boxel.min_corner, dtype=float))
-        print(f"    [A] {boxel.id}: outline from the {camera} view, "
+        depth = perception.OUTLINE_TOP_DEPTH
+        part = '' if depth is None else f" (top {depth * 1e3:.0f} mm)"
+        print(f"    [A] {boxel.id}: outline{part} from the {camera} view, "
               f"{w[0] * 1e3:.1f} x {w[1] * 1e3:.1f} mm along its fitted axes "
               f"(box {box[0] * 1e3:.1f} x {box[1] * 1e3:.1f} mm)")
 

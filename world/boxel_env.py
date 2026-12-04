@@ -221,7 +221,7 @@ class BoxelTestEnv(WorldPlacement):
         self.shadow_raycast_client: Optional[int] = None
         # #P4 B3(d) / D8: task inputs a scene may declare.  The lowest
         # pinch contact above the table (None: execution.py's 35 mm
-        # finger-tip depth) and the arm's reach envelope as (flat limit,
+        # default floor) and the arm's reach envelope as (flat limit,
         # sphere centre world z, sphere radius) (None: streams.REACH_*).
         self.pick_contact_floor: Optional[float] = None
         self.reach_envelope: Optional[Tuple[float, float, float]] = None

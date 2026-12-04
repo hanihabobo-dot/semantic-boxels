@@ -347,15 +347,26 @@ YAW_MIN_TOP_PIXELS = 30
 YAW_SQUARE_TOL = 0.005
 
 # Pick fix A (pose_belief.PICK_FIXES['width_outline']; main() sets this to
-# match): every detection also keeps the extreme points of its whole cloud
-# in xy (ObjectDetection.outline_xy), from which the belief builds the
-# body's outline.  The points are the cloud's farthest along OUTLINE_DIRS
+# match): every detection also keeps the extreme points in xy of its whole
+# cloud (A2: of its top slice, see OUTLINE_TOP_DEPTH), in
+# ObjectDetection.outline_xy, from which the belief builds the body's
+# outline.  The points are the cloud's farthest along OUTLINE_DIRS
 # directions over the half turn (both ends of each), before the
 # square-footprint completion: the support function of their hull is the
 # cloud's own within r (1 - cos(pi / (2 OUTLINE_DIRS))), under 0.02 mm for a
 # 40 mm radius at 72 directions.
 OUTLINE_XY = False
 OUTLINE_DIRS = 72
+
+# Pick fix A2 (--grasp-width-outline top; main() sets this with OUTLINE_XY):
+# the outline points come only from the cloud points at most
+# OUTLINE_TOP_DEPTH below the cloud's highest point, the band the gripper
+# pads can touch.  An upturned cup widens downward: its whole cloud spans
+# its base, while the pads close on it higher up.  main() takes the depth
+# from the executor's own constants (its 5 mm contact margin below the top
+# plus the fingertips' 11.25 mm reach below the grasp point, 16.25 mm);
+# this module imports nothing from acting/.  None: the whole cloud (fix A).
+OUTLINE_TOP_DEPTH = None
 
 
 @dataclass
@@ -377,8 +388,8 @@ class ObjectDetection:
     # extents of the raw cloud before the square-footprint completion.
     pixel_steps: Optional[np.ndarray] = None
     raw_xy_ext: Optional[np.ndarray] = None
-    # Pick fix A: the cloud's extreme xy points (see OUTLINE_XY); None
-    # unless OUTLINE_XY.
+    # Pick fix A: the cloud's extreme xy points (see OUTLINE_XY and
+    # OUTLINE_TOP_DEPTH); None unless OUTLINE_XY.
     outline_xy: Optional[np.ndarray] = None
 
     @property
@@ -417,6 +428,16 @@ def _outline_points(xy: np.ndarray) -> np.ndarray:
     proj = xy @ dirs.T
     idx = np.unique(np.concatenate([proj.argmax(axis=0), proj.argmin(axis=0)]))
     return xy[idx].copy()
+
+
+def _cloud_outline(pts: np.ndarray, top_z: float) -> np.ndarray:
+    """Pick fix A's outline points of a body cloud (N x 3): of the whole
+    cloud, or (A2, OUTLINE_TOP_DEPTH set) of its points at most that far
+    below top_z, the cloud's highest z, so the slice always holds the
+    highest point."""
+    if OUTLINE_TOP_DEPTH is None:
+        return _outline_points(pts[:, :2])
+    return _outline_points(pts[pts[:, 2] >= top_z - OUTLINE_TOP_DEPTH, :2])
 
 
 def min_area_rect(xy):
@@ -543,7 +564,7 @@ def detect_objects_from_render(seg_mask: np.ndarray,
         est_min = pts.min(axis=0)
         est_max = pts.max(axis=0)
         raw_xy_ext = est_max[:2] - est_min[:2]
-        outline_xy = _outline_points(pts[:, :2]) if OUTLINE_XY else None
+        outline_xy = _cloud_outline(pts, est_max[2]) if OUTLINE_XY else None
         top = pts[pts[:, 2] >= est_max[2] - TOP_FACE_BAND, :2]
         fit = min_area_rect(top) if len(top) >= YAW_MIN_TOP_PIXELS else None
         if name not in no_footprint_completion:

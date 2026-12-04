@@ -3155,17 +3155,31 @@ def main(gui=True, run_logger=None, scene_config=None,
     # The pick fixes A to D (pose_belief.PICK_FIXES), set every run so a
     # previous main() in the same process does not carry over; fix A's
     # outline points come from perception.  One console line, only when a
-    # fix is on, so a run with all four off prints what it printed.
-    for _key, _flag in (('width_outline', 'grasp_width_outline'),
-                        ('fit_first', 'grasp_fit_first'),
-                        ('aim_fitted', 'grasp_aim_fitted'),
-                        ('size_uncapped', 'fitted_size_uncapped')):
-        pose_belief.PICK_FIXES[_key] = getattr(args, _flag, 'off') == 'on'
+    # fix is on, so a run with all four off prints what it printed.  Fix A
+    # is on for both its values, on (the whole outline) and top (A2).
+    for _key, _flag, _values in (
+            ('width_outline', 'grasp_width_outline', ('on', 'top')),
+            ('fit_first', 'grasp_fit_first', ('on',)),
+            ('aim_fitted', 'grasp_aim_fitted', ('on',)),
+            ('size_uncapped', 'fitted_size_uncapped', ('on',))):
+        pose_belief.PICK_FIXES[_key] = getattr(args, _flag, 'off') in _values
     from sensing import perception as _perception
+    from acting import execution
     _perception.OUTLINE_XY = pose_belief.PICK_FIXES['width_outline']
+    # A2: the outline only of the cloud's top slice, the band the pads can
+    # touch: execute_pick lowers the grasp point _GRASP_MARGIN_FROM_TOP below
+    # the body's top and the fingertips end _FINGER_TIP_REACH below the
+    # grasp point (16.25 mm in all).  None: the whole cloud (on); with fix A
+    # off no outline is taken at all.
+    _perception.OUTLINE_TOP_DEPTH = (
+        execution._GRASP_MARGIN_FROM_TOP + execution._FINGER_TIP_REACH
+        if getattr(args, 'grasp_width_outline', 'off') == 'top' else None)
     if any(pose_belief.PICK_FIXES.values()):
         print("  pick fixes on: " + ', '.join(
-            k for k, v in pose_belief.PICK_FIXES.items() if v))
+            k + (f" (top {_perception.OUTLINE_TOP_DEPTH * 1e3:.0f} mm)"
+                 if k == 'width_outline' and _perception.OUTLINE_TOP_DEPTH is not None
+                 else '')
+            for k, v in pose_belief.PICK_FIXES.items() if v))
     # GF10 (BF#38): the pick close's squeeze, set every run so a previous
     # main() in the same process does not carry over.
     from acting import robot_utils
@@ -3184,7 +3198,6 @@ def main(gui=True, run_logger=None, scene_config=None,
     # previous run's "seen under a cover" log notes.
     interior_regions.configure(getattr(args, 'interior_regions', 'off'))
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
-    from acting import execution
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
     check_domain_matches_switches(st)
     # The curated console's header (a no-op without console_ui installed).

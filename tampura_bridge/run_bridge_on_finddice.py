@@ -191,9 +191,10 @@ def main():
     ap.add_argument('--pick-blockers', choices=('off', 'on'), default='off')
     # The pick fixes A to D of the box audit (pipeline_args, pose_belief.
     # PICK_FIXES): off by default here as on our table, passed through and
-    # recorded always.
-    for flag in ('--grasp-width-outline', '--grasp-fit-first',
-                 '--grasp-aim-fitted', '--fitted-size-uncapped'):
+    # recorded always (as given); A also takes top (A2, the outline of the
+    # top slice the pads can touch).
+    ap.add_argument('--grasp-width-outline', choices=('off', 'on', 'top'), default='off')
+    for flag in ('--grasp-fit-first', '--grasp-aim-fitted', '--fitted-size-uncapped'):
         ap.add_argument(flag, choices=('off', 'on'), default='off')
     # BF#65 option 1 (D6, model tweak M2): the hiding region under a cup
     # (interior_regions.py; task_spec.HOLLOW_CAVITY declares the cavities),
