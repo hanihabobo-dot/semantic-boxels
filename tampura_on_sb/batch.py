@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""Both arms on the same seeds of `run boxels`, on the laptop, under the
+pipeline lock (PLAN sections 7 and 8).  Run it inside WSL with any python3
+(standard library only):
+
+  python3 tampura_on_sb/batch.py --out /root/rev_runs/batch1 --seeds 0-4 \
+      --sb-snapshot /mnt/c/Users/HaniAlassiriAlhabbou/git/sb-stable \
+      --glue /mnt/c/Users/HaniAlassiriAlhabbou/git/sb-reverse
+
+Per seed, one after another (the machine is shared, the lock is exclusive):
+  S  our arm, the command `run boxels -Seed N -Headless -Occluders 2` prints,
+     with the frozen stable checkout's path: test_full_pipeline.py --no-gui
+     --scene random-pairs --seed N --goal holding --n-occluders 2, arm O's
+     venv, PYTHONHASHSEED=0.  It runs first, because its console names the
+     target it drew, and that object is TAMPURA's "dice" for the seed.
+     It runs IN the frozen checkout (cwd = the checkout, as under the
+     launcher): the pipeline joins a relative log path onto its module
+     directory, so any other cwd crashes it at its first debug export (found
+     2026-11-06).  What it writes there (logs/, temp/, boxel_data.json, all
+     gitignored) is moved into the episode's run directory before the lock is
+     released, so nothing stays in the frozen checkout.
+  T  TAMPURA on our scene: tampura_on_sb/run_planner.py in arm T's venv with
+     find_dice.yml unchanged, --task find_dice_sb, --sb-target the object S drew.
+
+Each episode takes the lock (fcntl.flock on /root/sb_pipeline.lock, the same
+lock `flock` uses, queued for like the other tracks' runs) for its own run
+only, and starts only if no pipeline process without the lock is alive
+(Hani's runs, which do not take the lock, come first), under a wall cap
+(timeout; default 1800 s, and analysis.py re-counts against BF#63's 900 s from
+each episode's recorded wall time).  A run directory per episode, named
+s<seed>_headless_<stamp>_<arm> (a name tools/prune_runs.ps1 knows), holds its
+console and its records; one row per episode goes to OUT/results.jsonl, with
+the load average at its start and end.  Validity as in BF#63: an episode counts
+if it ended with an outcome (success, failure, or the cap, a failure of that
+arm); a crash (no outcome) runs once more, and if that does not count either,
+the seed leaves the pairs for both arms and is listed.  A rerun skips episodes
+results.jsonl already holds.
+
+Memory (rule 16 of the dev tracks, Hani 2026-11-07: no memory build-up in any run;
+memguard.py has the record's fields).  Every episode is its own child in its own process
+group and ends at its end; the batch keeps only the row dicts.  Once the lock is held,
+MemAvailable (/proc/meminfo) is read: under --min-avail-gb (default 4) nothing starts, the lock
+is released, and the batch exits with the line STOPPED_LOW_MEMORY and code 4.  While the episode
+runs, every 2 s poll reads MemAvailable and the summed VmRSS of its process group; at its end the
+child is reaped with os.wait4 (its own peak RSS, the number /usr/bin/time -v prints, so no `time`
+binary is needed), any process of its group still alive is ended and recorded, and MemAvailable is
+read again.  The row carries `mem` (kB) and the flag `peak_over_6gb` (a peak over --peak-report-gb,
+default 6); the log has a line at each episode's start and end.  MemAvailable under the limit at
+any reading of an episode stops the batch after that episode's row is written.  SIGTERM or SIGHUP
+to the batch ends the running episode's process group and releases the lock before it exits (kill
+the batch by its own pid only, and never with SIGKILL, which would leave its episode running
+without the lock).  At its end the batch prints the memory summary, the processes of its own left
+(none expected) and the new /dev/shm names (reported, never deleted).
+
+The target: arm T takes the object arm S named (its `Target:` line).  If no S
+episode of the seed named one, the stable pipeline's own setup runs up to its
+draw (suffix _D, stopped at the `Target:` line) and the row says
+target_source = 'derived from the SB setup'; only if that fails too does the
+glue's own default (its replica of SB's draw, `sb_scene.sb_draw`) apply.
+
+Environment overrides (the cluster snapshot has other places): SB_PIPELINE_LOCK,
+TAMPURA_WORK, SB_ARM_O_PYTHON.
+"""
+import argparse
+import fcntl
+import glob
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:       # `python3 -I` does not put the script's own directory on sys.path
+    sys.path.insert(0, _HERE)
+import memguard  # noqa: E402
+
+# The laptop's places; the environment overrides them (the glue modules
+# themselves carry no absolute path, so a cluster snapshot runs the same).
+LOCK = os.environ.get('SB_PIPELINE_LOCK', '/root/sb_pipeline.lock')
+# flock is not FIFO: a batch that released the lock and re-queued in the same
+# millisecond would win it again and again against other tracks' waiting jobs.
+# After each episode it sleeps this long, lock free, so the waiters the unlock
+# woke take it first; its next episode then queues behind them.
+LOCK_YIELD_S = 5
+TW = os.environ.get('TAMPURA_WORK', '/root/tampura-work')
+PY_O = os.environ.get('SB_ARM_O_PYTHON', '/root/armO-venvA/bin/python')
+PY_T = TW + '/.venv/bin/python'
+CONFIG = TW + '/tampura_environments/env_configs/find_dice.yml'
+TARGET_RE = re.compile(r'^\s*Target: (\w+)', re.M)
+# What the stable pipeline writes relative to its working directory (the checkout
+# it runs in; all three are gitignored there), moved into the run directory.
+SB_OUTPUTS = ('logs', 'temp', 'boxel_data.json')
+
+
+def log(*a):
+    print(datetime.now().strftime('%H:%M:%S'), *a, flush=True)
+
+
+def parse_seeds(s):
+    out = []
+    for part in str(s).split(','):
+        part = part.strip()
+        if '-' in part:
+            a, b = part.split('-')
+            out.extend(range(int(a), int(b) + 1))
+        elif part:
+            out.append(int(part))
+    return out
+
+
+def foreign_pipelines(glue):
+    """Pipeline processes alive now (tools/run_procs.sh list; the lock queue's
+    waiting `flock` processes are not python and are not listed)."""
+    script = os.path.join(glue, 'tools', 'run_procs.sh')
+    with open(script, 'rb') as f:
+        text = f.read().replace(b'\r', b'')
+    out = subprocess.run(['bash', '-s', '--', 'list'], input=text, capture_output=True)
+    return out.stdout.decode(errors='replace').strip()
+
+
+def loadavg():
+    """The machine's 1, 5 and 15 minute load averages (other tracks' runs do not
+    all take the lock, so the wall time of an episode depends on them)."""
+    try:
+        with open('/proc/loadavg') as f:
+            return [float(x) for x in f.read().split()[:3]]
+    except OSError:
+        return None
+
+
+def load_rows(path):
+    rows = {}
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    rows[(r['arm'], r['seed'], r.get('attempt', 0))] = r
+    return rows
+
+
+def append_row(path, row):
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(row) + '\n')
+
+
+def acquire_lock(a):
+    """Take the lock, then check that no pipeline process without it is alive;
+    returns (fd, waited_s).  The lock is queued for first, like every other
+    track's run does: polling for a quiet machine before queueing starves
+    behind runs that follow one another (the first S episode waited 44 min).
+    While we hold the lock every pipeline process that is alive holds none
+    (Hani's own runs, which do not take it): they come first, so the lock is
+    released and the check repeated every 20 s, for at most wait_max s.
+    With --no-lock (a cluster batch job: one episode at a time per node by
+    construction) nothing is waited for and there is no fd."""
+    if a.no_lock:
+        return None, 0.0
+    t_wait = time.time()
+    t_busy = None
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT)
+    while True:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        busy = foreign_pipelines(a.glue)
+        if not busy:
+            return fd, time.time() - t_wait
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        t_busy = t_busy or time.time()
+        if time.time() - t_busy > a.wait_max:
+            os.close(fd)
+            raise SystemExit('a pipeline run without the lock stayed alive for %d s: %s' % (a.wait_max, busy))
+        log('waiting, a pipeline run without the lock is alive:', busy.splitlines()[0][:120])
+        time.sleep(20)
+
+
+def release_lock(fd):
+    """Let go of the lock acquire_lock took (fd None: --no-lock, nothing is held)."""
+    if fd is not None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def common_fields(a):
+    """What every row carries: where it ran and which scene family it belongs to."""
+    return {'host': socket.gethostname(), 'slurm_job_id': os.environ.get('SLURM_JOB_ID'),
+            'occluders': a.occluders}
+
+
+def watch(proc, console, cap, stop_at, em):
+    """Wait for the episode's process.  Every 2 s: sample memory (em), and end the process
+    (SIGTERM to its process group, SIGKILL after 15 s) when the console shows stop_at or the cap
+    is over.  Returns None when it ended by itself, else -2 (stopped at stop_at) or -1 (the cap).
+    The child is not reaped here: memguard.reap does that next, for its resource usage."""
+    deadline = time.time() + cap
+    while True:
+        if memguard.wait_exit(proc.pid, 2):
+            return None
+        em.sample(memguard.mem_available_kb(), memguard.rss_sum_kb(memguard.scan_group(proc.pid)))
+        stopped = False
+        if stop_at is not None:
+            with open(console, errors='replace') as rf:
+                stopped = stop_at.search(rf.read()) is not None
+        if stopped or time.time() > deadline:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)       # our own child's group only
+                if not memguard.wait_exit(proc.pid, 15):
+                    os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:                    # it ended on its own just now
+                pass
+            return -2 if stopped else -1
+
+
+def run_under_lock(a, cmd, cwd, env, console, cap, stop_at=None, pre=None, post=None,
+                   mem=None, label=''):
+    """Wait for no other pipeline process, take the lock, run cmd under the
+    cap (and, with stop_at, a compiled regex, only until the console shows it);
+    pre() runs once the lock is held, post() after the process ended and before
+    the lock is released; returns (rc, wall_s, timed_out, waited_s, loadavg).
+
+    Memory (rule 16, memguard.py): once the lock is held MemAvailable is read, and under the
+    limit nothing starts: the lock is released and memguard.LowMemory is raised.  While the episode
+    runs, every poll samples MemAvailable and its process group's summed VmRSS; at its end the
+    child is reaped with os.wait4 (its own peak RSS), any process of its group still alive is
+    ended and recorded, and MemAvailable is read again.  mem, a dict the caller gives, is filled
+    with the episode's record (it becomes the row's `mem`); label names the episode in the log."""
+    fd, waited = acquire_lock(a)
+    em = memguard.EpisodeMem(memguard.limit_kb(a, 'min_avail_gb', memguard.MIN_AVAIL_GB),
+                             memguard.limit_kb(a, 'peak_report_gb', memguard.PEAK_REPORT_GB))
+    em.start(memguard.mem_available_kb(), memguard.shm_names())
+    log('mem', label, 'start: MemAvailable', memguard.fmt_gb(em.avail_start_kb),
+        '(limit %s)' % memguard.fmt_gb(em.min_avail_kb))
+    if memguard.low_memory(em.avail_start_kb, em.min_avail_kb):
+        release_lock(fd)                      # nothing starts; the lock goes to the next job
+        if mem is not None:
+            mem.update(em.as_row())
+        raise memguard.LowMemory('start', em.avail_start_kb, em.min_avail_kb, label)
+    t0 = time.time()
+    killed_rc = None
+    load = {'start': loadavg()}
+    try:
+        if pre is not None:
+            pre()
+        with open(console, 'w') as cf:
+            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=cf, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+            try:
+                killed_rc = watch(proc, console, cap, stop_at, em)
+            except BaseException:             # Ctrl-C, SIGTERM or SIGHUP to the batch (SystemExit),
+                memguard.kill_and_reap(proc)  # an error: the episode never outlives the batch and its lock
+                raise
+            rc, peak_kb = memguard.reap(proc)
+        if killed_rc is not None:
+            rc = killed_rc
+        left = memguard.end_leftovers(proc.pid)
+        em.end(memguard.mem_available_kb(), peak_kb, left, memguard.shm_names(), memguard.self_rss_kb())
+        if mem is not None:
+            mem.update(em.as_row())
+        for line in em.end_lines(label):
+            log(line)
+    finally:
+        wall = time.time() - t0
+        load['end'] = loadavg()
+        try:
+            if post is not None:
+                post()
+        finally:
+            if fd is not None:
+                release_lock(fd)
+                time.sleep(LOCK_YIELD_S)       # see LOCK_YIELD_S
+    return rc, wall, killed_rc == -1, waited, load
+
+
+def sb_command(a, seed):
+    """Our arm's command: what `run boxels -Seed N -Headless -Occluders 2` prints,
+    with the frozen stable checkout's path (and arm O's interpreter)."""
+    env = os.environ.copy()
+    env['PYTHONHASHSEED'] = '0'
+    env['PYTHONDONTWRITEBYTECODE'] = '1'
+    env['PYTHONUNBUFFERED'] = '1'      # the console shows `Target:` the moment it is printed
+    if not a.sb_snapshot:
+        raise SystemExit('--sb-snapshot is needed for arm S and for deriving a target')
+    cmd = [PY_O, os.path.join(a.sb_snapshot, 'test_full_pipeline.py'), '--no-gui',
+           '--scene', 'random-pairs', '--seed', str(seed), '--goal', 'holding',
+           '--n-occluders', str(a.occluders)]
+    return cmd, env
+
+
+def sb_state(root):
+    """The frozen checkout's top-level names, the children of its logs/ and temp/
+    and the modification time of its boxel_data.json: taken under the lock right
+    before an arm S process starts."""
+    top = set(os.listdir(root))
+    sub = {}
+    for n in ('logs', 'temp'):
+        p = os.path.join(root, n)
+        if n in top and os.path.isdir(p):
+            sub[n] = set(os.listdir(p))
+    bd = os.path.join(root, 'boxel_data.json')
+    return {'top': top, 'sub': sub, 'bd_mtime': os.stat(bd).st_mtime if os.path.isfile(bd) else None}
+
+
+def harvest_sb(root, dest, before):
+    """Move what the process wrote into the frozen checkout (SB_OUTPUTS) into the
+    run directory dest, so that nothing stays in sb-stable.  Returns the moved
+    names and the unexpected new top-level names, which stay where they are."""
+    moved, unexpected = [], []
+    top = set(os.listdir(root))
+    for n in sorted(top - before['top']):
+        if n in SB_OUTPUTS:
+            shutil.move(os.path.join(root, n), os.path.join(dest, n))
+            moved.append(n)
+        elif not n.startswith('.'):
+            unexpected.append(n)
+    for n in ('logs', 'temp'):         # there before the process: only its new children move
+        p = os.path.join(root, n)
+        if n in before['sub'] and os.path.isdir(p):
+            for c in sorted(set(os.listdir(p)) - before['sub'][n]):
+                os.makedirs(os.path.join(dest, n), exist_ok=True)
+                shutil.move(os.path.join(p, c), os.path.join(dest, n, c))
+                moved.append(n + '/' + c)
+    bd = os.path.join(root, 'boxel_data.json')
+    if ('boxel_data.json' in before['top'] and os.path.isfile(bd)
+            and os.stat(bd).st_mtime > (before['bd_mtime'] or 0)):
+        shutil.move(bd, os.path.join(dest, 'boxel_data.json'))
+        moved.append('boxel_data.json')
+    return moved, unexpected
+
+
+def run_sb(a, seed, d, cap, stop_at=None, mem=None, label=''):
+    """Arm S's command in the frozen checkout (cwd = the checkout), under the lock;
+    its outputs are moved into run directory d before the lock is released.
+    Returns (cmd, rc, wall_s, timed_out, waited_s, loadavg, harvest) with
+    harvest = {'moved': [...], 'unexpected': [...]}; mem and label as in run_under_lock."""
+    cmd, env = sb_command(a, seed)
+    st = {}
+
+    def pre():
+        st['before'] = sb_state(a.sb_snapshot)
+
+    def post():
+        st['moved'], st['unexpected'] = harvest_sb(a.sb_snapshot, d, st['before'])
+
+    rc, wall, timed_out, waited, load = run_under_lock(
+        a, cmd, a.sb_snapshot, env, os.path.join(d, 'console.log'), cap, stop_at, pre, post,
+        mem=mem, label=label)
+    if st.get('unexpected'):
+        log('WARNING: new entries in the frozen checkout, left in place:', st['unexpected'])
+    return cmd, rc, wall, timed_out, waited, load, {'moved': st.get('moved'),
+                                                    'unexpected': st.get('unexpected')}
+
+
+def derive_target(a, seed, stamp):
+    """The target arm S draws for the seed, from the scene setup alone (Go's
+    note 2, 2026-11-06): the stable pipeline's own code up to its draw
+    (test_full_pipeline.py, `random.choice(hidden_targets_ordered)`), stopped
+    the moment its console prints `Target:`; nothing after the draw runs.
+    Used only when no S episode of the seed named its target.  None if even
+    that prints no target (the setup itself fails)."""
+    d = os.path.join(a.out, 'runs', 's%d_headless_%s_D' % (seed, stamp))
+    os.makedirs(d, exist_ok=True)
+    console = os.path.join(d, 'console.log')
+    cmd, rc, wall, timed_out, waited, load, _ = run_sb(
+        a, seed, d, a.cap, stop_at=TARGET_RE, label='seed %d target derivation' % seed)
+    with open(console, errors='replace') as f:
+        m = TARGET_RE.search(f.read())
+    log('seed', seed, 'target derived from the SB setup:', m.group(1) if m else None,
+        '(wall %.0f s)' % wall)
+    return m.group(1) if m else None
+
+
+def episode_s(a, seed, attempt, stamp):
+    """Our arm: `run boxels -Seed N -Headless -Occluders 2` with the stable path."""
+    d = os.path.join(a.out, 'runs', 's%d_headless_%s_S' % (seed, stamp))
+    os.makedirs(d, exist_ok=True)
+    # cwd is the frozen checkout, as under the launcher (any other cwd crashes the
+    # pipeline at its first debug export); logs/ etc. are moved into d afterwards.
+    mem = {}
+    cmd, rc, wall, timed_out, waited, load, harvest = run_sb(
+        a, seed, d, a.cap, mem=mem, label='seed %d arm S' % seed)
+    row = {'arm': 'S', 'seed': seed, 'attempt': attempt, 'run_dir': d, 'rc': rc,
+           'wall_s': round(wall, 3), 'lock_wait_s': round(waited, 1), 'timed_out': timed_out,
+           'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders},
+           'harvest': harvest}
+    text = ''
+    runs = sorted(glob.glob(os.path.join(d, 'logs', 'run_*')))
+    run_dir = runs[-1] if runs else None
+    for p in [os.path.join(d, 'console.log')] + ([os.path.join(run_dir, 'console_debug.log')] if run_dir else []):
+        if os.path.isfile(p):
+            with open(p, errors='replace') as f:
+                text += f.read()
+    m = TARGET_RE.search(text)
+    row['target'] = m.group(1) if m else None
+    ts = os.path.join(run_dir, 'timing_summary.json') if run_dir else None
+    if ts and os.path.isfile(ts):
+        with open(ts) as f:
+            s = json.load(f)
+        row['success'] = bool(s.get('success'))
+        row['exit_reason'] = s.get('exit_reason')
+        row['plan_count'] = s.get('plan_count')
+        row['planning_s'] = s.get('total_planning_time_s')
+        row['status'] = 'success' if row['success'] else 'failure'
+        sys.path.insert(0, os.path.join(a.sb_snapshot, 'tools'))
+        try:
+            import episode_metrics
+            mm = episode_metrics.metrics(run_dir)
+            row['metrics'] = {k: mm.get(k) for k in (
+                'wall_s', 'plan_calls', 'planning_s', 'exec_s', 'steps', 'picks', 'places',
+                'senses', 'observes', 'moves', 'outcome')}
+            need = ('picks', 'places', 'senses', 'observes')
+            if all(isinstance(mm.get(k), (int, float)) for k in need):
+                row['t_equiv'] = int(sum(mm[k] for k in need) + (1 if row['success'] else 0))
+        except Exception as e:      # the record stays without the metrics
+            row['metrics_error'] = repr(e)
+    else:
+        row['status'] = 'cap' if timed_out else 'crashed'
+        row['success'] = False
+        if not timed_out:       # the console's end names the cause (analysis.py classifies it)
+            with open(os.path.join(d, 'console.log'), errors='replace') as f:
+                row['crash'] = f.read()[-800:]
+    if timed_out:
+        row['status'] = 'cap'
+        row['success'] = False
+    row.update(common_fields(a))
+    row.update(memguard.row_fields(mem))
+    row['success_900'] = bool(row['success']) and row['wall_s'] <= 900     # BF#63's cap, from the wall time
+    return row
+
+
+def t_command(a, d, seed, target):
+    """Arm T's command and environment for one episode in run directory d."""
+    env = os.environ.copy()
+    env['PATH'] = TW + '/.venv/bin' + os.pathsep + env.get('PATH', '')
+    env['VIRTUAL_ENV'] = TW + '/.venv'
+    env['PYTHONPATH'] = a.glue
+    env['PYTHONHASHSEED'] = '0'
+    env['PYTHONDONTWRITEBYTECODE'] = '1'
+    env.pop('PYTHONHOME', None)
+    cmd = [PY_T, '-u', os.path.join(a.glue, 'tampura_on_sb', 'run_planner.py'),
+           '--config', CONFIG, '--task', 'find_dice_sb', '--global-seed', str(seed),
+           '--sb-seed', str(seed), '--sb-occluders', str(a.occluders),
+           '--sb-camera', a.camera, '--save-dir', os.path.join(d, 'run')]
+    if target:
+        cmd += ['--sb-target', target]
+    return cmd, env
+
+
+def episode_t(a, seed, attempt, stamp, target, target_source):
+    """TAMPURA on our scene (the glue's driver), arm T's venv, find_dice.yml as is."""
+    d = os.path.join(a.out, 'runs', 's%d_headless_%s_T' % (seed, stamp))
+    os.makedirs(d, exist_ok=True)
+    cmd, env = t_command(a, d, seed, target)
+    mem = {}
+    # cwd is the run directory: TAMPURA writes temp/ relative to it, never into its tree
+    rc, wall, timed_out, waited, load = run_under_lock(
+        a, cmd, d, env, os.path.join(d, 'console.log'), a.cap, mem=mem, label='seed %d arm T' % seed)
+    row = {'arm': 'T', 'seed': seed, 'attempt': attempt, 'run_dir': d, 'rc': rc,
+           'wall_s': round(wall, 3), 'lock_wait_s': round(waited, 1), 'timed_out': timed_out,
+           'loadavg': load, 'cap_s': a.cap, 'target': target, 'target_source': target_source,
+           'camera': a.camera}
+    rec_path = os.path.join(d, 'run', 'tampura_on_sb_episode.json')
+    rec = None
+    if os.path.isfile(rec_path):
+        with open(rec_path) as f:
+            rec = json.load(f)
+    if rec and rec.get('status') == 'done':
+        row.update({k: rec.get(k) for k in (
+            'tampura_reward', 'world_held', 'arm_at_home_world', 'world_held_and_home',
+            'n_actions_executed', 't_first_reward', 'max_steps', 'loop_s', 'planning_s', 'actions',
+            'looks', 'world_held_detail')})
+        row['success'] = bool(rec.get('world_held'))
+        row['status'] = 'success' if row['success'] else 'failure'
+        row['scene'] = rec.get('scene')
+    else:
+        row['status'] = 'cap' if timed_out else 'crashed'
+        row['success'] = False
+        row['scene'] = (rec or {}).get('scene')
+        row['crash'] = (rec or {}).get('crash')
+    if timed_out:
+        row['status'] = 'cap'
+        row['success'] = False
+    row.update(common_fields(a))
+    row.update(memguard.row_fields(mem))
+    row['success_900'] = bool(row['success']) and row['wall_s'] <= 900
+    return row
+
+
+def run_seeds(a, arms, given, done, results, produced):
+    """The batch's loop: seeds in order, the arms of a seed one after another, one episode at a
+    time.  Appends each row to results (and to produced); raises memguard.LowMemory before an
+    episode starts or after its row is written when MemAvailable is under the limit."""
+    for seed in parse_seeds(a.seeds):
+        target, target_source = None, None
+        for arm in arms:
+            counted = [r for (ar, s, at), r in done.items()
+                       if ar == arm and s == seed and r['status'] in ('success', 'failure', 'cap')]
+            if counted:
+                if arm == 'S':
+                    target = counted[-1].get('target')
+                    target_source = 'S record' if target else None
+                continue
+            if arm == 'T' and target is None:
+                # Go's note 2: arm T never runs without the target arm S draws.  Every S
+                # row of the seed (any attempt, crashed or not) is searched first; then
+                # the stable pipeline's own setup is run up to its draw.
+                named = [r.get('target') for (ar, s, at), r in sorted(done.items())
+                         if ar == 'S' and s == seed and r.get('target')]
+                if named:
+                    target, target_source = named[-1], 'S record'
+                elif str(seed) in given:
+                    target, target_source = given[str(seed)], 'given (targets file)'
+                else:
+                    stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+                    target = derive_target(a, seed, stamp)
+                    target_source = 'derived from the SB setup' if target else 'scene default (replicated draw)'
+            for attempt in (0, 1):
+                if (arm, seed, attempt) in done:
+                    continue
+                stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+                log('seed', seed, 'arm', arm, 'attempt', attempt, 'start')
+                row = (episode_s(a, seed, attempt, stamp) if arm == 'S'
+                       else episode_t(a, seed, attempt, stamp, target, target_source))
+                append_row(results, row)
+                produced.append(row)
+                done[(arm, seed, attempt)] = row
+                log('seed', seed, 'arm', arm, 'attempt', attempt, '->', row['status'],
+                    'wall %.0f s' % row['wall_s'], 'target', row.get('target'))
+                if arm == 'S' and row.get('target'):
+                    target, target_source = row['target'], 'S record'
+                m = row.get('mem') or {}
+                if memguard.low_memory(m.get('avail_min_kb'), m.get('min_avail_limit_kb', 0)):
+                    raise memguard.LowMemory('end', m['avail_min_kb'], m['min_avail_limit_kb'],
+                                             'seed %d arm %s' % (seed, arm))
+                if row['status'] != 'crashed':
+                    break
+
+
+def batch_report(produced, shm0):
+    """The batch's closing lines: the memory summary of the rows it wrote, which processes of the
+    batch are still alive (none expected) and the /dev/shm names that are new since its start."""
+    for line in memguard.summarize(produced):
+        log(line)
+    mine = memguard.alive(memguard.scan_children(os.getpid()))
+    log('batch end: processes of this batch left:',
+        ', '.join('pid %d %s' % (p['pid'], p['comm']) for p in mine) or 'none',
+        '| new in /dev/shm since the batch started:', sorted(memguard.shm_names() - shm0) or 'none')
+
+
+def stop_line(low):
+    """The STOPPED_LOW_MEMORY line for a memguard.LowMemory (path 7's guard prints the same word)."""
+    when = {'start': 'at the start of the episode',
+            'end': 'at a reading during the episode (the lowest one)'}.get(low.where, low.where)
+    return ('STOPPED_LOW_MEMORY %s: MemAvailable %s %s is under the limit %s; the lock is free and '
+            'nothing of this batch is running; tell the parent these numbers, then wait for its word '
+            '(a rerun skips the rows already in results.jsonl)'
+            % (low.label, memguard.fmt_gb(low.avail_kb), when, memguard.fmt_gb(low.min_kb)))
+
+
+def _terminate(signum, frame):
+    """SIGTERM and SIGHUP end the batch the orderly way: SystemExit runs the finally blocks, which
+    end the running episode's process group and release the lock (see run_under_lock)."""
+    raise SystemExit(128 + signum)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--seeds', default='0-4')
+    ap.add_argument('--sb-snapshot', help='the frozen stable checkout, WSL path (arm S, and the derivation '
+                                          'of a target when no S row or --targets entry names one)')
+    ap.add_argument('--glue', required=True, help='the sb-reverse checkout, WSL path')
+    ap.add_argument('--occluders', type=int, default=2)
+    ap.add_argument('--cap', type=int, default=1800,
+                    help='wall cap per episode, s.  BF#63 used 900 on the cluster; on this shared laptop one '
+                         'TAMPURA planning step alone took 458 s under load, so the cap is 1800 and '
+                         'analysis.py re-counts every episode against 900 from its recorded wall time')
+    ap.add_argument('--wait-max', type=int, default=3600, help='longest wait for a foreign run, s')
+    ap.add_argument('--arms', default='S,T')
+    ap.add_argument('--camera', choices=['fixed', 'hand', 'hand_looks'], default='fixed',
+                    help='arm T: fixed = every image from our fixed camera (batch 1); hand = TAMPURA\'s '
+                         'own hand camera for every image, as find_dice runs (deviation D-1); hand_looks = '
+                         'a variant: our camera at the home conf, the hand camera at every other conf; '
+                         'arm S is not affected')
+    ap.add_argument('--no-lock', action='store_true',
+                    help='cluster batch job: no pipeline lock, no wait for foreign runs (one episode '
+                         'at a time per node by construction)')
+    ap.add_argument('--targets',
+                    help='JSON file {"<seed>": "<target name>"} for this occluder count: the object arm S '
+                         'drew for each seed (from an S run made elsewhere, e.g. the cluster eval\'s '
+                         'cells); used when no S row of this batch names one, before any derivation')
+    ap.add_argument('--dry-run', action='store_true',
+                    help='print each episode\'s command line and stop; nothing runs, nothing is written')
+    ap.add_argument('--min-avail-gb', type=float, default=memguard.MIN_AVAIL_GB,
+                    help='rule 16: MemAvailable under this at any reading stops the batch (nothing starts '
+                         'under it; after an episode that read it, the batch ends with STOPPED_LOW_MEMORY, '
+                         'exit code %d); 0 never stops it, the numbers are still recorded' % memguard.EXIT_LOW_MEMORY)
+    ap.add_argument('--peak-report-gb', type=float, default=memguard.PEAK_REPORT_GB,
+                    help='rule 16: an episode whose peak RSS (one process, or the sum over its process '
+                         'group at a poll) is over this gets peak_over_6gb in its row and a log line')
+    a = ap.parse_args()
+    arms = a.arms.split(',')
+    given = {}
+    if a.targets:
+        with open(a.targets, encoding='utf-8') as f:
+            given = {str(k): v for k, v in json.load(f).items()}
+    if a.dry_run:
+        print('memory guard: stop under %s MemAvailable (any reading of an episode; code %d), flag over %s peak RSS'
+              % (memguard.fmt_gb(memguard.limit_kb(a, 'min_avail_gb', memguard.MIN_AVAIL_GB)),
+                 memguard.EXIT_LOW_MEMORY,
+                 memguard.fmt_gb(memguard.limit_kb(a, 'peak_report_gb', memguard.PEAK_REPORT_GB))))
+        for seed in parse_seeds(a.seeds):
+            for arm in arms:
+                d = os.path.join(a.out, 'runs', 's%d_headless_<stamp>_%s' % (seed, arm))
+                if arm == 'S':
+                    cmd, _ = sb_command(a, seed)
+                    cwd = '%s (outputs moved into %s)' % (a.sb_snapshot, d)
+                else:
+                    cmd, _ = t_command(a, d, seed, given.get(str(seed)) or '<the S row\'s target>')
+                    cwd = d
+                print('seed %d arm %s, cwd %s:\n  %s' % (seed, arm, cwd, ' '.join(cmd)))
+        return
+    os.makedirs(os.path.join(a.out, 'runs'), exist_ok=True)
+    results = os.path.join(a.out, 'results.jsonl')
+    done = load_rows(results)
+    stop_file = os.path.join(a.out, 'STOPPED_LOW_MEMORY.txt')
+    if os.path.isfile(stop_file):
+        with open(stop_file) as f:
+            log('an earlier batch in this folder stopped for low memory:', f.read().strip()[:300])
+    signal.signal(signal.SIGTERM, _terminate)          # see _terminate
+    signal.signal(signal.SIGHUP, _terminate)
+    log('batch', a.out, 'seeds', a.seeds, 'arms', arms, 'cap', a.cap, 'occluders', a.occluders,
+        'camera', a.camera, 'no-lock' if a.no_lock else 'lock', 'targets file' if given else '',
+        '| memory: stop under %s MemAvailable, flag over %s peak RSS'
+        % (memguard.fmt_gb(memguard.limit_kb(a, 'min_avail_gb', memguard.MIN_AVAIL_GB)),
+           memguard.fmt_gb(memguard.limit_kb(a, 'peak_report_gb', memguard.PEAK_REPORT_GB))))
+    shm0 = memguard.shm_names()
+    produced = []
+    low = None
+    try:
+        run_seeds(a, arms, given, done, results, produced)
+    except memguard.LowMemory as e:
+        low = e
+    finally:
+        batch_report(produced, shm0)      # also on SIGTERM, SIGHUP and Ctrl-C
+    if low is not None:
+        line = stop_line(low)
+        log(line)
+        with open(stop_file, 'w') as f:
+            f.write(datetime.now().strftime('%Y-%m-%d %H:%M:%S') + ' ' + line + '\n')
+        sys.exit(memguard.EXIT_LOW_MEMORY)
+
+
+if __name__ == '__main__':
+    main()
