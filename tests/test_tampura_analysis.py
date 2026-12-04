@@ -18,7 +18,7 @@ def s_row(seed, success, status=None, target='blue_object', wall=100.0, **kw):
     r = {'arm': 'S', 'seed': seed, 'status': status or ('success' if success else 'failure'),
          'success': success, 'wall_s': wall, 'target': target, 'cap_s': 1800, 'code': 'x',
          'loadavg': {'start': [1.5, 1.0, 1.0]}, 'planning_s': 20.0, 'exit_reason': 'goal' if success else 'no_plan',
-         'metrics': {'moves': 6, 'picks': 2, 'places': 1, 'look_moves': 1, 'plan_calls': 3},
+         'plan_count': 3, 'steps_by_action': {'move': 6, 'pick': 2, 'place': 1, 'look': 1}, 'looks': 1,
          'clean_success': bool(success), 'partial_success': False, 'partial_success_why': []}
     r.update(kw)
     return r

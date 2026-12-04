@@ -133,10 +133,15 @@ def ending_ours(r):
     if r['status'] == 'crashed':
         tail = (r.get('crash') or '').strip().splitlines()
         return 'crash: %s' % (tail[-1][:160] if tail else 'no record')
-    m = r.get('metrics') or {}
     return '%s; plan calls %s, picks %s, places %s, looks %s, moves %s' % (
-        r.get('exit_reason'), m.get('plan_calls'), m.get('picks'), m.get('places'),
-        m.get('look_moves'), m.get('moves'))
+        r.get('exit_reason'), r.get('plan_count'), ours_steps(r, 'pick'), ours_steps(r, 'place'),
+        r.get('looks'), ours_steps(r, 'move'))
+
+
+def ours_steps(r, action):
+    """Our run's dispatched steps of one action, from its ledger's count (None without a ledger)."""
+    by = (r or {}).get('steps_by_action')
+    return None if by is None else by.get(action, 0)
 
 
 def summarize(final, extra):
@@ -256,12 +261,13 @@ def summarize(final, extra):
     # ----- actions -------------------------------------------------------------
     out.append('')
     out.append('ACTIONS per episode: median (min to max); a look is one action on both sides')
-    m = lambda s, k: (S(s).get('metrics') or {}).get(k)
     for label, sel in (('all episodes', pairs), ('successes', [s for s in pairs if ok(S(s))])):
         out.append('  ours, %s: moves %s, picks %s, places %s, looks %s, plan calls %s'
-                   % (label, span([m(s, 'moves') for s in sel]), span([m(s, 'picks') for s in sel]),
-                      span([m(s, 'places') for s in sel]), span([m(s, 'look_moves') for s in sel]),
-                      span([m(s, 'plan_calls') for s in sel])))
+                   % (label, span([ours_steps(S(s), 'move') for s in sel]),
+                      span([ours_steps(S(s), 'pick') for s in sel]),
+                      span([ours_steps(S(s), 'place') for s in sel]),
+                      span([S(s).get('looks') for s in sel]),
+                      span([S(s).get('plan_count') for s in sel])))
     kinds = lambda s: Counter(action_kind(a) for a in (T(s).get('actions') or [])
                               if action_kind(a) != 'no-op')
     for label, sel in (('all episodes', pairs), ('successes', [s for s in pairs if ok(T(s))])):

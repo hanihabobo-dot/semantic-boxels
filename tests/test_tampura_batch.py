@@ -490,3 +490,37 @@ def test_a_batch_with_a_missing_piece_starts_nothing_and_writes_nothing(tmp_path
     with pytest.raises(SystemExit) as e:
         batch.main()
     assert 'nothing started, missing: PDDLStream' in str(e.value) and not out.exists()
+
+# ---- our arm's looks: counted from its own ledger ----------------------------------------------------
+
+def test_our_arms_steps_are_counted_from_its_ledger_by_action_name(tmp_path):
+    run = tmp_path / 'run_x'
+    run.mkdir()
+    rows = [{'kind': 'ledger_open'}, {'kind': 'step', 'action': 'move'}, {'kind': 'step', 'action': 'look'},
+            {'kind': 'step_end', 'action': 'look'}, {'kind': 'step', 'action': 'pick'},
+            {'kind': 'step', 'action': 'look'}, {'kind': 'step', 'action': 'sense'}]
+    (run / 'ledger.jsonl').write_text('\n'.join(json.dumps(r) for r in rows) + '\nnot json\n')
+    assert batch.ledger_steps(str(run)) == {'move': 1, 'look': 2, 'pick': 1, 'sense': 1}
+    assert batch.ledger_steps(str(tmp_path / 'none')) is None and batch.ledger_steps(None) is None
+
+
+LEDGER_STUB = textwrap.dedent('''
+    import json, os
+    os.makedirs('logs/run_NEW', exist_ok=True)
+    open('logs/run_NEW/timing_summary.json', 'w').write(json.dumps({'success': True, 'plan_count': 2}))
+    with open('logs/run_NEW/ledger.jsonl', 'w') as f:
+        for a in ('move', 'look', 'move', 'pick', 'look'):
+            f.write(json.dumps({'kind': 'step', 'action': a}) + chr(10))
+    print('Target: blue_object', flush=True)
+''')
+
+
+def test_our_arms_row_counts_every_look_action_of_its_ledger(tmp_path, monkeypatch):
+    a, checkout, d = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(batch, 'sb_command',
+                        lambda a, seed: ([sys.executable, '-c', LEDGER_STUB], os.environ.copy()))
+    a.code, a.peak_report_gb = 'test', 6.0
+    row = batch.episode_s(a, 0, 'STAMP')
+    assert (row['status'], row['target'], row['plan_count']) == ('success', 'blue_object', 2)
+    assert row['steps_by_action'] == {'move': 2, 'look': 2, 'pick': 1} and row['looks'] == 2
+    assert json.loads(json.dumps(row)) == row

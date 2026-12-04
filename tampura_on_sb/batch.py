@@ -467,6 +467,27 @@ def derive_target(a, seed, stamp):
 
 S_METRICS = ('wall_s', 'plan_calls', 'planning_s', 'exec_s', 'steps', 'moves', 'picks', 'places',
              'senses', 'observes', 'look_moves', 'outcome')
+LOOK_ACTIONS = ('look', 'sense', 'observe')     # our pipeline's looking actions, old and new
+
+
+def ledger_steps(run_dir):
+    """Our run's dispatched steps by action name, from its ledger (ledger.jsonl, kind 'step'),
+    or None without a ledger.  The count is the ledger's own: on main a look is its own action
+    `look` (--look boxel), which tools/episode_metrics.py's fixed list (sense, observe, moves to
+    a view__look_ configuration) does not count.  A run ended at the wall cap has it too."""
+    path = os.path.join(run_dir, 'ledger.jsonl') if run_dir else None
+    if not path or not os.path.isfile(path):
+        return None
+    counts = {}
+    with open(path, errors='replace') as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get('kind') == 'step':
+                counts[str(r.get('action'))] = counts.get(str(r.get('action')), 0) + 1
+    return counts
 
 
 def episode_s(a, seed, stamp):
@@ -517,6 +538,10 @@ def episode_s(a, seed, stamp):
         row['status'] = 'cap'
         row['success'] = False
         row['record_written_before_cap'] = summary_written
+    # every look is one action on both sides (C2_DECLARATION.md section 6)
+    row['steps_by_action'] = ledger_steps(run_dir)
+    row['looks'] = (None if row['steps_by_action'] is None
+                    else sum(row['steps_by_action'].get(k, 0) for k in LOOK_ACTIONS))
     # drops, collisions, clean and partial success (tracks rule 18; Hani 2026-12-01),
     # read by the snapshot's own reader, under this row's verdict
     try:

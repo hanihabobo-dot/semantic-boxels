@@ -105,7 +105,10 @@ python3 -I -B CHECKOUT/tampura_on_sb/batch.py --out OUT --seeds 33045,33087 \
   failure, cap, crashed), `success` (target held at the end, in that arm's own
   world), `wall_s`, `loadavg` (start and end), `target` and `target_source`,
   the drop and collision fields of rule 18 with clean and partial success, the
-  code, and per arm its own record's fields.
+  code, and per arm its own record's fields. Our arm's row counts its dispatched
+  steps by action name from its own ledger (`steps_by_action`); `looks` is the
+  sum of its looking actions (`look`, and the older `sense` and `observe`), so
+  a look is one action on both sides.
 - `python3 -I -B CHECKOUT/tampura_on_sb/analysis.py OUT` writes `OUT/summary.txt`:
   the checks that must be empty, success with Wilson intervals, the pairs,
   partial success, wall time and load, actions, how each failure ends, a line
