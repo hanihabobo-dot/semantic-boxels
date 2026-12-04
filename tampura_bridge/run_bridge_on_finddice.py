@@ -41,6 +41,7 @@ from tampura_bridge import bridge_page               # noqa: E402
 from tampura_bridge import g13_runtime              # noqa: E402
 from tampura_bridge import gui_panes                 # noqa: E402
 from tampura_bridge import policy as bridge_policy   # noqa: E402
+import pipeline_args                                             # noqa: E402  (--pick-blockers' rule)
 from acting import slip_fixes                                    # noqa: E402  (BF#59, BF#62)
 from world import world_counts                                  # noqa: E402  (TB-22, rule 18)
 
@@ -182,11 +183,12 @@ def main():
     # the only camera; the option stays so that a command that names it
     # still parses.  Passed through and recorded always.
     ap.add_argument('--eye', choices=('arm',), default='arm')
-    # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md: on by default on our own
-    # table (Hani, 30 Nov 2026), off on the bridge until he OKs it for
-    # find_dice in writing (rule 12, a deviation from TAMPURA's setup);
-    # passed through and recorded always.
-    ap.add_argument('--pick-blockers', choices=('off', 'on'), default='off')
+    # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md, by the rule of our own
+    # table (pipeline_args._check_pick_blockers, applied right after
+    # parse_args): unset, on with --look on|boxel and off with every other
+    # look; on without the boxel look is refused (Hani, 30 Nov 2026 for our
+    # table, 4 Dec 2026 for find_dice); passed through and recorded always.
+    ap.add_argument('--pick-blockers', choices=('off', 'on'), default=None)
     # BF#65 option 1 (D6, model tweak M2): the hiding region under a cup
     # (interior_regions.py; task_spec.HOLLOW_CAVITY declares the cavities),
     # passed through like the switches; on unless asked.
@@ -236,6 +238,9 @@ def main():
                     help='with --vis 1: serve the page beside the window '
                          '(console/gui_page.py); display only')
     a = ap.parse_args()
+    # --pick-blockers resolved by the pipeline's own rule, before any scene
+    # is loaded: the bridge and our table cannot differ.
+    pipeline_args._check_pick_blockers(a, ap)
     draw = [d.strip() for d in a.draw.split(',') if d.strip()]
     unknown = [d for d in draw if d not in bridge_policy.DRAW_KINDS]
     if unknown:

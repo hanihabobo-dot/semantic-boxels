@@ -21,6 +21,7 @@ plan that needs the pick moves the body first.
    the switch on; a no-plan that a blocked pick explains ends as
    pick_blocked, with one sentence that names the blocker.
 """
+import argparse
 import ast
 import contextlib
 import importlib.util
@@ -29,6 +30,7 @@ import math
 import os
 import random
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,6 +44,7 @@ sys.path.insert(0, str(ROOT))
 
 import pipeline_args  # noqa: E402
 from acting import robot_utils  # noqa: E402
+from acting import slip_fixes  # noqa: E402
 from console import run_logger  # noqa: E402
 from planning import look_domain  # noqa: E402
 from planning import m8_domain  # noqa: E402
@@ -56,6 +59,7 @@ from world.boxel_data import BoxelData, BoxelRegistry, BoxelType  # noqa: E402
 from test_look_views import world  # noqa: E402,F401  (fixture)
 from test_look_correspondence import (_Loop, _add_body, _home, _known,  # noqa: E402
                                       _look_setup, m1_calls)  # noqa: F401  (fixture)
+from test_bridge_corridor_passthrough import _driver, _pipeline_argv  # noqa: E402
 
 PICK_TEXT = look_domain.read(look_domain.PICKBLOCK_FILE)
 LOOK_TEXT = look_domain.read(look_domain.GENERATED_FILE)
@@ -150,16 +154,149 @@ def test_the_ledger_domain_row_names_the_switch_only_when_on():
         "**({'pick_blockers': 'on'} if st.setup.pick_blockers else {})") == 1
 
 
-def test_the_bridge_pins_the_switch_off():
-    """Since the switch is on by default with --look boxel (30 Nov 2026), the
-    bridge passes it off and records it, until Hani OKs it for find_dice."""
-    src = (ROOT / 'tampura_bridge' / 'run_bridge_on_finddice.py').read_text(encoding='utf-8')
-    assert "ap.add_argument('--pick-blockers', choices=('off', 'on'), default='off')" in src
-    assert "'pick_blockers': a.pick_blockers" in src
-    others = [p for p in sorted((ROOT / 'tampura_bridge').rglob('*.py'))
-              if p.name != 'run_bridge_on_finddice.py'
-              and 'pick_blockers' in p.read_text(encoding='utf-8', errors='replace')]
-    assert others == []
+DRIVER = ROOT / 'tampura_bridge' / 'run_bridge_on_finddice.py'
+# The driver's argv of the cases in tracks/fdblock/FACTS.md, after --global-seed 0,
+# with the value its switch resolves to (the default look is boxel).
+DRIVER_CASES = [
+    ((), 'on'),                                                        # C1
+    (('--pick-blockers', 'off'), 'off'),                               # C2
+    (('--look', 'off', '--eye', 'fixed', '--interior-regions', 'off'), 'off'),   # C3
+    (('--look', 'centred'), 'off'),                                    # C4
+    (('--look', 'on'), 'on'),                                          # C6
+    (('--pick-blockers', 'on'), 'on'),                                 # C7
+    (('--look', 'centred', '--pick-blockers', 'off'), 'off'),
+]
+
+
+def _driver_main():
+    (main,) = [n for n in ast.parse(DRIVER.read_text(encoding='utf-8')).body
+               if isinstance(n, ast.FunctionDef) and n.name == 'main']
+    return main
+
+
+def _driver_args(monkeypatch, *argv):
+    """The driver's parsed arguments for argv: its main()'s statements from
+    'ap = argparse.ArgumentParser()' through the one statement after
+    'a = ap.parse_args()', run from its source, so without their trees
+    (bridge_policy stands in by DRAW_KINDS, which feeds one help text)."""
+    main = _driver_main()
+    texts = [ast.unparse(s) for s in main.body]
+    start = texts.index('ap = argparse.ArgumentParser()')
+    end = texts.index('a = ap.parse_args()') + 1
+    ns = {'argparse': argparse, 'os': os, 'time': time, 'pipeline_args': pipeline_args,
+          'bridge_policy': SimpleNamespace(DRAW_KINDS=('boxels', 'cameras'))}
+    monkeypatch.setattr(sys, 'argv', [DRIVER.name, '--global-seed', '0', *argv])
+    exec(compile(ast.Module(body=main.body[start:end + 1], type_ignores=[]), str(DRIVER), 'exec'), ns)
+    return ns['a']
+
+
+def _driver_switches(monkeypatch, *argv):
+    """The episode's switches as the driver builds them for argv: its one
+    EpisodeConfig(switches=...) literal and the 'eye' entry set after it."""
+    a = _driver_args(monkeypatch, *argv)
+    (cfg,) = [n for n in ast.walk(_driver_main()) if isinstance(n, ast.Call)
+              and ast.unparse(n.func) == 'bridge_policy.EpisodeConfig']
+    (literal,) = [k.value for k in cfg.keywords if k.arg == 'switches']
+    switches = eval(compile(ast.Expression(body=literal), str(DRIVER), 'eval'),
+                    {'a': a, 'slip_fixes': slip_fixes})
+    switches['eye'] = a.eye
+    return switches
+
+
+def _policy_domain(switches):
+    """The domain file policy.py hands main() and G10's runtime pin for these
+    switches: its one 'if look_domain.mode_of(...)' statement, run alone."""
+    text = (ROOT / 'tampura_bridge' / 'policy.py').read_text(encoding='utf-8')
+    (node,) = [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.If)
+               and ast.unparse(n.test).startswith('look_domain.mode_of(')]
+    ns = {'look_domain': look_domain, 'm8_domain': m8_domain,
+          'cfg': SimpleNamespace(switches=switches)}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), 'tampura_bridge/policy.py', 'exec'), ns)
+    return ns['domain_file']
+
+
+def test_the_driver_takes_the_switch_unset_and_resolves_it_with_the_tables_rule():
+    """Hani, 4 Dec 2026: on for find_dice too, by the rule of our own table
+    (pipeline_args._check_pick_blockers), applied right after the driver's
+    parser and before any scene is loaded; the switch is recorded as parsed."""
+    tree = ast.parse(DRIVER.read_text(encoding='utf-8'))
+    (flag,) = [c for c in ast.walk(tree) if isinstance(c, ast.Call)
+               and ast.unparse(c.func) == 'ap.add_argument' and c.args
+               and isinstance(c.args[0], ast.Constant) and c.args[0].value == '--pick-blockers']
+    assert {k.arg: ast.literal_eval(k.value) for k in flag.keywords} == {
+        'choices': ('off', 'on'), 'default': None}
+    assert 'import pipeline_args' in [ast.unparse(n) for n in tree.body]
+    texts = [ast.unparse(s) for s in _driver_main().body]
+    assert texts[texts.index('a = ap.parse_args()') + 1] == 'pipeline_args._check_pick_blockers(a, ap)'
+    assert "'pick_blockers': a.pick_blockers" in DRIVER.read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('argv,want', DRIVER_CASES)
+def test_the_drivers_value_is_the_tables_for_the_same_look(monkeypatch, argv, want):
+    a = _driver_args(monkeypatch, *argv)
+    assert a.pick_blockers == want
+    given = list(argv[argv.index('--pick-blockers'):][:2]) if '--pick-blockers' in argv else []
+    assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', a.look] + given).pick_blockers == want
+
+
+@pytest.mark.parametrize('look', ['off', 'centred'])
+def test_the_driver_refuses_on_without_the_boxel_look(monkeypatch, capsys, look):
+    with pytest.raises(SystemExit) as e:
+        _driver_args(monkeypatch, '--look', look, '--pick-blockers', 'on')
+    assert e.value.code == 2
+    assert f'--pick-blockers on needs --look boxel (got --look {look})' in capsys.readouterr().err
+
+
+def test_policy_passes_the_switch_to_the_domain_choice():
+    text = (ROOT / 'tampura_bridge' / 'policy.py').read_text(encoding='utf-8')
+    (call,) = [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Call)
+               and ast.unparse(n.func) == 'look_domain.domain_file']
+    assert [ast.unparse(x) for x in call.args] == [
+        "cfg.switches.get('look')", "cfg.switches.get('m8', 'on') == 'on'",
+        "cfg.switches.get('pick_blockers', 'off') == 'on'"]
+
+
+@pytest.mark.parametrize('argv,want', DRIVER_CASES)
+def test_policy_and_main_agree_on_the_domain_for_every_driver_case(monkeypatch, argv, want):
+    """The value the episode records (bridge_episode.json writes
+    dict(cfg.switches)) is the resolved one, the pipeline parses the same
+    value from policy's argv, and the domain policy hands main() passes
+    main()'s own check of the loaded domain against the switches."""
+    switches = _driver_switches(monkeypatch, *argv)
+    assert switches['pick_blockers'] == want
+    domain = _policy_domain(switches)
+    assert (os.path.abspath(domain) == os.path.abspath(look_domain.PICKBLOCK_FILE)) == (want == 'on')
+    args = pipeline_args.parse_pipeline_args(_pipeline_argv(switches))
+    assert args.pick_blockers == want
+    monkeypatch.setitem(pose_belief.SWITCHES, 'M8', args.m8 == 'on')
+    check = _compiled('test_full_pipeline.py', 'check_domain_matches_switches',
+                      {'os': os, 'm8_domain': m8_domain, 'look_domain': look_domain,
+                       'pose_belief': pose_belief})
+    check(SimpleNamespace(setup=SimpleNamespace(
+        domain_file=domain, look_mode=look_domain.mode_of(args.look),
+        pick_blockers=args.pick_blockers == 'on')))
+
+
+def test_empty_switches_load_the_m8_domain_as_before():
+    """EpisodeConfig without switches (tampura_bridge/tests/test_draw_*.py)."""
+    domain = _policy_domain({})
+    assert domain == m8_domain.domain_file(True)
+    assert pipeline_args.parse_pipeline_args(_pipeline_argv({})).pick_blockers == 'off'
+
+
+def test_m8_off_with_the_boxel_look_is_refused_as_before(monkeypatch):
+    switches = _driver_switches(monkeypatch, '--m8', 'off')
+    assert switches['pick_blockers'] == 'on'
+    with pytest.raises(ValueError, match='needs --m8 on'):
+        _policy_domain(switches)
+
+
+def test_the_real_driver_refuses_on_without_the_boxel_look(tmp_path):
+    pytest.importorskip('tampura')      # the driver imports their trees (WSL)
+    rc, out = _driver(tmp_path, '--global-seed', '0', '--look', 'off', '--pick-blockers', 'on')
+    assert rc == 2, out
+    assert '--pick-blockers on needs --look boxel (got --look off)' in out, out
+    assert 'Loading scene from' not in out, out
 
 
 def test_the_paper_recordings_carry_the_switch_themselves():
