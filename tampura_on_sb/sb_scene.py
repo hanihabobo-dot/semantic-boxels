@@ -3,7 +3,7 @@
 `run boxels -Seed N` builds random_pairs_scene(n_occluders, 0, seed=N) in
 BoxelTestEnv.  This module builds exactly that scene in a throwaway DIRECT
 client, reads what TAMPURA's world needs (object names, centres, orientations,
-extents, colours, roles, the oracle's hidden set, the fixed camera), and
+extents, colours, roles, the oracle's hidden set, the cameras), and
 disconnects.  Nothing of TAMPURA is imported here.
 
 The frame.  TAMPURA's belief grid is built from absolute numbers (x >= 0.37, a
@@ -11,6 +11,13 @@ z layer at GRID_RESOLUTION * 2, find_dice/env.py:91 and 246), so the table top
 has to sit at z = 0 and the robot base at the origin in x and y.  Our world is
 therefore moved rigidly by SHIFT; no relative geometry changes (the robot base
 stays 0.325 m below the table top, 0.15 m from the table's near edge).
+
+The scene is read as our driver has it at its first image (world/
+world_setup.py, build_world): for the family hidden from the arm camera the
+arm is put at its start joints (arm_eye.place_arm), the world settles for the
+driver's 50 steps, the positions are read back, and the env's camera becomes
+the arm camera at that start (arm_eye.use_start_view), so the oracle's hidden
+set is the one our driver computes.
 """
 import random
 from dataclasses import dataclass, field
@@ -28,6 +35,9 @@ OUR_TABLE_TOP_Z = 0.325
 # above its base frame, the top face is at 0.625.
 TABLE_SIZE = (1.5, 1.0, 0.05)
 TABLE_SLAB_CENTRE_ABOVE_BASE = 0.6
+# the driver's settle between the scene's construction and its first image
+# (world/world_setup.py, build_world: "for _ in range(50): env.step_simulation()")
+SETTLE_STEPS = 50
 
 
 def shifted(point) -> Tuple[float, float, float]:
@@ -42,7 +52,7 @@ class SbObject:
     position: Tuple[float, float, float]   # centre, our frame
     orientation: Tuple[float, float, float, float]
     color: Tuple[float, float, float, float]
-    visible: bool                          # oracle: in the first image of our camera
+    visible: bool                          # oracle: a ray reaches it from the scene's eye
 
 
 @dataclass
@@ -53,11 +63,16 @@ class SbScene:
     hidden: List[str]                      # targets the oracle calls hidden
     target: str                            # the goal object ("dice" for TAMPURA)
     target_source: str                     # 'given' | 'only_hidden' | 'replicated_draw'
-    camera: Dict[str, object]
+    camera: Dict[str, object]              # our env's own camera as built (the report's pictures)
     table_top_z: float = OUR_TABLE_TOP_Z
     notes: List[str] = field(default_factory=list)
     hide_from: str = 'fixed'               # SceneConfig.hide_from of the scene
     hidden_by_generator: List[str] = field(default_factory=list)   # the targets it hid
+    # the family hidden from the arm camera only: where our arm starts (the
+    # joints our driver puts it at) and our arm camera there (4 x 4, our frame)
+    start_joints: Optional[List[float]] = None
+    arm_camera_pose: Optional[List[List[float]]] = None
+    redraws: int = 0                       # how often the generator drew the blocks again
 
     def index(self, name: str) -> int:
         return [o.name for o in self.objects].index(name)
@@ -72,35 +87,59 @@ class SbScene:
 def sb_draw(seed: int, hidden: List[str]) -> str:
     """The target `run boxels -Seed seed` draws among the scene's hidden targets,
     replicated: test_full_pipeline.py seeds the global `random` with the seed
-    (:3161) and later calls `random.choice(hidden_targets_ordered)` (:1113).  It
-    holds while no other draw from the global `random` sits between the two;
-    checked against the S rows of batch 1 and 2 on seeds 5, 7, 10 and 11 (4 of 4,
-    both hidden targets drawn), not checked for other occluder counts, where a
-    batch passes the S row's own draw (`--sb-target`) instead."""
+    and later calls `random.choice(hidden_targets_ordered)`.  It holds while no
+    other draw from the global `random` sits between the two; checked against
+    the S rows of batch 1 and 2 on seeds 5, 7, 10 and 11 (4 of 4, both hidden
+    targets drawn) on the code of 6 Nov 2026.  A counted batch does not rest on
+    it: it passes the target our own arm named (`--sb-target`), and this draw
+    is the cross-check."""
     return random.Random(seed).choice(hidden)
 
 
 def load_sb_scene(seed: int, n_occluders: int = 2,
                   target: Optional[str] = None,
                   hide_from: str = 'fixed') -> SbScene:
-    """The scene `run boxels -Seed seed -Occluders n_occluders` builds.
+    """The scene `run boxels -Seed seed -Occluders n_occluders` builds, as it
+    stands at our driver's first image.
 
     hide_from (worker H, track/hide; Hani 2026-11-12: "it should only hide it
-    from the arm camera"): 'fixed' is the scene as always.  'arm' asks the
-    generator for the scene family that hides each hidden target from the arm
-    camera's start view (`run boxels --hide-from arm`); our fixed camera may
-    then see a target, so the goal object is drawn among the targets the
-    generator hid, not among the ones the fixed camera's oracle misses."""
-    import boxel_env
+    from the arm camera"): 'fixed' is the old family, hidden from our env's own
+    camera.  'arm' is the family our table runs with (`--hide-from arm`): each
+    hidden target is hidden from the arm camera's start view; the goal object
+    is then drawn among the targets the generator hid."""
+    from sensing import arm_eye
+    from world import boxel_env
+    from world import hide_from as hide_rule
+    from world.world_scenes import random_pairs_scene
     # Our scene code may draw from the global RNGs; TAMPURA's stream must not
     # depend on it, so both states are restored afterwards.
     rng_state = (random.getstate(), np.random.get_state())
+    start_joints = None
+    arm_pose = None
     try:
-        family = {} if hide_from == 'fixed' else {'hide_from': hide_from}
-        cfg = boxel_env.random_pairs_scene(n_occluders=n_occluders,
-                                           extra_distractors=0, seed=seed, **family)
+        cfg = random_pairs_scene(n_occluders=n_occluders, extra_distractors=0, seed=seed)
+        if hide_from != 'fixed':
+            # as test_full_pipeline sets it for --hide-from (no --eye-start-joints)
+            cfg.hide_from = hide_rule.check(hide_from)
+            cfg.hide_from_joints = None
         env = boxel_env.BoxelTestEnv(gui=False, scene_config=cfg)
         try:
+            camera = dict(
+                eye=tuple(float(v) for v in env.camera_position),
+                target=tuple(float(v) for v in env.camera_target),
+                up=tuple(float(v) for v in env.camera_up),
+                fov=float(env.fov), width=int(env.image_width),
+                height=int(env.image_height), near=float(env.near_plane),
+                far=float(env.far_plane))
+            if hide_from != 'fixed':
+                start_joints = [float(q) for q in hide_rule.start_joints(cfg)]
+                arm_eye.place_arm(env, start_joints)
+            for _ in range(SETTLE_STEPS):
+                env.step_simulation()
+            env.update_object_positions()
+            if hide_from != 'fixed':
+                view = arm_eye.use_start_view(env)
+                arm_pose = [[float(v) for v in row] for row in np.asarray(view['camera_pose'])]
             visible, poses = env.oracle_detect_objects()
             specs = {s.name: ('occluder', s) for s in cfg.occluders}
             specs.update({s.name: ('target', s) for s in cfg.targets})
@@ -116,13 +155,7 @@ def load_sb_scene(seed: int, n_occluders: int = 2,
                     visible=name in visible))
             all_targets = [s.name for s in cfg.targets]
             hidden = [t for t in all_targets if t not in visible]
-            camera = dict(
-                eye=tuple(float(v) for v in env.camera_position),
-                target=tuple(float(v) for v in env.camera_target),
-                up=tuple(float(v) for v in env.camera_up),
-                fov=float(env.fov), width=int(env.image_width),
-                height=int(env.image_height), near=float(env.near_plane),
-                far=float(env.far_plane))
+            redraws = int(getattr(env, 'hide_from_redraws', 0))
         finally:
             env.close()
     finally:
@@ -131,12 +164,12 @@ def load_sb_scene(seed: int, n_occluders: int = 2,
 
     notes: List[str] = []
     by_generator = all_targets[:int(cfg.n_hidden_targets)]
-    # the targets the goal object is drawn among: the fixed camera's hidden set,
-    # or for an arm-hidden scene the targets the generator hid
+    # the targets the goal object is drawn among when none is given: the env
+    # camera's hidden set, or for an arm-hidden scene the targets the generator hid
     pool = hidden if hide_from == 'fixed' else by_generator
     if hide_from != 'fixed':
         notes.append(f"scene hidden from the {hide_from} camera's start view; of its hidden "
-                     f"targets {by_generator} our fixed camera's oracle sees "
+                     f"targets {by_generator} the ray oracle from that view reaches "
                      f"{[t for t in by_generator if t not in hidden]}")
     if target is not None:
         if target not in all_targets:
@@ -144,7 +177,7 @@ def load_sb_scene(seed: int, n_occluders: int = 2,
                              f"({all_targets})")
         source = 'given'
         if target not in hidden:
-            notes.append(f"the given target {target} is visible in the oracle's first image")
+            notes.append(f"the given target {target} is visible to the ray oracle")
     elif len(pool) == 1:
         target, source = pool[0], 'only_hidden'
     elif pool:
@@ -157,4 +190,5 @@ def load_sb_scene(seed: int, n_occluders: int = 2,
     return SbScene(seed=seed, n_occluders=n_occluders, objects=objects,
                    hidden=hidden, target=target, target_source=source,
                    camera=camera, notes=notes, hide_from=hide_from,
-                   hidden_by_generator=by_generator)
+                   hidden_by_generator=by_generator, start_joints=start_joints,
+                   arm_camera_pose=arm_pose, redraws=redraws)

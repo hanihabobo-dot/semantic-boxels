@@ -11,8 +11,21 @@ own top-grasp generator (pb_utils.get_top_and_bottom_grasps, the one their
 for that box, in their JSON format.  No TAMPURA code changes: only the data of
 our objects.  `under=True` adds the hand rotated by pi about the approach axis
 to each pinch axis (four grasps instead of two).
+
+Two libraries (the config key `sb_grasps`):
+
+  top      those four grasps, all straight from above.  Every batch up to
+           2026-11-12 ran with it, and it is the default.
+  tilted   the four and each of them with the hand turned about its pinch axis
+           through the grasp point by TILTS_DEG (28 grasps).  Their own objects
+           carry 40 to 50 saved grasps, many tilted; with four from above a
+           block beside the target blocks them all
+           (tracks/reverse/grasp_seam/GRASP_SEAM.md).  Hani's pick for the
+           comparison on our table, 30 Nov 2026 (C2 set-up, D4 b: the 28 for
+           every box); the set-up `c2` of sb_env uses it.
 """
 import json
+import math
 import os
 from typing import Sequence
 
@@ -22,10 +35,13 @@ import tampura_environments.panda_utils.pb_utils as pbu
 from tampura_environments.panda_utils.panda_env_utils import TOOL_POSE
 
 GRASP_LENGTH = 0.01     # their "top" mode value (panda_env_utils.py:318)
+GRASP_LIBRARIES = ('top', 'tilted')
+TILTS_DEG = (-45, -30, -15, 15, 30, 45)
 
 
-def _tag(extents: Sequence[float]) -> str:
-    return 'box_' + '_'.join(f'{e:.5f}' for e in extents)
+def _tag(extents: Sequence[float], library: str = 'top') -> str:
+    tag = 'box_' + '_'.join(f'{e:.5f}' for e in extents)
+    return tag if library == 'top' else f'{tag}_{library}'
 
 
 def _obj_text(extents: Sequence[float]) -> str:
@@ -44,18 +60,34 @@ def _obj_text(extents: Sequence[float]) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def box_grasps(extents: Sequence[float]):
-    """TAMPURA's top grasps for an upright box, as (point, quaternion)."""
+def box_grasps(extents: Sequence[float], library: str = 'top'):
+    """The grasp library of an upright box, as (point, quaternion): TAMPURA's
+    top grasps, and for `tilted` each of them again with the hand turned about
+    its pinch axis.  A grasp is the object's pose in the tool's frame, so a turn
+    of the tool about its own y (the line between the fingers, measured in
+    tracks/reverse/scripts/probe_grasp_library.py) through the grasp point is a
+    rotation applied on the left."""
+    if library not in GRASP_LIBRARIES:
+        raise ValueError(f"grasp library {library!r} not in {GRASP_LIBRARIES}")
     half = np.asarray(extents, dtype=float) / 2.0
     aabb = pbu.AABB(lower=-half, upper=half)
-    return pbu.get_top_and_bottom_grasps(
+    tops = pbu.get_top_and_bottom_grasps(
         None, aabb, pbu.unit_pose(), tool_pose=TOOL_POSE,
         grasp_length=GRASP_LENGTH, under=True)
+    if library == 'top':
+        return tops
+    grasps = list(tops)
+    for top in tops:
+        for deg in TILTS_DEG:
+            about = pbu.Pose(euler=pbu.Euler(pitch=-math.radians(deg)))
+            grasps.append(pbu.multiply(about, top))
+    return grasps
 
 
-def write_box_model(cache_dir: str, extents: Sequence[float]) -> str:
-    """The model folder of a box of these full extents (idempotent)."""
-    folder = os.path.join(cache_dir, _tag(extents))
+def write_box_model(cache_dir: str, extents: Sequence[float], library: str = 'top') -> str:
+    """The model folder of a box of these full extents with this grasp library
+    (idempotent; each library has its own folder)."""
+    folder = os.path.join(cache_dir, _tag(extents, library))
     obj = os.path.join(folder, 'box.obj')
     gdir = os.path.join(folder, 'grasps')
     if os.path.isfile(obj) and os.path.isdir(gdir) and os.listdir(gdir):
@@ -63,7 +95,7 @@ def write_box_model(cache_dir: str, extents: Sequence[float]) -> str:
     os.makedirs(gdir, exist_ok=True)
     with open(obj, 'w', newline='\n') as f:
         f.write(_obj_text(extents))
-    for i, (point, quat) in enumerate(box_grasps(extents)):
+    for i, (point, quat) in enumerate(box_grasps(extents, library)):
         with open(os.path.join(gdir, f'grasp_{i:02d}.json'), 'w', newline='\n') as f:
             json.dump({'grasp': [[float(v) for v in point],
                                  [float(v) for v in quat]]}, f)

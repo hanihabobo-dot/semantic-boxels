@@ -30,7 +30,10 @@ Three camera modes (PLAN section 11, Q1; the config key `sb_camera`):
                the look conf.
 
 `fixed_camera` stays on the robot in every mode: the report's pictures are
-always taken through it.
+always taken through it.  It is our env's own camera as the env is built, the
+one our runs used until they took the arm camera (22 Nov 2026); since then it
+is a picture for the report only.  `hand_camera` stays on the robot in every
+mode too: the record reads their hand camera's pose at the start conf.
 """
 import numpy as np
 from scipy.spatial.transform import Rotation as R
@@ -115,6 +118,7 @@ class SbPandaRobot(PandaRobot):
             raise ValueError(f"camera_mode {camera_mode!r} not in {CAMERA_MODES}")
         super().__init__(robot_body, **kwargs)        # their hand Camera, their intrinsics
         hand = self.camera
+        self.hand_camera = hand                       # in every mode: the record reads its pose
         self.fixed_camera = FixedCamera(self, camera_pose, camera_matrix)
         self.camera_mode = camera_mode
         if camera_mode == 'fixed':
