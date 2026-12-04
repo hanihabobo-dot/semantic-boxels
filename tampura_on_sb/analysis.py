@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""The tables of a batch of both arms on the same seeds of `run boxels`: ours
-and the TAMPURA planner on our table (card C2).  Standard library only;
+"""The tables of a batch of the arms on the same seeds of `run boxels`: ours
+and the TAMPURA planner on our table (card C2), and, when the batch ran arm U,
+ours on the uniform grid beside them (the merged table, E2 of the paper's eval
+plan, after the meeting of 4 Dec 2026).  Standard library only;
 python3 -I -B analysis.py OUT [OUT ...]
 
 Reads OUT/results.jsonl (tampura_on_sb/batch.py), writes OUT/summary.txt and
@@ -31,15 +33,35 @@ attempt to count:
   the target differs between the arms; the target is not the replica draw's
   and did not come from our own driver; an object's position, our camera or
   our arm's start joints differ between our run's first record and the scene
-  the TAMPURA planner ran on; an object stands in front of its grid; its start
-  pose touches a body; the batch was stopped in one of the two episodes.
+  the TAMPURA planner ran on, or there is no such comparison although our run
+  went past its start and the planner's row has a scene record; an object
+  stands in front of its grid; its start pose touches a body; the batch was
+  stopped in one of the two episodes.
 Lists that must be empty and leave the pair in the counts: the two renders of
 our first image give an object different pixel counts (same positions and
 camera); our run found stream statistics of an earlier run (they were moved
 aside, it ran without them).  Listed only, an arm's own outcome or a known
 property: where the target came from, a replica draw that names another
-hidden target than our driver drew, a pair without a scene comparison (an
-arm that crashed before its first record; a crash is that arm's failure).
+hidden target than our driver drew, a pair without a scene comparison because
+an arm crashed before its first record (a crash is that arm's failure).
+
+Arm U (ours on the uniform grid), when present, gets its own part after the
+tables above, which stay as they are.  A seed's U episode is left out of the
+merged counts, and named, when it did not have the same task or no first
+attempt to count: its target is not the object arm S named on the seed (or,
+where S printed none, the one our driver's own draw gave arm T); the driver
+did not record the uniform grid for it; its command, less the uniform grid,
+or its code, extra arguments, library or scene family differ from arm S's;
+its first image saw another scene than S's; or the batch was stopped in it.
+Without T rows, an S episode the batch was stopped in leaves its seed out
+too.  A U episode that crashed or hit the cap before printing a target is
+its failure and counts; a target that cannot be compared otherwise is listed
+and counts.  The merged counts take the seeds whose S and T pair counts
+above (or, without T rows, whose S episode exists) and whose U episode
+counts: every method on the same seeds.  Each pair of methods gets its wins
+and losses and an exact McNemar test; the S-T pairs above get the test too.
+Its compactness lines give the boxels the first planner call saw and the
+facts of the last planner call (the driver records no other call's facts).
 """
 import json
 import math
@@ -65,6 +87,28 @@ def wilson(k, n):
 def fmt_ci(k, n):
     lo, hi = wilson(k, n)
     return '%d of %d = %.2f (Wilson 95 %%: %.2f to %.2f)' % (k, n, k / n if n else float('nan'), lo, hi)
+
+
+def mcnemar_exact(b, c):
+    """Two-sided exact McNemar p for b and c discordant pairs (binomial, p = 0.5); 1.0 without
+    any discordant pair."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(min(b, c) + 1)) / 2.0 ** n
+    return min(1.0, 2.0 * tail)
+
+
+def pair_line(name_a, name_b, ra, rb, seeds):
+    """Wins and losses of method a against method b on seeds (ra, rb: seed -> row), with the
+    exact McNemar p."""
+    ok = lambda r: bool(r and r.get('success'))
+    only_a = [s for s in seeds if ok(ra(s)) and not ok(rb(s))]
+    only_b = [s for s in seeds if ok(rb(s)) and not ok(ra(s))]
+    return ('%s against %s: both %d, only %s %d %s, only %s %d %s, neither %d; exact McNemar p = %.4g'
+            % (name_a, name_b, sum(ok(ra(s)) and ok(rb(s)) for s in seeds), name_a, len(only_a), only_a,
+               name_b, len(only_b), only_b, sum(not ok(ra(s)) and not ok(rb(s)) for s in seeds),
+               mcnemar_exact(len(only_a), len(only_b))))
 
 
 def load(paths):
@@ -228,7 +272,7 @@ def summarize(final, extra):
         out.append('ROWS BEYOND THE FIRST of an (arm, seed), not used: %s' % sorted(extra))
     lone = [s for s in seeds if s not in both]
     if lone:
-        out.append('SEEDS WITH ONE ARM ONLY (not in the pairs): %s' % lone)
+        out.append('SEEDS WITHOUT BOTH AN S AND A T ROW (not in the S-T pairs): %s' % lone)
 
     # ----- what must be empty before the batch counts -------------------------
     out.append('')
@@ -243,6 +287,11 @@ def summarize(final, extra):
              if sc(s).get('hidden_by_generator') is not None
              and sorted(sc(s).get('hidden_by_oracle') or []) != sorted(sc(s)['hidden_by_generator'])]
     no_scene = [s for s in seeds if T(s) and not sc(s)]
+    # our run went past its start (it has a result or a dispatched step; its ledger opens before the
+    # world is built, so an empty one says nothing) and the TAMPURA planner's row has a scene record,
+    # yet there is no comparison: the two tasks cannot be shown to be the same
+    went_on = lambda r: bool(r) and (r.get('status') in ('success', 'failure') or bool(r.get('steps_by_action')))
+    no_compare = [s for s in both if gaps_of[s] is None and sc(s) and went_on(S(s))]
     out.append('  listed: the TAMPURA planner\'s target is not from our run\'s `Target:` line, because '
                'our run printed none (seed, source): %s' % not_s)
     out.append('  listed: the replica draw names another hidden target than our own driver drew; the '
@@ -250,8 +299,9 @@ def summarize(final, extra):
                % [m for m in mismatch if m[3] in OWN_DRAW])
     out.append('  listed: the targets the ray check calls hidden are not the ones the generator hid '
                '(seed, by ray, by generator): %s' % pools)
-    out.append('  listed: no scene comparison, our run has no first eye record of its initial '
-               'observation or its row no scene record (seed): %s' % [s for s in both if gaps_of[s] is None])
+    out.append('  listed: no scene comparison, our run ended before its first eye record or the TAMPURA '
+               'planner\'s row has no scene record (an arm\'s own crash) (seed): %s'
+               % [s for s in both if gaps_of[s] is None and s not in no_compare])
     out.append('  listed: TAMPURA planner rows without a scene record (seed): %s' % no_scene)
     # (short name, the line's text, its entries with the seed first, whether an entry voids the pair)
     checks = [
@@ -276,6 +326,9 @@ def summarize(final, extra):
          '(seed, mm)', [(s, gap(s, 2)) for s in both if (gap(s, 2) or 0) > SCENE_TOL_MM], True),
         ('start joints', 'our arm\'s joints at its first image are not the TAMPURA planner\'s start '
          'joints (seed, rad)', [(s, gap(s, 3)) for s in both if (gap(s, 3) or 0) > JOINT_TOL_RAD], True),
+        ('no scene comparison', 'no scene comparison although our run went past its start (it has a '
+         'result or a dispatched step) and the TAMPURA planner\'s row has a scene record: its first eye record '
+         'is missing or not of the initial observation (seed)', [(s,) for s in no_compare], True),
         ('pixels', 'an object\'s pixels in our first image: the glue\'s render differs from our run\'s '
          'own (seed, object, glue, ours)', [(s, n, a, b) for s in both for n, a, b in gap(s, 1) or []], False),
         ('statistics', 'our run found stream statistics of an earlier run in its snapshot (moved aside '
@@ -323,6 +376,7 @@ def summarize(final, extra):
     out.append('  PAIRS: both %d, only ours %d %s, only the TAMPURA planner %d %s, neither %d'
                % (sum(ok(S(s)) and ok(T(s)) for s in pairs), len(won), won, len(lost), lost,
                   sum(not ok(S(s)) and not ok(T(s)) for s in pairs)))
+    out.append('  exact McNemar p (ours against the TAMPURA planner) = %.4g' % mcnemar_exact(len(won), len(lost)))
 
     # ----- partial success -----------------------------------------------------
     out.append('')
@@ -429,6 +483,227 @@ def summarize(final, extra):
     if len(known) < len(pairs):
         out.append('  pairs without a scene record, not in the three lines above: %s'
                    % [s for s in pairs if s not in known])
+    if any(arm == 'U' for (arm, _) in final):
+        out.extend(summarize_uniform(final, order, pairs))
+    return out
+
+
+UNIFORM = 'ours, uniform grid'
+U_GRID = ' --baseline uniform'      # what arm U adds to arm S's command (batch.ARM_FLAGS)
+STOPPED_EARLY = ('crashed', 'cap')   # outcomes that can end a run before its draw: that arm's failure
+
+
+def first_view_gaps(a, b):
+    """Two of our runs' first eye records (batch.first_view) against each other: objects whose
+    position differs by more than SCENE_TOL_MM on an axis, as (name, largest gap in mm, or None
+    when only one record has the object), the camera gap in mm and the largest joint gap in rad
+    (each None when not recorded).  None when either record is missing or not of the initial
+    observation."""
+    def initial(v):
+        return bool(v and v.get('objects') and str(v.get('tag') or '').startswith(INITIAL_TAG))
+    if not (initial(a) and initial(b)):
+        return None
+    positions = []
+    for name in sorted(set(a['objects']) | set(b['objects'])):
+        p, q = (a['objects'].get(name) or {}).get('pos'), (b['objects'].get(name) or {}).get('pos')
+        if p is None or q is None:
+            positions.append((name, None))
+            continue
+        gap = max(abs(x - y) for x, y in zip(p, q)) * 1000.0
+        if gap > SCENE_TOL_MM:
+            positions.append((name, round(gap, 2)))
+    ca, cb = a.get('camera_position'), b.get('camera_position')
+    camera = round(max(abs(x - y) for x, y in zip(ca, cb)) * 1000.0, 2) if ca and cb else None
+    qa, qb = a.get('q'), b.get('q')
+    joints = round(max(abs(x - y) for x, y in zip(qa, qb)), 5) if qa and qb and len(qa) == len(qb) else None
+    return positions, camera, joints
+
+
+def command_gap(s_row, u_row):
+    """What differs between arm U's run and arm S's beyond the uniform grid: U's command less
+    `--baseline uniform` against S's (the driver's path read as one name), and the code, the extra
+    arguments, the library and the scene family their rows record (the two rows may come from two
+    batches).  None when nothing differs, or when a row has no command (an interrupted row)."""
+    if not (s_row and u_row and s_row.get('cmd') and u_row.get('cmd')):
+        return None
+    norm = lambda cmd: ['<driver>' if x.endswith('test_full_pipeline.py') else x for x in cmd.split()]
+    gaps = []
+    if U_GRID not in u_row['cmd']:
+        gaps.append('its command has no uniform grid')
+    elif norm(u_row['cmd'].replace(U_GRID, '', 1)) != norm(s_row['cmd']):
+        gaps.append('command')
+    gaps += [k for k in ('code', 'sb_extra_args', 'pddlstream_lib', 'occluders') if u_row.get(k) != s_row.get(k)]
+    return gaps or None
+
+
+def summarize_uniform(final, order, st_pairs):
+    """Arm U's part (see the module's text): its checks, then every method on the same seeds."""
+    out = []
+    S = lambda s: final.get(('S', s))
+    U = lambda s: final.get(('U', s))
+    T = lambda s: final.get(('T', s))
+    ok = lambda r: bool(r and r.get('success'))
+    has_t = any(arm == 'T' for (arm, _) in final)
+    u_seeds = [s for s in order if U(s)]
+    # the object U's draw must equal: arm S's; where S printed none, the one our driver's own draw
+    # gave arm T (its set-up-only pass)
+    ref_of = {}
+    for s in u_seeds:
+        if S(s) and S(s).get('target'):
+            ref_of[s] = (S(s)['target'], 'arm S')
+        elif T(s) and T(s).get('target') and T(s).get('target_source') in OWN_DRAW:
+            ref_of[s] = (T(s)['target'], 'arm T, %s' % T(s)['target_source'])
+        else:
+            ref_of[s] = (None, None)
+    u_target = lambda s: U(s).get('target')
+    before_draw = lambda s: u_target(s) is None and U(s).get('status') in STOPPED_EARLY
+    views = {s: first_view_gaps((S(s) or {}).get('first_view'), U(s).get('first_view')) for s in u_seeds}
+    commands = {s: command_gap(S(s), U(s)) for s in u_seeds}
+    out.append('')
+    out.append('=' * 78)
+    out.append('OURS ON THE UNIFORM GRID (arm U) beside ours and the TAMPURA planner')
+    out.append('=' * 78)
+    out.append('  CHECKS of arm U')
+    voiding = [
+        ('target', 'its target is not the object arm S named, or, where S printed none, the one our '
+         'driver\'s own draw gave arm T (seed, U, that object, whose)',
+         [(s, u_target(s)) + ref_of[s] for s in u_seeds
+          if (u_target(s) and ref_of[s][0] and u_target(s) != ref_of[s][0])
+          or U(s).get('target_matches_S') is False]),
+        ('grid', 'the driver did not record the uniform grid for it (seed, baseline recorded)',
+         [(s, U(s).get('baseline')) for s in u_seeds
+          if U(s).get('status') in ('success', 'failure') and U(s).get('baseline') != 'uniform']),
+        ('command', 'it did not run arm S\'s command plus the uniform grid on the same code, extra '
+         'arguments, library and scene family (seed, what differs)',
+         [(s, commands[s]) for s in u_seeds if commands[s]]),
+        ('scene', 'its first image saw another scene than arm S\'s: an object\'s position, the camera or '
+         'the start joints (seed, objects with mm, camera mm, joints rad)',
+         [(s,) + views[s] for s in u_seeds if views[s] and (views[s][0] or (views[s][1] or 0) > SCENE_TOL_MM
+                                                         or (views[s][2] or 0) > JOINT_TOL_RAD)]),
+        ('interrupted', 'a first attempt the batch was stopped in, never run again; whether it counts '
+         'is Hani\'s call (seed, what it had written itself)',
+         [(s, U(s).get('own_record')) for s in u_seeds if U(s).get('status') == 'interrupted']),
+    ]
+    if not has_t:       # with T rows an interrupted S already voids its S-T pair, and so the seed
+        voiding.append(
+            ('S interrupted', 'arm S\'s first attempt on the seed was stopped by the batch, never run again; '
+             'whether it counts is Hani\'s call (seed, what it had written itself)',
+             [(s, S(s).get('own_record')) for s in order if S(s) and S(s).get('status') == 'interrupted']))
+    listed = [
+        ('target unknown', 'its target could not be compared: it printed none although it ran to an end of '
+         'its own, or neither arm S nor our driver\'s draw for arm T named one (seed, U, S, T)',
+         [(s, u_target(s), (S(s) or {}).get('target'), (T(s) or {}).get('target')) for s in u_seeds
+          if U(s).get('status') != 'interrupted' and not before_draw(s)
+          and (u_target(s) is None or ref_of[s][0] is None)]),
+        ('no scene comparison', 'no comparison of its first image with arm S\'s although both ran to a '
+         'result (seed)',
+         [(s,) for s in u_seeds if views[s] is None and U(s).get('status') in ('success', 'failure')
+          and (S(s) or {}).get('status') in ('success', 'failure')]),
+        ('statistics', 'it found stream statistics of an earlier run in its snapshot (moved aside before '
+         'it started) (seed)',
+         [(s,) for s in u_seeds if (U(s).get('harvest') or {}).get('statistics_found_before')]),
+        ('S grid', 'arm S\'s own record names a grid other than ours (seed, baseline recorded)',
+         [(s, S(s).get('baseline')) for s in u_seeds if S(s) and S(s).get('baseline') not in (None, 'semantic')]),
+    ]
+    out.append('  each list below must be empty; an entry leaves the seed out of the merged counts:')
+    for _, text, entries in voiding:
+        out.append('  %s: %s' % (text, entries))
+    out.append('  each list below must be empty; the seed still counts:')
+    for _, text, entries in listed:
+        out.append('  %s: %s' % (text, [e[0] if len(e) == 1 else e for e in entries]))
+    out.append('  listed only, its own outcome: it ended before printing a target (a crash or the cap), '
+               'which is its failure (seed, outcome): %s'
+               % [(s, U(s)['status']) for s in u_seeds if before_draw(s)])
+    u_void = sorted({e[0] for _, _, entries in voiding for e in entries})
+    dirty = [name for name, _, entries in voiding + listed if entries]
+    out.append('  CHECKS of arm U: clean' if not dirty else
+               '  CHECKS of arm U NOT CLEAN, not empty: %s' % ', '.join(dirty))
+    base = st_pairs if has_t else [s for s in order if S(s)]
+    same = [s for s in base if U(s) and s not in u_void]
+    left = [s for s in base if s not in same]
+    methods = [(OURS, S), (UNIFORM, U)] + ([(THEIRS, T)] if has_t else [])
+    out.append('')
+    out.append('  SUCCESS, every method on the same %d seeds (%s): %s'
+               % (len(same), 'the S-T pairs above whose U episode counts' if has_t
+                  else 'the seeds with an S episode whose U episode counts', same))
+    if left:
+        out.append('  left out of the merged counts (no U row, or left out above): %s' % left)
+    for name, row in methods:
+        out.append('    %-20s %s' % (name + ':', fmt_ci(sum(ok(row(s)) for s in same), len(same))))
+    for i in range(len(methods)):
+        for j in range(i + 1, len(methods)):
+            out.append('    ' + pair_line(methods[i][0], methods[j][0], methods[i][1], methods[j][1], same))
+    out.append('  partial success (goal reached with a drop or a collision), of the successes:')
+    for name, row in methods[:2]:
+        wins = [row(s) for s in same if ok(row(s))]
+        out.append('    %-20s clean %d, partial %d, not known %d'
+                   % (name + ':', sum(r.get('clean_success') is True for r in wins),
+                      sum(r.get('partial_success') is True for r in wins),
+                      sum(r.get('partial_success') is None and r.get('clean_success') is not True
+                          for r in wins)))
+    if has_t:
+        out.append('    %-20s not recorded (its carry is kinematic)' % (THEIRS + ':'))
+    out.append('  per episode, median (min to max); a look is one action on both sides:')
+    for name, row in methods[:2]:
+        rows = [row(s) for s in same]
+        out.append('    %-20s wall s %s | planning s %s | plan calls %s | moves %s, picks %s, places %s, '
+                   'looks %s | load at the start %s | at the cap: %s'
+                   % (name + ':', span([r.get('wall_s') for r in rows]),
+                      span([r.get('planning_s') for r in rows]), span([r.get('plan_count') for r in rows]),
+                      span([ours_steps(r, 'move') for r in rows]), span([ours_steps(r, 'pick') for r in rows]),
+                      span([ours_steps(r, 'place') for r in rows]), span([r.get('looks') for r in rows]),
+                      span([load1(r) for r in rows], 2), [r['seed'] for r in rows if r['status'] == 'cap']))
+    if has_t:
+        rows = [T(s) for s in same]
+        kinds = [Counter(action_kind(x) for x in r['actions'] if action_kind(x) != 'no-op')
+                 for r in rows if r.get('actions') is not None]
+        out.append('    %-20s wall s %s | planning s %s | steps executed %s | picks %s, places %s, '
+                   'looks %s | load at the start %s | at the cap: %s'
+                   % (THEIRS + ':', span([r.get('wall_s') for r in rows]),
+                      span([r.get('planning_s') for r in rows]),
+                      span([r.get('n_actions_executed') for r in rows]),
+                      span([k.get('pick', 0) for k in kinds]), span([k.get('place', 0) for k in kinds]),
+                      span([k.get('look', 0) for k in kinds]), span([load1(r) for r in rows], 2),
+                      [r['seed'] for r in rows if r['status'] == 'cap']))
+    bx = lambda r, part: (((r or {}).get('boxels') or {}).get(part) or {})
+    out.append('  boxels the first planner call saw (taken right before it), median (min to max) (E4):')
+    for name, row in methods[:2]:
+        rows = [row(s) for s in same]
+        out.append('    %-20s object %s, shadow %s, free space %s; smallest free-space cell %s m'
+                   % (name + ':', span([bx(r, 'first_call').get('object') for r in rows]),
+                      span([bx(r, 'first_call').get('shadow') for r in rows]),
+                      span([bx(r, 'first_call').get('free_space') for r in rows]),
+                      span([((r or {}).get('boxels') or {}).get('effective_min_boxel_size') for r in rows], 3)))
+    out.append('  boxels at the episode\'s end (they depend on how far it got): %s'
+               % '; '.join('%s object %s, shadow %s, free space %s'
+                           % (name, span([bx(row(s), 'at_end').get('object') for s in same]),
+                              span([bx(row(s), 'at_end').get('shadow') for s in same]),
+                              span([bx(row(s), 'at_end').get('free_space') for s in same]))
+                           for name, row in methods[:2]))
+    out.append('  facts in the state of the last planner call, median (min to max) (the driver records only '
+               'the last call\'s facts; on a run with one plan call they are the first call\'s):')
+    facts = lambda r: ((r or {}).get('boxels') or {}).get('facts_last_call')
+    for name, row in methods[:2]:
+        rows = [row(s) for s in same if row(s) and row(s).get('boxels')]
+        one = [r for r in rows if r.get('plan_count') == 1]
+        by = [((r.get('boxels') or {}).get('facts_last_call_by_predicate') or {}) for r in rows]
+        preds = sorted({p for b in by for p in b})
+        out.append('    %-20s all %s | the %d runs with one plan call %s | by predicate (median over the '
+                   'runs, absent = 0): %s'
+                   % (name + ':', span([facts(r) for r in rows]), len(one), span([facts(r) for r in one]),
+                      ', '.join('%s %s' % (p, med([b.get(p, 0) for b in by], 1)) for p in preds) or 'none'))
+    out.append('  how each failure of arm U ends:')
+    for s in same:
+        if not ok(U(s)):
+            out.append('    s%d: %s' % (s, ending_ours(U(s))))
+    out.append('  per seed (all U rows): seed | target U / S | U outcome, wall s | ours | %s'
+               % ('TAMPURA planner' if has_t else '-'))
+    for s in u_seeds:
+        u, sr, tr = U(s), S(s), T(s)
+        out.append('    s%-6d %s / %s | %-8s %7s | %-8s | %-8s%s'
+                   % (s, u.get('target'), (sr or {}).get('target'), u['status'], u.get('wall_s'),
+                      sr['status'] if sr else '-', tr['status'] if tr else '-',
+                      '' if s in same else '  LEFT OUT'))
     return out
 
 

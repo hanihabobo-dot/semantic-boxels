@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Both arms on the same seeds of `run boxels`, on the laptop, under the
-pipeline lock: ours and the TAMPURA planner on our table (card C2; the rules
-are tracks/paper_jobs/C2_DECLARATION.md, sections 5 and 6).  Run it inside WSL
+"""The arms on the same seeds of `run boxels`, under the pipeline lock (or,
+in a cluster job, without it): ours, ours on the uniform grid, and the TAMPURA
+planner on our table (card C2, and since the meeting of 4 Dec 2026 the merged
+table of the paper's eval plan, E2; the rules are
+tracks/paper_jobs/C2_DECLARATION.md, sections 5 and 6).  Run it inside WSL
 with any python3 (standard library only):
 
   python3 tampura_on_sb/batch.py --out /root/c2glue_runs/dev1 --seeds 3,197 \
       --sb-snapshot /root/c2glue_snap/<commit> --glue /root/c2glue_snap/<commit>
 
 Per seed, one after another (the machine is shared, the lock is exclusive),
-both arms before the next seed starts:
+every arm of --arms (default S,T; the merged table: S,U,T) before the next
+seed starts:
   S  our arm, the command `run boxels -Seed N -Headless` prints, with the
      snapshot's path: test_full_pipeline.py --no-gui --scene random-pairs
      --seed N --goal holding --n-occluders 2 --look boxel --eye arm
@@ -28,6 +31,17 @@ both arms before the next seed starts:
      starts without that file, so no episode plans with the measured times of
      the ones before it (the project's bug TB-24).  A statistics folder found
      in the snapshot before an episode is moved aside and the row says so.
+  U  our arm on the uniform free-space grid: arm S's command, environment,
+     snapshot and handling, with `--baseline uniform` added (the driver's
+     uniform-grid baseline: object and shadow boxels and the planner as in S,
+     free space a fixed lattice).  It runs after S on the seed and draws its
+     own target with the same driver; its row says whether that is the object
+     S named (`target_matches_S`), and the tables void the seed's U pairs when
+     it is not.
+  --sb-extra-args (a string, split on spaces) is added to the commands of S
+  and U alike, after the table flags (for example the pick fix the final
+  evals run with), and written into every row.  The grid flags are refused
+  there (they would change S too).
   T  the TAMPURA planner on our scene: tampura_on_sb/run_planner.py in arm T's
      venv with find_dice.yml unchanged, --task find_dice_sb, --sb-setup c2
      (Hani's picks, sb_env.SETUPS), --sb-target the object S drew.
@@ -93,9 +107,11 @@ or where PDDLSTREAM_PATH points.  A snapshot has no such sibling, so the batch
 names the library itself (--pddlstream-lib, else PDDLSTREAM_PATH, else the
 snapshot's sibling), hands it to our arm as PDDLSTREAM_PATH and writes it into
 every row.  Before the first episode the batch checks that the interpreters,
-the drivers, the config and that library are in place and refuses to start
-otherwise: a missing piece would end every episode as a crash, and a crash is
-a counted failure of its arm.
+the drivers, the config and that library are in place, and, when it adds to
+`run boxels`'s command (arm U, --sb-extra-args), that the snapshot's own
+argument parser takes our arms' commands; it refuses to start otherwise: a
+missing piece or an unknown argument would end every episode as a crash, and
+a crash is a counted failure of its arm.
 
 Environment overrides (the cluster snapshot has other places): SB_PIPELINE_LOCK,
 TAMPURA_WORK, SB_ARM_O_PYTHON, PDDLSTREAM_PATH.
@@ -142,6 +158,18 @@ TARGET_RE = re.compile(r'^\s*Target: (\w+)', re.M)
 # from the arm camera's start view).
 SB_TABLE_FLAGS = ['--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on',
                   '--hide-from', 'arm']
+# Our pipeline's two arms and what each adds to the command: S as `run boxels` runs it, U on the
+# driver's uniform free-space grid.
+ARM_FLAGS = {'S': [], 'U': ['--baseline', 'uniform']}
+OUR_ARMS = tuple(ARM_FLAGS)
+ARMS = OUR_ARMS + ('T',)        # the run order on a seed: S names the target, U and T come after
+# The driver's grid choices (pipeline_args.py): in --sb-extra-args they would set arm S's grid as
+# well as U's, so they are refused there.
+GRID_FLAGS = ('--baseline', '--uniform-cell-size', '--min-boxel-size')
+# Parses an argument list with the snapshot's own parser, the driver's first step
+# (pipeline_args.parse_pipeline_args): exit 0 when the driver takes it, else argparse's exit 2.
+PARSE_CHECK = ('import sys; sys.path.insert(0, sys.argv[1]); import pipeline_args; '
+               'pipeline_args.parse_pipeline_args(sys.argv[2:])')
 # What the pipeline writes relative to its working directory (the checkout
 # it runs in; all four are gitignored there), moved into the run directory.
 SB_OUTPUTS = ('logs', 'temp', 'boxel_data.json', 'statistics')
@@ -259,7 +287,13 @@ def release_lock(fd):
 def common_fields(a):
     """What every row carries: where it ran, on which code, which scene family."""
     return {'host': socket.gethostname(), 'slurm_job_id': os.environ.get('SLURM_JOB_ID'),
-            'occluders': a.occluders, 'code': a.code, 'nice': 10, 'pddlstream_lib': pddlstream_lib(a)}
+            'occluders': a.occluders, 'code': a.code, 'nice': 10, 'pddlstream_lib': pddlstream_lib(a),
+            'sb_extra_args': sb_extra_args(a)}
+
+
+def sb_extra_args(a):
+    """What --sb-extra-args adds to the commands of arms S and U, as a list (empty without it)."""
+    return str(getattr(a, 'sb_extra_args', None) or '').split()
 
 
 def pddlstream_lib(a):
@@ -275,28 +309,57 @@ def pddlstream_lib(a):
 
 
 def preflight(a, arms):
-    """What has to be in place before the first episode, as a list of what is missing (empty:
-    go).  Without it a missing interpreter or library ends every episode as a crash, and a
-    crash is a counted failure of its arm."""
+    """What has to be in place before the first episode, as a list of what is missing or refused
+    (empty: go).  Without it a missing interpreter or library, or an argument our driver does not
+    know (driver_refuses), ends every episode as a crash, and a crash is a counted failure of its
+    arm."""
     missing = []
 
     def need(path, what):
         if not path or not os.path.exists(path):
             missing.append('%s: %s' % (what, path))
 
-    if 'S' in arms and not a.sb_snapshot:
-        missing.append('--sb-snapshot (arm S runs in it)')
-    if a.sb_snapshot:           # arm S, and the set-up-only pass that names a target for arm T
+    for arm in OUR_ARMS:
+        if arm in arms and not a.sb_snapshot:
+            missing.append('--sb-snapshot (arm %s runs in it)' % arm)
+    if a.sb_snapshot:           # arms S and U, and the set-up-only pass that names a target for arm T
         need(PY_O, "our arm's interpreter (SB_ARM_O_PYTHON)")
         need(os.path.join(a.sb_snapshot, 'test_full_pipeline.py'), "our pipeline's driver")
         lib = pddlstream_lib(a)
         need(lib and os.path.join(lib, 'pddlstream', 'algorithms', 'meta.py'),
              'PDDLStream (--pddlstream-lib, PDDLSTREAM_PATH or the snapshot\'s sibling pddlstream_lib)')
+        if os.path.exists(PY_O) and os.path.isfile(os.path.join(a.sb_snapshot, 'test_full_pipeline.py')):
+            missing.extend(driver_refuses(a, arms))
     if 'T' in arms:
         need(PY_T, "the TAMPURA planner's interpreter (TAMPURA_WORK)")
         need(CONFIG, 'find_dice.yml')
         need(os.path.join(a.glue, 'tampura_on_sb', 'run_planner.py'), "the glue's driver (--glue)")
     return missing
+
+
+def driver_refuses(a, arms):
+    """Our arms' commands that the snapshot's own argument parser refuses, as a list of what is
+    wrong (empty: it takes them all).  An argument the driver does not know ends every episode of
+    that arm in argparse, before its timing summary, and each such episode is a counted crash, so
+    the batch does not start.  Asked only when the batch adds to `run boxels`'s command (arm U's
+    grid, --sb-extra-args); S's command also serves the set-up-only pass that names arm T's
+    target."""
+    ours = [arm for arm in OUR_ARMS if arm in arms or (arm == 'S' and 'T' in arms)]
+    if not (sb_extra_args(a) or 'U' in ours):
+        return []
+    seed = (parse_seeds(getattr(a, 'seeds', None) or '0') or [0])[0]
+    driver = os.path.join(a.sb_snapshot, 'test_full_pipeline.py')
+    refused = []
+    for arm in ours:
+        cmd, env = sb_command(a, seed, arm)
+        argv = cmd[cmd.index(driver) + 1:]
+        out = subprocess.run([PY_O, '-I', '-B', '-c', PARSE_CHECK, a.sb_snapshot] + argv, env=env,
+                             capture_output=True, text=True, timeout=120)
+        if out.returncode != 0:
+            tail = (out.stderr or out.stdout or '').strip().splitlines()
+            refused.append("arm %s: the snapshot's driver refuses its arguments (%s): %s"
+                           % (arm, ' '.join(argv), tail[-1] if tail else 'exit code %d' % out.returncode))
+    return refused
 
 
 def watch(proc, console, cap, stop_at, em):
@@ -381,9 +444,10 @@ def run_under_lock(a, cmd, cwd, env, console, cap, stop_at=None, pre=None, post=
     return rc, wall, killed_rc == -1, waited, load
 
 
-def sb_command(a, seed):
+def sb_command(a, seed, arm='S'):
     """Our arm's command: what `run boxels -Seed N -Headless` prints, with the
-    snapshot's path (and arm O's interpreter), at nice 10."""
+    snapshot's path (and arm O's interpreter), at nice 10; arm U adds the uniform
+    grid (ARM_FLAGS); both get --sb-extra-args at the end."""
     env = os.environ.copy()
     env['PYTHONHASHSEED'] = '0'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
@@ -395,7 +459,7 @@ def sb_command(a, seed):
         raise SystemExit('--sb-snapshot is needed for arm S and for deriving a target')
     cmd = NICE + [PY_O, os.path.join(a.sb_snapshot, 'test_full_pipeline.py'), '--no-gui',
                   '--scene', 'random-pairs', '--seed', str(seed), '--goal', 'holding',
-                  '--n-occluders', str(a.occluders)] + SB_TABLE_FLAGS
+                  '--n-occluders', str(a.occluders)] + SB_TABLE_FLAGS + ARM_FLAGS[arm] + sb_extra_args(a)
     return cmd, env
 
 
@@ -440,15 +504,15 @@ def harvest_sb(root, dest, before):
     return moved, unexpected
 
 
-def run_sb(a, seed, d, cap, stop_at=None, mem=None, label=''):
-    """Arm S's command in the snapshot (cwd = the checkout), under the lock;
+def run_sb(a, seed, d, cap, stop_at=None, mem=None, label='', arm='S'):
+    """Arm S's (or U's) command in the snapshot (cwd = the checkout), under the lock;
     its outputs are moved into run directory d before the lock is released.
     Returns (cmd, rc, wall_s, timed_out, waited_s, loadavg, harvest) with
     harvest = {'moved': [...], 'unexpected': [...], 'statistics_found_before': bool}; mem and
     label as in run_under_lock.  The process starts without PDDLStream's statistics folder: one
     that is in the snapshot when the lock is taken (left by a run outside this harness) is moved
     into d as statistics_found_before, and the harvest says so."""
-    cmd, env = sb_command(a, seed)
+    cmd, env = sb_command(a, seed, arm)
     st = {}
 
     def pre():
@@ -493,7 +557,7 @@ def own_record(arm, d):
     timing summary, or the TAMPURA planner's episode record.  None without one (the usual case:
     the process was ended mid-run)."""
     try:
-        if arm == 'S':
+        if arm in OUR_ARMS:
             runs = sorted(glob.glob(os.path.join(d, 'logs', 'run_*')))
             path = os.path.join(runs[-1], 'timing_summary.json') if runs else None
             if not path or not os.path.isfile(path):
@@ -515,12 +579,12 @@ def own_record(arm, d):
 def interrupted_row(a, arm, seed, d, why, target=None, target_source=None):
     """The row of a first attempt that was started in run directory d and has no result, because
     the batch was stopped while it ran (why says how that is known).  It is never run again; the
-    tables take its pair out of the counts and list it.  Our arm's row names the target its
-    console printed, so the TAMPURA planner's episode of the seed can still take it."""
+    tables take its pair out of the counts and list it.  Our arms' rows name the target their
+    console printed, so the TAMPURA planner's episode of the seed can still take arm S's."""
     row = {'arm': arm, 'seed': seed, 'attempt': 0, 'run_dir': d, 'rc': None, 'wall_s': None,
            'timed_out': False, 'cap_s': a.cap, 'status': INTERRUPTED, 'success': False,
            'interrupted': why, 'own_record': own_record(arm, d), 'target': target}
-    if arm == 'S':
+    if arm in OUR_ARMS:
         try:
             with open(os.path.join(d, 'console.log'), errors='replace') as f:
                 m = TARGET_RE.search(f.read())
@@ -600,15 +664,17 @@ def ledger_steps(run_dir):
     return counts
 
 
-def episode_s(a, seed, stamp):
-    """Our arm: `run boxels -Seed N -Headless` with the snapshot's path."""
-    d = run_dir_of(a, seed, stamp, 'S')
+def episode_s(a, seed, stamp, arm='S', s_target=None):
+    """Our arm: `run boxels -Seed N -Headless` with the snapshot's path (arm U: on the uniform
+    grid).  For arm U, s_target is the object arm S named on the seed (None if no S row named
+    one); the row says whether U drew the same (`target_matches_S`)."""
+    d = run_dir_of(a, seed, stamp, arm)
     os.makedirs(d, exist_ok=True)
     # cwd is the snapshot, as under the launcher; logs/ etc. are moved into d afterwards.
     mem = {}
     cmd, rc, wall, timed_out, waited, load, harvest = run_sb(
-        a, seed, d, a.cap, mem=mem, label='seed %d arm S' % seed)
-    row = {'arm': 'S', 'seed': seed, 'attempt': 0, 'run_dir': d, 'rc': rc,
+        a, seed, d, a.cap, mem=mem, label='seed %d arm %s' % (seed, arm), arm=arm)
+    row = {'arm': arm, 'seed': seed, 'attempt': 0, 'run_dir': d, 'rc': rc,
            'wall_s': round(wall, 3), 'lock_wait_s': round(waited, 1), 'timed_out': timed_out,
            'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders},
            'harvest': harvest}
@@ -621,16 +687,40 @@ def episode_s(a, seed, stamp):
                 text += f.read()
     m = TARGET_RE.search(text)
     row['target'] = m.group(1) if m else None
+    if arm == 'U':
+        row['target_S'] = s_target
+        row['target_matches_S'] = (None if s_target is None or row['target'] is None
+                                   else row['target'] == s_target)
     ts = os.path.join(run_dir, 'timing_summary.json') if run_dir else None
-    summary_written = bool(ts and os.path.isfile(ts))
+    s = None
+    if ts and os.path.isfile(ts):
+        try:
+            with open(ts) as f:
+                s = json.load(f)
+        except ValueError:      # cut off by a process that died while writing it: not written
+            row['summary_unreadable'] = True
+    summary_written = s is not None
     if summary_written:
-        with open(ts) as f:
-            s = json.load(f)
         row['success'] = bool(s.get('success'))
         row['exit_reason'] = s.get('exit_reason')
         row['plan_count'] = s.get('plan_count')
         row['planning_s'] = s.get('total_planning_time_s')
         row['status'] = 'success' if row['success'] else 'failure'
+        rc_cfg = s.get('run_config') or {}
+        first = (s.get('boxel_counts_per_replan') or [None])[0] or {}
+        row['boxels'] = {
+            # the partition the first planner call saw (taken right before it, after the reboxelize)
+            'first_call': {'object': first.get('n_object_boxels'), 'shadow': first.get('n_shadow_boxels'),
+                           'free_space': first.get('n_free_space_boxels')},
+            # the registry when the summary was written: it depends on how far the episode got
+            'at_end': {'object': s.get('n_object_boxels'), 'shadow': s.get('n_shadow_boxels'),
+                       'free_space': s.get('n_free_space_boxels')},
+            # the driver records the facts of its last planner call only (the first call's on a run
+            # with one plan call)
+            'facts_last_call': s.get('n_init_state_facts'),
+            'facts_last_call_by_predicate': s.get('n_facts_by_predicate'),
+            'effective_min_boxel_size': rc_cfg.get('effective_min_boxel_size')}
+        row['baseline'] = rc_cfg.get('baseline')     # the driver's own record of the grid it ran
         sys.path.insert(0, os.path.join(a.sb_snapshot, 'tools'))
         try:
             import episode_metrics
@@ -708,8 +798,11 @@ def episode_t(a, seed, stamp, target, target_source):
     rec_path = os.path.join(d, 'run', 'tampura_on_sb_episode.json')
     rec = None
     if os.path.isfile(rec_path):
-        with open(rec_path) as f:
-            rec = json.load(f)
+        try:
+            with open(rec_path) as f:
+                rec = json.load(f)
+        except ValueError:      # cut off by a process that died while writing it: not written
+            row['record_unreadable'] = True
     record_done = bool(rec and rec.get('status') == 'done')
     if record_done:         # also when the process died after writing it (rc != 0)
         row.update({k: rec.get(k) for k in T_RECORD_KEYS})
@@ -765,7 +858,9 @@ def run_seeds(a, arms, given, done, results, produced):
                 if earlier:                 # started by an earlier batch that wrote no row for it
                     had = interrupted_row(a, arm, seed, earlier[0],
                                           'found at the start of a batch: its run directory holds a '
-                                          'console and results.jsonl no row')
+                                          'console and results.jsonl no row',
+                                          target if arm == 'T' else None,
+                                          target_source if arm == 'T' else None)
                     if len(earlier) > 1:
                         had['other_started_run_dirs'] = earlier[1:]
                     keep(had)
@@ -775,6 +870,8 @@ def run_seeds(a, arms, given, done, results, produced):
                 if arm == 'S' and had.get('target'):
                     target, target_source = had['target'], 'S record'
                 continue
+            # arm U compares its own draw with the object an S row of this seed named
+            s_target = target if target_source == 'S record' else None
             if arm == 'T' and target is None:
                 # arm T never runs without the target arm S draws: the S row of the seed
                 # first, then a targets file, then the driver's own set-up up to its draw
@@ -787,7 +884,7 @@ def run_seeds(a, arms, given, done, results, produced):
             stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
             log('seed', seed, 'arm', arm, 'start')
             try:
-                row = (episode_s(a, seed, stamp) if arm == 'S'
+                row = (episode_s(a, seed, stamp, arm, s_target) if arm in OUR_ARMS
                        else episode_t(a, seed, stamp, target, target_source))
             except BaseException as e:
                 # SIGTERM, SIGHUP or Ctrl-C to the batch, or an error of the harness itself: if the
@@ -856,7 +953,15 @@ def main():
                     help='wall cap per episode, s (C2: 1800 on the laptop, Hani\'s pick D11 a); an '
                          'episode over it is ended and is a failure of its arm')
     ap.add_argument('--wait-max', type=int, default=3600, help='longest wait for a foreign run, s')
-    ap.add_argument('--arms', default='S,T')
+    ap.add_argument('--arms', default='S,T',
+                    help='comma list in run order, from S, U, T (S before U and T: its console names '
+                         'the target); the merged table runs S,U,T')
+    ap.add_argument('--sb-extra-args', default='',
+                    help='added to the commands of arms S and U alike, split on spaces (for example '
+                         '--sb-extra-args="--grasp-width-outline top" on a snapshot that has it; the = '
+                         'form, since the value starts with a dash); the snapshot\'s own '
+                         'parser must take them before anything starts, and the grid flags (%s) are '
+                         'refused; written into every row' % ', '.join(GRID_FLAGS))
     ap.add_argument('--setup', choices=['c2', 'none'], default='c2',
                     help='arm T: c2 = Hani\'s picks for the comparison on our table (run_planner '
                          '--sb-setup c2); none = every switch at its default (sb_env.DEFAULTS) with '
@@ -881,8 +986,18 @@ def main():
                          'group at a poll) is over this gets peak_over_6gb in its row and a log line')
     a = ap.parse_args()
     arms = a.arms.split(',')
-    if 'T' in arms and 'S' in arms and arms.index('S') > arms.index('T'):
-        raise SystemExit('--arms: S runs before T on every seed (T takes the target S names)')
+    unknown = [x for x in arms if x not in ARMS]
+    if unknown or len(set(arms)) != len(arms):
+        raise SystemExit('--arms: each of %s at most once, got %s' % ('/'.join(ARMS), a.arms))
+    if 'S' in arms and any(arms.index('S') > arms.index(x) for x in ('U', 'T') if x in arms):
+        raise SystemExit('--arms: S runs before U and T on every seed (they take or check the target '
+                         'S names)')
+    # argparse also takes a flag's unambiguous prefix (`--base`), so a prefix is refused too
+    grid = [x for x in sb_extra_args(a) if x.startswith('--') and len(x.split('=')[0]) > 2
+            and any(g.startswith(x.split('=')[0]) for g in GRID_FLAGS)]
+    if grid:
+        raise SystemExit('--sb-extra-args: %s would set arm S\'s grid as well as U\'s; arm U\'s grid is '
+                         'ARM_FLAGS[\'U\']' % ' '.join(grid))
     given = {}
     if a.targets:
         with open(a.targets, encoding='utf-8') as f:
@@ -899,8 +1014,8 @@ def main():
         for seed in parse_seeds(a.seeds):
             for arm in arms:
                 d = os.path.join(a.out, 'runs', 's%d_headless_<stamp>_%s' % (seed, arm))
-                if arm == 'S':
-                    cmd, _ = sb_command(a, seed)
+                if arm in OUR_ARMS:
+                    cmd, _ = sb_command(a, seed, arm)
                     cwd = '%s (outputs moved into %s)' % (a.sb_snapshot, d)
                 else:
                     cmd, _ = t_command(a, d, seed, given.get(str(seed)) or '<the S row\'s target>')
@@ -920,6 +1035,7 @@ def main():
     signal.signal(signal.SIGHUP, _terminate)
     log('batch', a.out, 'seeds', a.seeds, 'arms', arms, 'cap', a.cap, 'occluders', a.occluders,
         'setup', a.setup, 'no-lock' if a.no_lock else 'lock', 'targets file' if given else '',
+        'our extra args', sb_extra_args(a) or 'none',
         'code', a.code or '(not given)', '| PDDLStream', pddlstream_lib(a),
         '| memory: stop under %s MemAvailable, flag over %s peak RSS'
         % (memguard.fmt_gb(memguard.limit_kb(a, 'min_avail_gb', memguard.MIN_AVAIL_GB)),

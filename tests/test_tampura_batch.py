@@ -63,7 +63,7 @@ def _setup(tmp_path, monkeypatch, *extra):
                            out=str(out), occluders=2, cap=60,
                            min_avail_gb=0.0)      # the guard records, but a low reading must not fail these tests
     monkeypatch.setattr(batch, 'sb_command',
-                        lambda a, seed: ([sys.executable, '-c', STUB, *extra], os.environ.copy()))
+                        lambda a, seed, arm='S': ([sys.executable, '-c', STUB, *extra], os.environ.copy()))
     return a, checkout, d
 
 
@@ -345,9 +345,9 @@ def test_the_tampura_planner_runs_the_named_setup_with_our_arms_target(tmp_path)
 
 
 def _fake_episodes(log, s_target='orange_object'):
-    def fake_s(a, seed, stamp):
-        log.append(('S', seed))
-        return {'arm': 'S', 'seed': seed, 'attempt': 0, 'status': 'crashed', 'success': False,
+    def fake_s(a, seed, stamp, arm='S', s_target_seen=None):
+        log.append(('S', seed) if arm == 'S' else (arm, seed, s_target_seen))
+        return {'arm': arm, 'seed': seed, 'attempt': 0, 'status': 'crashed', 'success': False,
                 'wall_s': 1.0, 'target': s_target}
 
     def fake_t(a, seed, stamp, target, source):
@@ -398,11 +398,93 @@ def test_when_our_run_names_no_target_the_setup_only_pass_does(tmp_path, monkeyp
     assert log == [('S', 3), ('T', 3, 'blue_object', 'derived from the SB setup')]
 
 
+def test_the_merged_table_runs_ours_then_ours_on_the_grid_then_the_planner_on_each_seed(tmp_path, monkeypatch, capsys):
+    log = []
+    fake_s, fake_t = _fake_episodes(log)
+    monkeypatch.setattr(batch, 'episode_s', fake_s)
+    monkeypatch.setattr(batch, 'episode_t', fake_t)
+    results = str(tmp_path / 'results.jsonl')
+    a = _c2_args(tmp_path, seeds='5,3')
+    batch.run_seeds(a, ['S', 'U', 'T'], {}, batch.load_rows(results), results, [])
+    assert log == [('S', 5), ('U', 5, 'orange_object'), ('T', 5, 'orange_object', 'S record'),
+                   ('S', 3), ('U', 3, 'orange_object'), ('T', 3, 'orange_object', 'S record')]
+    assert sorted(batch.load_rows(results)) == [(x, s) for x in 'STU' for s in (3, 5)]
+    batch.run_seeds(a, ['S', 'U', 'T'], {}, batch.load_rows(results), results, [])
+    assert len(log) == 6                                                       # each once, crashes too
+
+
+def test_arm_u_without_an_s_row_compares_with_nothing_and_t_still_gets_a_target(tmp_path, monkeypatch, capsys):
+    log = []
+    fake_s, fake_t = _fake_episodes(log)
+    monkeypatch.setattr(batch, 'episode_s', fake_s)
+    monkeypatch.setattr(batch, 'episode_t', fake_t)
+    monkeypatch.setattr(batch, 'derive_target', lambda a, seed, stamp: 'blue_object')
+    batch.run_seeds(_c2_args(tmp_path), ['U', 'T'], {}, {}, str(tmp_path / 'results.jsonl'), [])
+    assert log == [('U', 3, None), ('T', 3, 'blue_object', 'derived from the SB setup')]
+
+
+def test_our_arm_on_the_grid_adds_the_uniform_baseline_and_both_take_the_extra_args(tmp_path):
+    s, _ = batch.sb_command(_c2_args(tmp_path, sb_extra_args='--grasp-width-outline top'), 7, 'S')
+    u, env = batch.sb_command(_c2_args(tmp_path, sb_extra_args='--grasp-width-outline top'), 7, 'U')
+    table = ['--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on', '--hide-from', 'arm']
+    assert s[-10:] == table + ['--grasp-width-outline', 'top']
+    assert u[-12:] == table + ['--baseline', 'uniform', '--grasp-width-outline', 'top']
+    assert u[:len(s) - 2] == s[:len(s) - 2] and env['PYTHONHASHSEED'] == '0'
+    assert batch.sb_command(_c2_args(tmp_path), 7, 'U')[0][-2:] == ['--baseline', 'uniform']
+    assert batch.common_fields(_c2_args(tmp_path, sb_extra_args=' a  b '))['sb_extra_args'] == ['a', 'b']
+
+
+@pytest.mark.parametrize('arms', ['U,S', 'S,T,U,S', 'S,X', 'T,S'])
+def test_an_arm_list_out_of_order_or_unknown_is_refused(tmp_path, monkeypatch, arms):
+    monkeypatch.setattr(sys, 'argv', ['batch.py', '--out', str(tmp_path / 'o'), '--glue', 'x', '--arms', arms])
+    with pytest.raises(SystemExit):
+        batch.main()
+    assert not (tmp_path / 'o').exists()
+
+
+UNIFORM_STUB = textwrap.dedent('''
+    import json, os, sys
+    os.makedirs('logs/run_NEW', exist_ok=True)
+    grid = 'uniform' if '--baseline' in sys.argv else 'semantic'
+    open('logs/run_NEW/timing_summary.json', 'w').write(json.dumps({
+        'success': False, 'exit_reason': 'planner_failed', 'plan_count': 6,
+        'n_object_boxels': 3, 'n_shadow_boxels': 4, 'n_free_space_boxels': 61, 'n_init_state_facts': 290,
+        'n_facts_by_predicate': {'Boxel': 68, 'look_for': 12},
+        'boxel_counts_per_replan': [
+            {'plan_index': 1, 'n_object_boxels': 2, 'n_shadow_boxels': 5, 'n_free_space_boxels': 55},
+            {'plan_index': 2, 'n_object_boxels': 3, 'n_shadow_boxels': 4, 'n_free_space_boxels': 61}],
+        'run_config': {'baseline': grid, 'effective_min_boxel_size': 0.149}}))
+    print('Target: ' + os.environ.get('STUB_TARGET', 'blue_object'), flush=True)
+''')
+
+
+def test_arm_us_row_says_whether_it_drew_arm_ss_target_and_what_grid_it_ran(tmp_path, monkeypatch):
+    a, checkout, d = _setup(tmp_path, monkeypatch)
+    a.code, a.peak_report_gb = 'test', 6.0
+    monkeypatch.setattr(batch, 'sb_command', lambda a, seed, arm='S': (
+        [sys.executable, '-c', UNIFORM_STUB] + batch.ARM_FLAGS[arm], os.environ.copy()))
+    row = batch.episode_s(a, 0, 'SAME', 'U', 'blue_object')
+    assert (row['arm'], row['target'], row['target_S'], row['target_matches_S']) == ('U', 'blue_object', 'blue_object', True)
+    assert row['baseline'] == 'uniform' and row['run_dir'].endswith('s0_headless_SAME_U')
+    # the first planner call's partition, the end, and the last call's facts, each under its own name
+    assert row['boxels'] == {'first_call': {'object': 2, 'shadow': 5, 'free_space': 55},
+                             'at_end': {'object': 3, 'shadow': 4, 'free_space': 61},
+                             'facts_last_call': 290,
+                             'facts_last_call_by_predicate': {'Boxel': 68, 'look_for': 12},
+                             'effective_min_boxel_size': 0.149}
+    monkeypatch.setenv('STUB_TARGET', 'orange_object')
+    other = batch.episode_s(a, 0, 'OTHER', 'U', 'blue_object')
+    assert other['target_matches_S'] is False
+    assert batch.episode_s(a, 0, 'NONE', 'U', None)['target_matches_S'] is None
+    s_row = batch.episode_s(a, 0, 'S1', 'S')
+    assert s_row['baseline'] == 'semantic' and 'target_matches_S' not in s_row
+
+
 def test_arm_t_before_arm_s_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['batch.py', '--out', str(tmp_path / 'o'), '--glue', 'x', '--arms', 'T,S'])
     with pytest.raises(SystemExit) as e:
         batch.main()
-    assert 'S runs before T' in str(e.value) and not (tmp_path / 'o').exists()
+    assert 'S runs before U and T' in str(e.value) and not (tmp_path / 'o').exists()
 
 
 def _fake_t_process(rc, timed_out, record):
@@ -456,6 +538,20 @@ def test_a_crash_without_a_record_is_a_failure_with_the_consoles_end(tmp_path, m
     row = batch.episode_t(_c2_args(tmp_path, glue=REPO, sb_snapshot=REPO), 3, 'STAMP', 'blue_object', 'S record')
     assert (row['status'], row['success']) == ('crashed', False)
     assert row['crash'].endswith('last line of the console\n') and row['target_replica'] is None
+
+
+def test_a_record_cut_off_while_it_was_written_is_no_record_and_the_episode_a_crash(tmp_path, monkeypatch):
+    def fake_run(a, cmd, cwd, env, console, cap, stop_at=None, pre=None, post=None, mem=None, label=''):
+        os.makedirs(os.path.join(cwd, 'run'))
+        with open(os.path.join(cwd, 'run', 'tampura_on_sb_episode.json'), 'w') as f:
+            f.write('{"status": "done", "world_he')
+        with open(console, 'w') as f:
+            f.write('killed while writing\n')
+        return -9, 12.0, False, 0.0, {'start': [1.0, 1.0, 1.0], 'end': [1.0, 1.0, 1.0]}
+    monkeypatch.setattr(batch, 'run_under_lock', fake_run)
+    row = batch.episode_t(_c2_args(tmp_path, glue=REPO, sb_snapshot=REPO), 3, 'STAMP', 'blue_object', 'S record')
+    assert (row['status'], row['success'], row['record_unreadable']) == ('crashed', False, True)
+    assert row['crash'] == 'killed while writing\n'
 
 # ---- PDDLStream for our arm, and the check before the first episode -------------------------------
 
@@ -518,6 +614,61 @@ def test_a_batch_with_a_missing_piece_starts_nothing_and_writes_nothing(tmp_path
         batch.main()
     assert 'nothing started, missing: PDDLStream' in str(e.value) and not out.exists()
 
+
+PARSER_STUB = textwrap.dedent('''
+    import argparse
+    def parse_pipeline_args(argv=None):
+        p = argparse.ArgumentParser()
+        p.add_argument('--no-gui', action='store_true')
+        for flag in ('--scene', '--seed', '--goal', '--n-occluders', '--look', '--eye', '--interior-regions',
+                     '--hide-from', '--baseline'):
+            p.add_argument(flag)
+        return p.parse_args(argv)
+''')
+
+
+def test_an_argument_the_snapshots_driver_does_not_take_stops_the_batch_before_it_starts(tmp_path, monkeypatch):
+    snap, glue, lib = _places(tmp_path, monkeypatch)
+    (snap / 'pipeline_args.py').write_text(PARSER_STUB)
+    monkeypatch.setattr(batch, 'PY_O', sys.executable)
+    a = _c2_args(tmp_path, sb_snapshot=str(snap), glue=str(glue), pddlstream_lib=str(lib))
+    assert batch.preflight(a, ['S', 'U', 'T']) == []                       # the grid flag is known to it
+    a.sb_extra_args = '--grasp-width-outline top'
+    refused = batch.preflight(a, ['S', 'U', 'T'])
+    assert [m.split(':')[0] for m in refused] == ['arm S', 'arm U']
+    assert 'unrecognized arguments: --grasp-width-outline top' in refused[1]
+    assert [m.split(':')[0] for m in batch.preflight(a, ['U', 'T'])] == ['arm S', 'arm U']   # S: the set-up pass
+    (snap / 'pipeline_args.py').write_text('raise SystemExit("no parser here")\n')
+    a.sb_extra_args = ''
+    assert batch.preflight(a, ['S', 'T']) == []           # nothing added to `run boxels`: not asked
+    assert batch.preflight(a, ['S', 'U'])[0].startswith('arm S: ')
+
+
+def test_a_grid_flag_in_the_extra_arguments_is_refused(tmp_path, monkeypatch):
+    for extra in ('--baseline uniform', '--min-boxel-size=0.05', '--uniform-cell-size 0.1', '--base uniform'):
+        monkeypatch.setattr(sys, 'argv', ['batch.py', '--out', str(tmp_path / 'o'), '--glue', 'x',
+                                          '--arms', 'S,U', '--sb-extra-args=' + extra])
+        with pytest.raises(SystemExit) as e:
+            batch.main()
+        assert "would set arm S's grid as well as U's" in str(e.value) and not (tmp_path / 'o').exists()
+
+
+def test_a_planner_run_found_at_the_next_start_without_a_row_keeps_our_runs_target(tmp_path, monkeypatch, capsys):
+    log = []
+    fake_s, fake_t = _fake_episodes(log)
+    monkeypatch.setattr(batch, 'episode_s', fake_s)
+    monkeypatch.setattr(batch, 'episode_t', fake_t)
+    results = str(tmp_path / 'results.jsonl')
+    batch.append_row(results, {'arm': 'S', 'seed': 3, 'attempt': 0, 'status': 'failure', 'success': False,
+                               'target': 'blue_object'})
+    started = tmp_path / 'runs' / 's3_headless_OLD_T'
+    started.mkdir(parents=True)
+    (started / 'console.log').write_text('started\n')
+    batch.run_seeds(_c2_args(tmp_path), ['S', 'T'], {}, batch.load_rows(results), results, [])
+    row = batch.load_rows(results)[('T', 3)]
+    assert log == [] and row['status'] == 'interrupted'
+    assert (row['target'], row['target_source']) == ('blue_object', 'S record')
+
 # ---- our arm's looks: counted from its own ledger ----------------------------------------------------
 
 def test_our_arms_steps_are_counted_from_its_ledger_by_action_name(tmp_path):
@@ -545,7 +696,7 @@ LEDGER_STUB = textwrap.dedent('''
 def test_our_arms_row_counts_every_look_action_of_its_ledger(tmp_path, monkeypatch):
     a, checkout, d = _setup(tmp_path, monkeypatch)
     monkeypatch.setattr(batch, 'sb_command',
-                        lambda a, seed: ([sys.executable, '-c', LEDGER_STUB], os.environ.copy()))
+                        lambda a, seed, arm='S': ([sys.executable, '-c', LEDGER_STUB], os.environ.copy()))
     a.code, a.peak_report_gb = 'test', 6.0
     row = batch.episode_s(a, 0, 'STAMP')
     assert (row['status'], row['target'], row['plan_count']) == ('success', 'blue_object', 2)
@@ -637,7 +788,7 @@ def test_sigterm_to_a_batch_in_an_episode_leaves_its_row_and_a_later_batch_does_
 
 def _s_args(tmp_path, monkeypatch, body, cap=60):
     a, checkout, d = _setup(tmp_path, monkeypatch)
-    monkeypatch.setattr(batch, 'sb_command', lambda a, seed: ([sys.executable, '-c', body], os.environ.copy()))
+    monkeypatch.setattr(batch, 'sb_command', lambda a, seed, arm='S': ([sys.executable, '-c', body], os.environ.copy()))
     a.code, a.peak_report_gb, a.cap = 'test', 6.0, cap
     return a
 
@@ -659,6 +810,15 @@ def test_our_run_that_dies_after_writing_its_summary_keeps_that_result(tmp_path,
     a = _s_args(tmp_path, monkeypatch, SUMMARY + 'raise SystemExit(3)')
     row = batch.episode_s(a, 0, 'STAMP')
     assert (row['status'], row['success'], row['rc'], row['target']) == ('success', True, 3, 'blue_object')
+
+
+def test_our_run_whose_summary_was_cut_off_while_it_was_written_is_a_crash(tmp_path, monkeypatch):
+    a = _s_args(tmp_path, monkeypatch, "import os; os.makedirs('logs/run_NEW', exist_ok=True); "
+                "open('logs/run_NEW/timing_summary.json', 'w').write('{\"success\": tr'); "
+                "print('Target: blue_object', flush=True); raise SystemExit(-9)")
+    row = batch.episode_s(a, 0, 'STAMP')
+    assert (row['status'], row['success'], row['summary_unreadable']) == ('crashed', False, True)
+    assert row['target'] == 'blue_object' and 'boxels' not in row
 
 
 def test_our_run_over_the_cap_is_a_failure_even_when_its_summary_was_written(tmp_path, monkeypatch):
