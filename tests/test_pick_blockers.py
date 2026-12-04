@@ -280,7 +280,9 @@ def test_empty_switches_load_the_m8_domain_as_before():
     """EpisodeConfig without switches (tampura_bridge/tests/test_draw_*.py)."""
     domain = _policy_domain({})
     assert domain == m8_domain.domain_file(True)
-    assert pipeline_args.parse_pipeline_args(_pipeline_argv({})).pick_blockers == 'off'
+    # The pipeline's default look is the boxel look since the purge, so empty
+    # switches parse to the blocked pick on.
+    assert pipeline_args.parse_pipeline_args(_pipeline_argv({})).pick_blockers == 'on'
 
 
 def test_m8_off_with_the_boxel_look_is_refused_as_before(monkeypatch):
