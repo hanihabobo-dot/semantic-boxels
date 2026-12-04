@@ -470,6 +470,27 @@ S_METRICS = ('wall_s', 'plan_calls', 'planning_s', 'exec_s', 'steps', 'moves', '
 LOOK_ACTIONS = ('look', 'sense', 'observe')     # our pipeline's looking actions, old and new
 
 
+def first_view(run_dir):
+    """What our run saw at its first image, from its first eye record (eye.jsonl, line 1, the
+    initial observation): every object's true position (our frame) and its pixels in that image,
+    the camera's position and the arm's joints.  The tables compare it with the scene record of
+    the TAMPURA planner's episode of the same seed.  None without such a record (a run that ended
+    before its first image)."""
+    path = os.path.join(run_dir, 'eye.jsonl') if run_dir else None
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, errors='replace') as f:
+            rec = json.loads(f.readline())
+        return {'tag': rec.get('tag'),
+                'camera_position': (rec.get('camera') or {}).get('position'),
+                'q': (rec.get('robot') or {}).get('q'),
+                'objects': {o['name']: {'pos': o.get('true_pos'), 'px': o.get('visible_px')}
+                            for o in rec.get('objects') or []}}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def ledger_steps(run_dir):
     """Our run's dispatched steps by action name, from its ledger (ledger.jsonl, kind 'step'),
     or None without a ledger.  The count is the ledger's own: on main a look is its own action
@@ -539,6 +560,7 @@ def episode_s(a, seed, stamp):
         row['success'] = False
         row['record_written_before_cap'] = summary_written
     # every look is one action on both sides (C2_DECLARATION.md section 6)
+    row['first_view'] = first_view(run_dir)
     row['steps_by_action'] = ledger_steps(run_dir)
     row['looks'] = (None if row['steps_by_action'] is None
                     else sum(row['steps_by_action'].get(k, 0) for k in LOOK_ACTIONS))

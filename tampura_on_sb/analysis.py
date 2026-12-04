@@ -138,6 +138,44 @@ def ending_ours(r):
         r.get('looks'), ours_steps(r, 'move'))
 
 
+SCENE_TOL_MM = 0.1      # our eye record rounds a position to 0.1 mm
+
+
+def scene_gaps(s_row, t_row):
+    """Our run's first eye record against the scene record of the TAMPURA planner's episode of
+    the same seed.  Returns None when one of the two is missing, else (positions, pixels,
+    camera): objects whose position differs by more than SCENE_TOL_MM on an axis, as (name,
+    largest gap in mm, or None when only one side has the object); objects whose pixel count in
+    our first image differs between our run and the glue's own render of it, as (name, the
+    glue's count, our run's); and the gap in mm between our run's camera and the arm camera the
+    glue built its scene for (None when not recorded)."""
+    view = (s_row or {}).get('first_view')
+    sc = (t_row or {}).get('scene') or {}
+    theirs = sc.get('object_positions_our_frame')
+    if not view or not view.get('objects') or theirs is None:
+        return None
+    ours = view['objects']
+    positions, pixels = [], []
+    for name in sorted(set(ours) | set(theirs)):
+        a, b = (ours.get(name) or {}).get('pos'), theirs.get(name)
+        if a is None or b is None:
+            positions.append((name, None))
+            continue
+        gap = max(abs(x - y) for x, y in zip(a, b)) * 1000.0
+        if gap > SCENE_TOL_MM:
+            positions.append((name, round(gap, 2)))
+    glue_px = sc.get('pixels_in_our_first_image') or {}
+    for name in sorted(set(ours) & set(glue_px)):
+        if ours[name].get('px') != glue_px[name]:
+            pixels.append((name, glue_px[name], ours[name].get('px')))
+    cam, shift = view.get('camera_position'), sc.get('frame_shift')
+    arm = (sc.get('start_view') or {}).get('our_arm_camera_position')      # in its frame
+    camera = None
+    if cam and shift and arm:
+        camera = round(max(abs(c + d - e) for c, d, e in zip(cam, shift, arm)) * 1000.0, 2)
+    return positions, pixels, camera
+
+
 def ours_steps(r, action):
     """Our run's dispatched steps of one action, from its ledger's count (None without a ledger)."""
     by = (r or {}).get('steps_by_action')
@@ -186,6 +224,19 @@ def summarize(final, extra):
                % [(s, sc(s)['footprints_below_grid_x']) for s in seeds if sc(s).get('footprints_below_grid_x')])
     out.append('  its start pose touches a body (seed, names): %s'
                % [(s, sc(s)['start_conf_touches']) for s in seeds if sc(s).get('start_conf_touches')])
+    gaps_of = {s: scene_gaps(S(s), T(s)) for s in both}
+    out.append('  listed: no scene comparison, our run has no first eye record or its row no scene '
+               'record (seed): %s' % [s for s in both if gaps_of[s] is None])
+    out.append('  the scene differs between the arms: an object\'s position, our run against its scene '
+               'record (seed, object, mm): %s'
+               % [(s, n, g) for s in both if gaps_of[s] for n, g in gaps_of[s][0]])
+    out.append('  an object\'s pixels in our first image: the glue\'s render differs from our run\'s own '
+               '(seed, object, glue, ours): %s'
+               % [(s, n, a, b) for s in both if gaps_of[s] for n, a, b in gaps_of[s][1]])
+    out.append('  our run\'s camera at its first image is not where the glue built the scene for '
+               '(seed, mm): %s'
+               % [(s, gaps_of[s][2]) for s in both
+                  if gaps_of[s] and gaps_of[s][2] is not None and gaps_of[s][2] > SCENE_TOL_MM])
     out.append('  our run found stream statistics of an earlier run in its snapshot (moved aside before '
                'it started) (seed): %s'
                % [s for s in seeds if ((S(s) or {}).get('harvest') or {}).get('statistics_found_before')])

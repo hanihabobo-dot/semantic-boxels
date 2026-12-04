@@ -112,6 +112,51 @@ def test_a_run_of_ours_that_found_stream_statistics_of_an_earlier_run_is_listed(
     assert 'moved aside before it started) (seed): []' in text_of(s_row(1, True), t_row(1, True))
 
 
+# ---- the scene of both arms, per seed, from their own records --------------------------------------
+
+VIEW = {'tag': 'initial observation (phase 2-4)', 'camera_position': [-0.2202, 0.0595, 0.6656],
+        'q': [0.0] * 7,
+        'objects': {'red_object': {'pos': [0.1745, 0.0065, 0.3927], 'px': 10653},
+                    'blue_object': {'pos': [0.2431, -0.0001, 0.3445], 'px': 0}}}
+SAME = dict(SCENE, frame_shift=[0.4, 0.0, -0.325],
+            object_positions_our_frame={'red_object': [0.17452, 0.00649, 0.39271],
+                                        'blue_object': [0.24313, -0.00012, 0.34449]},
+            pixels_in_our_first_image={'red_object': 10653, 'blue_object': 0},
+            start_view={'position_gap_mm': 0.2, 'axis_gap_deg': 0.01,
+                        'our_arm_camera_position': [0.1798, 0.05955, 0.34058]})
+
+
+def test_a_scene_that_agrees_between_the_arms_lists_nothing():
+    assert analysis.scene_gaps(s_row(1, True, first_view=VIEW), t_row(1, True, scene=SAME)) == ([], [], 0.05)
+    text = text_of(s_row(1, True, first_view=VIEW), t_row(1, True, scene=SAME))
+    assert 'its scene record (seed, object, mm): []' in text
+    assert '(seed, object, glue, ours): []' in text
+    assert 'built the scene for (seed, mm): []' in text
+    assert 'no scene record (seed): []' in text
+
+
+def test_a_moved_object_a_missing_one_other_pixels_and_another_camera_are_listed():
+    odd = dict(SAME,
+               object_positions_our_frame={'red_object': [0.1745, 0.0085, 0.3927],      # 2 mm in y
+                                           'green_object': [0.1, 0.1, 0.35]},          # ours has no such object
+               pixels_in_our_first_image={'red_object': 10650, 'blue_object': 0},
+               start_view={'our_arm_camera_position': [0.1798, 0.06055, 0.34058]})     # 1 mm in y
+    positions, pixels, camera = analysis.scene_gaps(s_row(1, True, first_view=VIEW), t_row(1, True, scene=odd))
+    assert positions == [('blue_object', None), ('green_object', None), ('red_object', 2.0)]
+    assert pixels == [('red_object', 10650, 10653)] and camera == 1.05
+    text = text_of(s_row(1, True, first_view=VIEW), t_row(1, True, scene=odd))
+    assert "(seed, object, mm): [(1, 'blue_object', None), (1, 'green_object', None), (1, 'red_object', 2.0)]" in text
+    assert "(seed, object, glue, ours): [(1, 'red_object', 10650, 10653)]" in text
+    assert 'built the scene for (seed, mm): [(1, 1.05)]' in text
+
+
+def test_a_pair_without_one_of_the_two_records_is_listed_as_not_compared():
+    assert analysis.scene_gaps(s_row(1, False, status='crashed'), t_row(1, True, scene=SAME)) is None
+    assert analysis.scene_gaps(s_row(1, True, first_view=VIEW), t_row(1, True)) is None
+    text = text_of(s_row(1, False, status='crashed', crash='x'), t_row(1, True, scene=SAME))
+    assert 'no scene record (seed): [1]' in text
+
+
 def test_reward_and_world_test_that_disagree_are_listed():
     text = text_of(s_row(1, True), t_row(1, False, reward=True))
     assert '(seed, reward, held): [(1, True, False)]' in text

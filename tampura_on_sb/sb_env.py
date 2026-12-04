@@ -427,6 +427,10 @@ class SbFindDiceEnv(FindDiceEnv):
                     'grasps')))
                 for o in scene.objects},
             'scene_redraws': int(scene.redraws),
+            # for the comparison with our own run's first eye record (the tables' scene check)
+            'frame_shift': [float(v) for v in sb_scene.SHIFT],
+            'object_positions_our_frame': {
+                o.name: [round(float(v), 5) for v in o.position] for o in scene.objects},
         }
         # the two start views: their hand camera at the start conf, and our arm
         # camera where our driver takes its first image (both in their frame)

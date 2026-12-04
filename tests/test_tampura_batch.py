@@ -524,3 +524,20 @@ def test_our_arms_row_counts_every_look_action_of_its_ledger(tmp_path, monkeypat
     assert (row['status'], row['target'], row['plan_count']) == ('success', 'blue_object', 2)
     assert row['steps_by_action'] == {'move': 2, 'look': 2, 'pick': 1} and row['looks'] == 2
     assert json.loads(json.dumps(row)) == row
+
+def test_our_arms_first_eye_record_gives_the_scene_it_saw(tmp_path):
+    run = tmp_path / 'run_x'
+    run.mkdir()
+    first = {'k': 1, 'tag': 'initial observation (phase 2-4)',
+             'camera': {'position': [-0.22, 0.06, 0.67], 'target': [0.6, 0.06, 0.17]},
+             'robot': {'q': [0.1] * 7, 'ee_pos': [0, 0, 0]},
+             'objects': [{'name': 'red_object', 'true_pos': [0.17, 0.01, 0.39], 'visible_px': 10653, 'role': 'occluder'},
+                         {'name': 'blue_object', 'true_pos': [0.24, 0.0, 0.34], 'visible_px': 0, 'role': 'target'}]}
+    (run / 'eye.jsonl').write_text(json.dumps(first) + '\n' + json.dumps({'k': 2, 'objects': []}) + '\n')
+    assert batch.first_view(str(run)) == {
+        'tag': 'initial observation (phase 2-4)', 'camera_position': [-0.22, 0.06, 0.67], 'q': [0.1] * 7,
+        'objects': {'red_object': {'pos': [0.17, 0.01, 0.39], 'px': 10653},
+                    'blue_object': {'pos': [0.24, 0.0, 0.34], 'px': 0}}}
+    (run / 'eye.jsonl').write_text('not json\n')
+    assert batch.first_view(str(run)) is None
+    assert batch.first_view(str(tmp_path / 'none')) is None and batch.first_view(None) is None
