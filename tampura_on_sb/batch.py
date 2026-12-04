@@ -17,9 +17,14 @@ both arms before the next seed starts:
      drew, and that object is TAMPURA's "dice" for the seed.
      It runs IN the snapshot (cwd = the checkout, as under the launcher): the
      pipeline writes its run folder relative to its working directory.  What
-     it writes there (logs/, temp/, boxel_data.json, all gitignored) is moved
-     into the episode's run directory before the lock is released, so nothing
-     stays in the snapshot.
+     it writes there (logs/, temp/, statistics/, boxel_data.json, all
+     gitignored) is moved into the episode's run directory before the lock is
+     released, so nothing stays in the snapshot.  That includes PDDLStream's
+     stream statistics (statistics/py3/boxel-streams.pkl), which a solve loads
+     from its working directory and writes back: every episode of our arm
+     starts without that file, so no episode plans with the measured times of
+     the ones before it (the project's bug TB-24).  A statistics folder found
+     in the snapshot before an episode is moved aside and the row says so.
   T  the TAMPURA planner on our scene: tampura_on_sb/run_planner.py in arm T's
      venv with find_dice.yml unchanged, --task find_dice_sb, --sb-setup c2
      (Hani's picks, sb_env.SETUPS), --sb-target the object S drew.
@@ -117,8 +122,9 @@ TARGET_RE = re.compile(r'^\s*Target: (\w+)', re.M)
 SB_TABLE_FLAGS = ['--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on',
                   '--hide-from', 'arm']
 # What the pipeline writes relative to its working directory (the checkout
-# it runs in; all three are gitignored there), moved into the run directory.
-SB_OUTPUTS = ('logs', 'temp', 'boxel_data.json')
+# it runs in; all four are gitignored there), moved into the run directory.
+SB_OUTPUTS = ('logs', 'temp', 'boxel_data.json', 'statistics')
+STATS = 'statistics'            # PDDLStream's stream statistics, loaded from the cwd by every solve (TB-24)
 COUNTED = ('success', 'failure', 'cap', 'crashed')      # every first attempt counts
 
 
@@ -410,11 +416,18 @@ def run_sb(a, seed, d, cap, stop_at=None, mem=None, label=''):
     """Arm S's command in the snapshot (cwd = the checkout), under the lock;
     its outputs are moved into run directory d before the lock is released.
     Returns (cmd, rc, wall_s, timed_out, waited_s, loadavg, harvest) with
-    harvest = {'moved': [...], 'unexpected': [...]}; mem and label as in run_under_lock."""
+    harvest = {'moved': [...], 'unexpected': [...], 'statistics_found_before': bool}; mem and
+    label as in run_under_lock.  The process starts without PDDLStream's statistics folder: one
+    that is in the snapshot when the lock is taken (left by a run outside this harness) is moved
+    into d as statistics_found_before, and the harvest says so."""
     cmd, env = sb_command(a, seed)
     st = {}
 
     def pre():
+        carried = os.path.join(a.sb_snapshot, STATS)
+        if os.path.lexists(carried):
+            shutil.move(carried, os.path.join(d, 'statistics_found_before'))
+            st['stats_before'] = True
         st['before'] = sb_state(a.sb_snapshot)
 
     def post():
@@ -425,8 +438,12 @@ def run_sb(a, seed, d, cap, stop_at=None, mem=None, label=''):
         mem=mem, label=label)
     if st.get('unexpected'):
         log('WARNING: new entries in the snapshot, left in place:', st['unexpected'])
+    if st.get('stats_before'):
+        log('WARNING: a statistics folder of an earlier run was in the snapshot; moved aside, the '
+            'episode started without it:', os.path.join(d, 'statistics_found_before'))
     return cmd, rc, wall, timed_out, waited, load, {'moved': st.get('moved'),
-                                                    'unexpected': st.get('unexpected')}
+                                                    'unexpected': st.get('unexpected'),
+                                                    'statistics_found_before': bool(st.get('stats_before'))}
 
 
 def derive_target(a, seed, stamp):

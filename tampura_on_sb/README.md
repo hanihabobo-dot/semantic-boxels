@@ -90,10 +90,17 @@ python3 -I -B CHECKOUT/tampura_on_sb/batch.py --out OUT --seeds 33045,33087 \
   process that dies after writing its result record keeps that result. A rerun
   of the batch skips every episode `results.jsonl` already holds.
 - Our arm runs in place in `--sb-snapshot` (cwd = the checkout, as under the
-  launcher). What it writes there (`logs/`, `temp/`, `boxel_data.json`, all
-  gitignored) is moved into the episode's run directory before the lock is
-  released; any other new top-level entry stays and is reported
-  (`harvest.unexpected` in the row).
+  launcher). What it writes there (`logs/`, `temp/`, `statistics/`,
+  `boxel_data.json`, all gitignored) is moved into the episode's run directory
+  before the lock is released; any other new top-level entry stays and is
+  reported (`harvest.unexpected` in the row).
+- Every episode of our arm starts without PDDLStream's stream statistics
+  (`statistics/py3/boxel-streams.pkl`, which a solve loads from its working
+  directory and writes back): the file an episode wrote leaves with its other
+  outputs, so no episode plans with the measured times of the ones before it
+  (the project's bug TB-24). A statistics folder found in the snapshot before
+  an episode is moved aside and reported (`harvest.statistics_found_before`;
+  the tables list such seeds, and the list must be empty).
 - `OUT/results.jsonl` gets one row per episode: seed, arm, status (success,
   failure, cap, crashed), `success` (target held at the end, in that arm's own
   world), `wall_s`, `loadavg` (start and end), `target` and `target_source`,

@@ -25,6 +25,11 @@ STUB = textwrap.dedent('''
     os.makedirs('logs/run_NEW', exist_ok=True)
     open('logs/run_NEW/timing_summary.json', 'w').write('{}')
     open('boxel_data.json', 'w').write('{"new": 1}')
+    if 'stats' in sys.argv:         # what a solve does with PDDLStream's stream statistics
+        seen = os.path.isfile('statistics/py3/boxel-streams.pkl')
+        os.makedirs('statistics/py3', exist_ok=True)
+        open('statistics/py3/boxel-streams.pkl', 'w').write('new')
+        print('statistics at start:', seen, flush=True)
     if 'stray' in sys.argv:
         open('stray.txt', 'w').write('x')
     print('cwd', os.getcwd(), flush=True)
@@ -57,7 +62,7 @@ def test_runs_in_the_checkout_and_moves_the_outputs(tmp_path, monkeypatch):
     assert sorted(os.listdir(checkout)) == ['test_full_pipeline.py']        # nothing stays behind
     assert (d / 'logs' / 'run_NEW' / 'timing_summary.json').is_file()
     assert (d / 'boxel_data.json').read_text() == '{"new": 1}'
-    assert h == {'moved': ['boxel_data.json', 'logs'], 'unexpected': []}
+    assert h == {'moved': ['boxel_data.json', 'logs'], 'unexpected': [], 'statistics_found_before': False}
 
 
 def test_older_outputs_of_other_runs_stay(tmp_path, monkeypatch):
@@ -80,6 +85,31 @@ def test_an_unexpected_new_entry_is_reported_and_left(tmp_path, monkeypatch):
     h = batch.run_sb(a, 0, str(d), 60)[-1]
     assert h['unexpected'] == ['stray.txt']
     assert (checkout / 'stray.txt').is_file()
+
+
+def test_each_episode_starts_without_stream_statistics_and_its_own_leave_with_it(tmp_path, monkeypatch):
+    a, checkout, d = _setup(tmp_path, monkeypatch, 'stats')
+    h = batch.run_sb(a, 0, str(d), 60)[-1]
+    assert 'statistics at start: False' in (d / 'console.log').read_text()
+    assert (d / 'statistics' / 'py3' / 'boxel-streams.pkl').read_text() == 'new'     # moved with the outputs
+    assert not (checkout / 'statistics').exists() and h['statistics_found_before'] is False
+    d2 = tmp_path / 'out' / 'runs' / 's1_headless_x_S'
+    d2.mkdir()
+    h = batch.run_sb(a, 1, str(d2), 60)[-1]
+    assert 'statistics at start: False' in (d2 / 'console.log').read_text()           # nothing carried over
+    assert h['statistics_found_before'] is False
+
+
+def test_statistics_left_in_the_checkout_by_another_run_are_moved_aside_and_reported(tmp_path, monkeypatch):
+    a, checkout, d = _setup(tmp_path, monkeypatch, 'stats')
+    (checkout / 'statistics' / 'py3').mkdir(parents=True)
+    (checkout / 'statistics' / 'py3' / 'boxel-streams.pkl').write_text('old')
+    h = batch.run_sb(a, 0, str(d), 60)[-1]
+    assert 'statistics at start: False' in (d / 'console.log').read_text()           # it did not load them
+    assert h['statistics_found_before'] is True
+    assert (d / 'statistics_found_before' / 'py3' / 'boxel-streams.pkl').read_text() == 'old'
+    assert (d / 'statistics' / 'py3' / 'boxel-streams.pkl').read_text() == 'new'
+    assert not (checkout / 'statistics').exists()
 
 
 def _lock_args(tmp_path, monkeypatch, busy, wait_max=3600):

@@ -181,6 +181,9 @@ def summarize(final, extra):
                % [(s, sc(s)['footprints_below_grid_x']) for s in seeds if sc(s).get('footprints_below_grid_x')])
     out.append('  its start pose touches a body (seed, names): %s'
                % [(s, sc(s)['start_conf_touches']) for s in seeds if sc(s).get('start_conf_touches')])
+    out.append('  our run found stream statistics of an earlier run in its snapshot (moved aside before '
+               'it started) (seed): %s'
+               % [s for s in seeds if ((S(s) or {}).get('harvest') or {}).get('statistics_found_before')])
     no_scene = [s for s in seeds if T(s) and not sc(s)]
     out.append('  TAMPURA planner rows without a scene record (seed): %s' % no_scene)
     gaps = [(sc(s).get('start_view') or {}) for s in seeds]

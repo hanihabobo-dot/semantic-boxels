@@ -104,6 +104,14 @@ def test_what_must_be_empty_is_listed_when_it_is_not():
     assert 'position gap up to 0.2 mm, optical axis gap up to 0.01 deg' in text
 
 
+def test_a_run_of_ours_that_found_stream_statistics_of_an_earlier_run_is_listed():
+    found = {'moved': ['logs'], 'unexpected': [], 'statistics_found_before': True}
+    clean = dict(found, statistics_found_before=False)
+    text = text_of(s_row(1, True, harvest=clean), t_row(1, True), s_row(2, True, harvest=found), t_row(2, True))
+    assert 'moved aside before it started) (seed): [2]' in text
+    assert 'moved aside before it started) (seed): []' in text_of(s_row(1, True), t_row(1, True))
+
+
 def test_reward_and_world_test_that_disagree_are_listed():
     text = text_of(s_row(1, True), t_row(1, False, reward=True))
     assert '(seed, reward, held): [(1, True, False)]' in text
