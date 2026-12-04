@@ -1,8 +1,9 @@
-"""The mirror's saved grasps per box (tampura_on_sb.box_models).  `top` is
-TAMPURA's own four top grasps, the library of every batch so far and the
-default.  `tilted` (provisional, tracks/reverse/FOR_HANI.md Q1) adds each of
-them with the hand turned about its pinch axis through the grasp point.  Needs
-TAMPURA's venv; under any other interpreter the module is skipped.
+"""The glue's saved grasps per box (tampura_on_sb.box_models).  `top` is
+TAMPURA's own four top grasps, the library of every batch up to 12 Nov 2026
+and the default.  `tilted` (Hani's pick for the comparison on our table, 30 Nov
+2026: 28 for every box) adds each of them with the hand turned about its pinch
+axis through the grasp point.  Needs TAMPURA's venv; under any other
+interpreter the module is skipped.
 """
 import math
 import os

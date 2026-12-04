@@ -104,7 +104,8 @@ class Sim:
 
 def _args(tmp, **kw):
     ns = dict(no_lock=True, glue='x', wait_max=1, sb_snapshot=None, out=tmp, occluders=2, cap=60,
-              camera='fixed', min_avail_gb=4.0, peak_report_gb=6.0, seeds='3', arms='T', targets=None)
+              camera='fixed', setup='c2', code='test', min_avail_gb=4.0, peak_report_gb=6.0, seeds='3',
+              arms='T', targets=None)
     ns.update(kw)
     return argparse.Namespace(**ns)
 
@@ -233,7 +234,7 @@ def test_leftover_processes_and_new_shm_names_reach_the_record_and_the_log():
 
 def test_episode_t_rows_carry_mem_and_the_flag_and_stay_json():
     with tempfile.TemporaryDirectory() as tmp, Sim(peak_kb=7 * GB) as sim:
-        row = batch.episode_t(_args(tmp), 3, 0, 'STAMP', 'orange_object', 'S record')
+        row = batch.episode_t(_args(tmp), 3, 'STAMP', 'orange_object', 'S record')
         assert row['arm'] == 'T' and row['status'] == 'crashed'        # no episode record: the fake child wrote none
         assert row['mem']['peak_rss_kb'] == 7 * GB and row['peak_over_6gb'] is True
         assert row['mem']['avail_start_kb'] == 16 * GB
@@ -247,19 +248,19 @@ def test_episode_s_rows_carry_mem_and_the_flag_too():
         open(os.path.join(stable, 'test_full_pipeline.py'), 'w').close()
         a = _args(tmp, sb_snapshot=stable)
         os.makedirs(os.path.join(tmp, 'runs'))
-        row = batch.episode_s(a, 3, 0, 'STAMP')
+        row = batch.episode_s(a, 3, 'STAMP')
         assert row['arm'] == 'S' and row['mem']['peak_rss_kb'] == 2 * GB and row['peak_over_6gb'] is False
         assert json.loads(json.dumps(row))['mem'] == row['mem']
 
 
 def _fake_episode_t(avail_min_kb, calls):
-    def fake(a, seed, attempt, stamp, target, source):
+    def fake(a, seed, stamp, target, source):
         calls.append(seed)
         em = memguard.EpisodeMem(4 * GB, 6 * GB)
         em.start(16 * GB)
         em.sample(avail_min_kb, 1 * GB)
         em.end(16 * GB, 1 * GB)
-        row = {'arm': 'T', 'seed': seed, 'attempt': attempt, 'status': 'failure', 'success': False,
+        row = {'arm': 'T', 'seed': seed, 'attempt': 0, 'status': 'failure', 'success': False,
                'wall_s': 1.0, 'target': target}
         row.update(memguard.row_fields(em.as_row()))
         return row
@@ -345,10 +346,15 @@ def test_dry_run_prints_the_memory_limits_and_starts_and_writes_nothing():
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, 'out')
         code, text = _main(['--out', out, '--glue', '/g', '--arms', 'T', '--seeds', '3', '--dry-run',
-                            '--camera', 'hand', '--min-avail-gb', '3', '--peak-report-gb', '5'])
+                            '--setup', 'none', '--camera', 'hand', '--min-avail-gb', '3',
+                            '--peak-report-gb', '5'])
         assert code is None
         assert 'memory guard: stop under 3.00 GB MemAvailable' in text and 'flag over 5.00 GB peak RSS' in text
-        assert '--sb-camera hand' in text and not os.path.exists(out)
+        assert '--sb-camera hand' in text and '--sb-setup' not in text and not os.path.exists(out)
+        # the default is the comparison's set-up, with no camera flag of its own
+        code, text = _main(['--out', out, '--glue', '/g', '--arms', 'T', '--seeds', '3', '--dry-run'])
+        assert code is None and '--sb-setup c2' in text and '--sb-camera' not in text
+        assert 'nice -n 10 ' in text and not os.path.exists(out)
 
 
 def test_the_stop_line_and_the_closing_report():

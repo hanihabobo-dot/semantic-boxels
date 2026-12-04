@@ -4,6 +4,7 @@ found 2026-11-06) and what it writes there (logs/, temp/, boxel_data.json, all
 gitignored) is moved into the episode's run directory.  No episode is started:
 the 'pipeline' is a stub that writes the same kinds of files."""
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -252,3 +253,139 @@ def test_sigterm_to_the_batch_ends_the_episode_group_and_frees_the_lock(tmp_path
     other = os.open(str(tmp_path / 'lock'), os.O_RDWR)
     fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)          # free: the batch let go before it exited
     os.close(other)
+
+# ---- the comparison on our table (C2): the two commands, the order, one attempt per seed and arm -------
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+
+
+def _c2_args(tmp_path, **kw):
+    ns = dict(no_lock=True, glue='/g', wait_max=1, sb_snapshot='/s', out=str(tmp_path), occluders=2,
+              cap=60, setup='c2', camera='fixed', code='test', min_avail_gb=0.0, peak_report_gb=6.0,
+              seeds='3', targets=None)
+    ns.update(kw)
+    return argparse.Namespace(**ns)
+
+
+def test_our_arm_runs_the_launchers_command_for_the_papers_table_at_nice_10(tmp_path):
+    cmd, env = batch.sb_command(_c2_args(tmp_path), 7)
+    assert cmd == ['nice', '-n', '10', batch.PY_O, '/s/test_full_pipeline.py', '--no-gui',
+                   '--scene', 'random-pairs', '--seed', '7', '--goal', 'holding', '--n-occluders', '2',
+                   '--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on', '--hide-from', 'arm']
+    assert env['PYTHONHASHSEED'] == '0'
+
+
+def test_the_tampura_planner_runs_the_named_setup_with_our_arms_target(tmp_path):
+    cmd, env = batch.t_command(_c2_args(tmp_path), '/d', 7, 'blue_object')
+    assert cmd[:3] == ['nice', '-n', '10'] and cmd[3] == batch.PY_T
+    assert cmd[cmd.index('--sb-setup') + 1] == 'c2' and '--sb-camera' not in cmd
+    assert cmd[cmd.index('--sb-target') + 1] == 'blue_object'
+    assert cmd[cmd.index('--sb-seed') + 1] == cmd[cmd.index('--global-seed') + 1] == '7'
+    assert env['PYTHONPATH'] == '/g' and env['PATH'].startswith(batch.TW + '/.venv/bin')
+    old, _ = batch.t_command(_c2_args(tmp_path, setup='none', camera='hand'), '/d', 7, None)
+    assert old[old.index('--sb-camera') + 1] == 'hand'
+    assert '--sb-setup' not in old and '--sb-target' not in old
+
+
+def _fake_episodes(log, s_target='orange_object'):
+    def fake_s(a, seed, stamp):
+        log.append(('S', seed))
+        return {'arm': 'S', 'seed': seed, 'attempt': 0, 'status': 'crashed', 'success': False,
+                'wall_s': 1.0, 'target': s_target}
+
+    def fake_t(a, seed, stamp, target, source):
+        log.append(('T', seed, target, source))
+        return {'arm': 'T', 'seed': seed, 'attempt': 0, 'status': 'crashed', 'success': False,
+                'wall_s': 1.0, 'target': target}
+    return fake_s, fake_t
+
+
+def test_each_arm_runs_a_seed_once_ours_first_and_a_crash_is_never_run_again(tmp_path, monkeypatch, capsys):
+    log = []
+    fake_s, fake_t = _fake_episodes(log)
+    monkeypatch.setattr(batch, 'episode_s', fake_s)
+    monkeypatch.setattr(batch, 'episode_t', fake_t)
+    results = str(tmp_path / 'results.jsonl')
+    a = _c2_args(tmp_path, seeds='5,3')
+    batch.run_seeds(a, ['S', 'T'], {}, batch.load_rows(results), results, [])
+    assert log == [('S', 5), ('T', 5, 'orange_object', 'S record'),          # both arms, then the next seed
+                   ('S', 3), ('T', 3, 'orange_object', 'S record')]
+    rows = batch.load_rows(results)
+    assert sorted(rows) == [('S', 3), ('S', 5), ('T', 3), ('T', 5)]
+    batch.run_seeds(a, ['S', 'T'], {}, rows, results, [])                     # the batch is started again
+    assert len(log) == 4                                                       # no crashed episode ran again
+    with open(results) as f:
+        assert len(f.readlines()) == 4
+
+
+def test_a_seed_whose_s_row_is_on_file_gives_its_target_to_arm_t(tmp_path, monkeypatch, capsys):
+    log = []
+    fake_s, fake_t = _fake_episodes(log)
+    monkeypatch.setattr(batch, 'episode_s', fake_s)
+    monkeypatch.setattr(batch, 'episode_t', fake_t)
+    results = str(tmp_path / 'results.jsonl')
+    batch.append_row(results, {'arm': 'S', 'seed': 3, 'attempt': 0, 'status': 'success', 'success': True,
+                               'target': 'blue_object'})
+    batch.run_seeds(_c2_args(tmp_path), ['S', 'T'], {}, batch.load_rows(results), results, [])
+    assert log == [('T', 3, 'blue_object', 'S record')]
+
+
+def test_when_our_run_names_no_target_the_setup_only_pass_does(tmp_path, monkeypatch, capsys):
+    log = []
+    fake_s, fake_t = _fake_episodes(log, s_target=None)
+    monkeypatch.setattr(batch, 'episode_s', fake_s)
+    monkeypatch.setattr(batch, 'episode_t', fake_t)
+    monkeypatch.setattr(batch, 'derive_target', lambda a, seed, stamp: 'blue_object')
+    results = str(tmp_path / 'results.jsonl')
+    batch.run_seeds(_c2_args(tmp_path), ['S', 'T'], {}, {}, results, [])
+    assert log == [('S', 3), ('T', 3, 'blue_object', 'derived from the SB setup')]
+
+
+def test_arm_t_before_arm_s_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, 'argv', ['batch.py', '--out', str(tmp_path / 'o'), '--glue', 'x', '--arms', 'T,S'])
+    with pytest.raises(SystemExit) as e:
+        batch.main()
+    assert 'S runs before T' in str(e.value) and not (tmp_path / 'o').exists()
+
+
+def _fake_t_process(rc, timed_out, record):
+    def fake_run(a, cmd, cwd, env, console, cap, stop_at=None, pre=None, post=None, mem=None, label=''):
+        if record is not None:
+            os.makedirs(os.path.join(cwd, 'run'))
+            with open(os.path.join(cwd, 'run', 'tampura_on_sb_episode.json'), 'w') as f:
+                json.dump(record, f)
+        with open(console, 'w') as f:
+            f.write('first line\nlast line of the console\n')
+        return rc, 12.0, timed_out, 0.0, {'start': [1.0, 1.0, 1.0], 'end': [1.0, 1.0, 1.0]}
+    return fake_run
+
+
+DONE = {'status': 'done', 'world_held': True, 'tampura_reward': True, 'actions': ['pick(a, g)'],
+        'n_actions_executed': 1, 't_first_reward': 1, 'max_steps': 20,
+        'scene': {'target_replica': 'blue_object', 'target_matches_replica': True},
+        'setup': {'sb_goal': 'held'}}
+
+
+def test_a_process_that_dies_after_writing_its_record_keeps_that_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch, 'run_under_lock', _fake_t_process(139, False, DONE))
+    row = batch.episode_t(_c2_args(tmp_path, glue=REPO, sb_snapshot=REPO), 3, 'STAMP', 'blue_object', 'S record')
+    assert (row['rc'], row['status'], row['success']) == (139, 'success', True)
+    assert row['target_matches_replica'] is True and row['setup_resolved'] == {'sb_goal': 'held'}
+    assert row['nice'] == 10 and row['code'] == 'test' and row['attempt'] == 0
+    # their carry is kinematic: no drop can happen, a collision is not detected, so a success is "not known"
+    assert row['drops'] == 0 and row['collisions'] is None and row['partial_success'] is None
+    assert json.loads(json.dumps(row)) == row
+
+
+def test_an_episode_over_the_cap_is_a_failure_even_when_its_record_was_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch, 'run_under_lock', _fake_t_process(-1, True, DONE))
+    row = batch.episode_t(_c2_args(tmp_path, glue=REPO, sb_snapshot=REPO), 3, 'STAMP', 'blue_object', 'S record')
+    assert (row['status'], row['success'], row['record_written_before_cap']) == ('cap', False, True)
+    assert row['partial_success'] is False
+
+
+def test_a_crash_without_a_record_is_a_failure_with_the_consoles_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch, 'run_under_lock', _fake_t_process(1, False, None))
+    row = batch.episode_t(_c2_args(tmp_path, glue=REPO, sb_snapshot=REPO), 3, 'STAMP', 'blue_object', 'S record')
+    assert (row['status'], row['success']) == ('crashed', False)
+    assert row['crash'].endswith('last line of the console\n') and row['target_replica'] is None

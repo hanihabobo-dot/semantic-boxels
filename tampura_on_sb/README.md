@@ -1,21 +1,35 @@
-# tampura_on_sb: TAMPURA's planner and find_dice task model on our scene
+# tampura_on_sb: the TAMPURA planner on our table
 
-Path 5 (2026-11-06). TAMPURA as released (planner, find_dice task model,
-`find_dice.yml` unchanged), run on the scene `run boxels` builds. The glue is
-data and a driver; the full list, with numbers and the diffs against TAMPURA's
-own files, is `archive/tampura_bridge_plan_2026-10-25/tracks/reverse/GLUE.md`.
+TAMPURA's planner, its find_dice task model and `find_dice.yml`, run on the
+scene `run boxels` builds (card C2: ours against the TAMPURA planner on our
+table). The glue is data and a driver; TAMPURA's own tree is never edited.
+First written 6 Nov 2026 on the code of that day, ported to this layout on
+4 Dec 2026 with Hani's picks for the comparison as switches.
 
 | file | what |
 |---|---|
-| `sb_scene.py` | reads the scene from our `BoxelTestEnv(random_pairs_scene(K, 0, seed))`, shifts it rigidly into TAMPURA's frame |
-| `box_models.py` | box meshes with TAMPURA's own saved-grasp library |
-| `sb_robot.py` | their Panda at our base pose, their `Camera` class at our camera; mode `hand`: their own hand camera for every image (deviation D-1); mode `hand_looks`: a variant, the hand camera at every conf but home |
-| `sb_env.py` | `find_dice_sb`: their `FindDiceEnv` with four swapped blocks in `initialize` |
-| `run_planner.py` | their driver, copied, plus the glue's flags and the episode record |
-| `score.py` | TAMPURA's reward and the world-state test (target held at the end) |
-| `batch.py`, `analysis.py` | the laptop and cluster batch runner and the tables |
-| `memguard.py` | the batch's memory guard (rule 16): readers of `/proc`, the stop and flag decisions, one episode's `mem` record; standard library only, so its tests run on Windows |
-| `compare_cameras.py` | the three-column table: our arm, TAMPURA with our fixed camera, TAMPURA with its hand camera (looks and look loops per seed, the first image, pairs), and a table of the `hand_looks` variant's rows |
+| `sb_scene.py` | builds our scene in our own `BoxelTestEnv` as our driver has it at its first image (arm at its start joints, 50 settle steps, the arm camera's view), reads it and shifts it rigidly into TAMPURA's frame (+0.4 m in x, the table top to z = 0) |
+| `box_models.py` | box meshes with a saved-grasp library in TAMPURA's format: `top` (4 grasps from above) or `tilted` (28) |
+| `sb_robot.py` | their Panda at our base pose; camera mode `hand`: their own hand camera for every image, as find_dice runs |
+| `sb_env.py` | `find_dice_sb`: their `FindDiceEnv` with four swapped blocks in `initialize`, and the switches below |
+| `run_planner.py` | their driver, copied, plus the glue's flags, a timer around `policy.get_action` and the episode record |
+| `score.py` | TAMPURA's reward and the world test (target held at the end), the times up to the first reward |
+| `batch.py`, `analysis.py` | the harness (both arms per seed, ours first) and the tables |
+| `memguard.py` | the harness's memory guard (rule 16): readers of `/proc`, the stop and flag decisions, one episode's `mem` record; standard library only, so its tests run on Windows |
+
+## The switches (each a deviation from find_dice as shipped)
+
+| switch | default (the batches up to 12 Nov) | other value | Hani's pick for C2 |
+|---|---|---|---|
+| `--sb-camera` | `fixed`: our env's own camera | `hand`: their hand camera for every image; `hand_looks`: a variant | `hand` |
+| `--sb-hide-from` | `fixed`: targets hidden from our env's own camera | `arm`: hidden from the arm camera's start view, as our own runs | `arm` |
+| `--sb-start` | `home`: their arm starts at their home joints | `ours`: at our arm's start joints on our table; their home stays their home | `ours` |
+| `--sb-floor` | `table`: find_dice's floor is our whole table top | `clip`: the part inside their own table's outline (x 0.15 to 0.865, y -0.5 to 0.5 in their frame); the whole top stays an obstacle | `clip` |
+| `--sb-goal` | `shipped`: target held and arm at home | `held`: their `holding_die` expression alone | `held` |
+| `--sb-grasps` | `top`: 4 saved grasps per box | `tilted`: 28 | `tilted` |
+
+`--sb-setup c2` fixes all six to the picks; a switch that contradicts it is
+refused. The episode record carries the resolved switches.
 
 No absolute path of the laptop is in any module except `batch.py`'s defaults,
 and those come from environment variables:
@@ -29,65 +43,59 @@ SB_ARM_O_PYTHON    the interpreter of our pipeline (arm S) (default /root/armO-v
 ## One episode
 
 TAMPURA's venv (`$TAMPURA_WORK/.venv`, its bin first on `PATH`: SymK shells out
-to a bare `python`), the checkout that holds `tampura_on_sb/` and `boxel_env.py`
+to a bare `python`), the checkout that holds `tampura_on_sb/` and our pipeline
 on `PYTHONPATH`, the run directory as cwd (TAMPURA writes `temp/` relative to
 it):
 
 ```
-cd RUNDIR && PATH=$TW/.venv/bin:$PATH VIRTUAL_ENV=$TW/.venv PYTHONPATH=CHECKOUT PYTHONHASHSEED=0 \
+cd RUNDIR && PATH=$TW/.venv/bin:/usr/bin:/bin VIRTUAL_ENV=$TW/.venv PYTHONPATH=CHECKOUT PYTHONHASHSEED=0 \
   $TW/.venv/bin/python -u CHECKOUT/tampura_on_sb/run_planner.py \
   --config $TW/tampura_environments/env_configs/find_dice.yml --task find_dice_sb \
-  --global-seed N --sb-seed N --sb-occluders K --sb-target NAME --save-dir RUNDIR/run
+  --global-seed N --sb-seed N --sb-setup c2 --sb-target NAME --save-dir RUNDIR/run
 ```
 
-`--sb-target` is the object arm S drew for the cell (`Target: <name>` in its
-console); without it the glue takes the only hidden target, or replicates SB's
-draw among several (`random.Random(seed).choice(hidden)`, flagged in the record as
-`replicated_draw`; checked on seeds 5, 7, 10, 11 at 2 occluders, so a batch or cell
-passes the S row's own draw instead). `--sb-camera fixed` (default) takes every image
-from our fixed camera; `--sb-camera hand` takes every image, the first one at the home
-conf included, from TAMPURA's own hand camera and intrinsics, as find_dice runs, in the
-executing world and in the belief's sim world alike (deviation D-1: a sensor SB does
-not have; the record's `camera` and the per-look `looks` entries say what each look
-showed); `--sb-camera hand_looks` is a variant that takes the first image (arm at home)
-from our camera and every other image from the hand camera. `--vis 1` opens the GUI.
-The record is
-`RUNDIR/run/tampura_on_sb_episode.json` (status done/crashed, TAMPURA's reward,
-`world_held`, `arm_at_home_world`, actions, planning and loop time, the scene).
+`--sb-target` is the object our own run drew for the seed (`Target: <name>` in
+its console). Without it the glue takes the only hidden target, or replicates
+our driver's draw among several (`random.Random(seed).choice(hidden)`, flagged
+in the record as `replicated_draw`); with it the replica is recorded beside it
+as a cross-check (`target_replica`, `target_matches_replica`). `--vis 1` opens
+the GUI. The record is `RUNDIR/run/tampura_on_sb_episode.json`: status done or
+crashed, the switches, TAMPURA's reward, `world_held`, the actions, the looks,
+planning and loop time (whole episode and up to the first reward), and the
+scene record: the target's pixels in its first image and in ours, the grid's
+size and box, the floor box, the start conf and what it touches, the two start
+views and their gap, each object's footprint against the grid's start, the
+grasps per object.
 
 ## A batch
 
 ```
-python3 -I -B CHECKOUT/tampura_on_sb/batch.py --out OUT --seeds 0,2,5,10-12 --occluders K \
-  --glue CHECKOUT [--sb-snapshot STABLE_CHECKOUT] [--arms S,T | T] [--cap 1800] \
-  [--camera fixed|hand|hand_looks] [--no-lock] [--targets targets.json] [--dry-run] \
-  [--min-avail-gb 4] [--peak-report-gb 6]
+python3 -I -B CHECKOUT/tampura_on_sb/batch.py --out OUT --seeds 33045,33087 \
+  --sb-snapshot CHECKOUT --glue CHECKOUT --code "<commit>" [--cap 1800] [--arms S,T] \
+  [--setup c2|none] [--targets targets.json] [--dry-run] [--min-avail-gb 4] [--peak-report-gb 6]
 ```
 
-- Laptop: both arms per seed, one after another, each episode under the
-  pipeline lock (waits for Hani's runs). Cluster node: `--arms T --no-lock`
-  (one episode at a time per node by construction) with `--targets`, a JSON
-  `{"<seed>": "<target name>"}` for the occluder count; `--dry-run` prints
-  every command line and stops.
-- Arm S (laptop only) runs in place in `--sb-snapshot`: cwd = the frozen checkout, as
-  under the launcher, because the stable pipeline joins a relative log path onto its
-  module directory and crashes at its first debug export from any other cwd. What it
-  writes there (`logs/`, `temp/`, `boxel_data.json`, all gitignored) is moved into the
-  episode's run directory before the lock is released; any other new top-level entry
-  stays and is reported (`harvest.unexpected` in the row).
-- `--camera` is arm T's camera mode (`--sb-camera` of the driver; arm S has no such
-  choice); every T row records it (`camera`) and the `looks` of its record.
-- One `--out` per occluder count and camera mode. `OUT/results.jsonl` gets one row per
-  episode: seed, occluders, arm, attempt, status (success, failure, cap,
-  crashed), `success` (target held, kill cap `cap_s`), `success_900` (same,
-  wall time at most 900 s), `wall_s`, `rc`, `loadavg` (start and end),
-  `host`, `slurm_job_id`, `target` and `target_source`, TAMPURA's reward,
-  steps, planning time, the actions; a crash keeps its traceback tail.
-- A rerun skips every episode `results.jsonl` already holds. A crashed
-  episode is run once more; if that crashes too, the seed leaves the pairs
-  (`analysis.py` lists it apart).
-- `python3 -I -B CHECKOUT/tampura_on_sb/analysis.py OUT` writes `OUT/summary.txt`
-  (Wilson intervals, the pairs, exact McNemar, both wall budgets, crashes apart).
+- Both arms per seed, ours first (the TAMPURA planner's target is the one ours
+  named), each episode under the pipeline lock for itself, at nice 10, with a
+  10 s pause after it; `--dry-run` prints every command line and stops.
+- One result per seed and arm: the first attempt. A crash, a hang and an
+  episode over the cap are failures of that arm; nothing is run again. A
+  process that dies after writing its result record keeps that result. A rerun
+  of the batch skips every episode `results.jsonl` already holds.
+- Our arm runs in place in `--sb-snapshot` (cwd = the checkout, as under the
+  launcher). What it writes there (`logs/`, `temp/`, `boxel_data.json`, all
+  gitignored) is moved into the episode's run directory before the lock is
+  released; any other new top-level entry stays and is reported
+  (`harvest.unexpected` in the row).
+- `OUT/results.jsonl` gets one row per episode: seed, arm, status (success,
+  failure, cap, crashed), `success` (target held at the end, in that arm's own
+  world), `wall_s`, `loadavg` (start and end), `target` and `target_source`,
+  the drop and collision fields of rule 18 with clean and partial success, the
+  code, and per arm its own record's fields.
+- `python3 -I -B CHECKOUT/tampura_on_sb/analysis.py OUT` writes `OUT/summary.txt`:
+  the checks that must be empty, success with Wilson intervals, the pairs,
+  partial success, wall time and load, actions, how each failure ends, a line
+  per seed.
 - A TAMPURA episode folder is about 24 MB (their `pddl_t=*` folders): keep the
   records and `get_action_spans.jsonl`, drop the rest once the row is written.
 
@@ -118,10 +126,15 @@ log gets `STOPPED_LOW_MEMORY ...`, `OUT/STOPPED_LOW_MEMORY.txt` holds the line a
 code is 4; a rerun skips the rows already in `results.jsonl`. SIGTERM or SIGHUP to the
 batch ends the running episode's process group and frees the lock before it exits
 (kill the batch by its own pid, never with SIGKILL, which would leave the episode
-running without the lock). The names are the ones path 7's guard uses (`mem`,
-`peak_over_6gb`, `STOPPED_LOW_MEMORY`, exit code 4).
+running without the lock).
 
-Tests: `tests/test_tampura_memguard.py` and `tests/test_tampura_batch_memory.py` (fakes,
-no process; they run on Windows: `python -I -B scripts/run_plain_tests.py <file>` from
-the path 5 scripts folder, or pytest) and, in WSL only, the real-process tests at the
-end of `tests/test_tampura_batch.py`.
+## Tests
+
+No simulator (they run on Windows too): `tests/test_tampura_analysis.py`,
+`test_tampura_memguard.py`, `test_tampura_batch_memory.py`. In WSL: the real
+processes and the lock in `tests/test_tampura_batch.py`; in arm T's venv the
+switches, the floor, the world, the reward and the first-reward times
+(`test_tampura_c2_setup.py`), the cameras (`test_tampura_sb_camera.py`,
+`test_hide_from_tampura.py`), the grasps (`test_tampura_sb_grasps.py`), the
+table slab (`test_tampura_sb_table.py`); in either venv the scene loader
+(`test_hide_from_glue.py`, `test_tampura_sb_scene.py`).
