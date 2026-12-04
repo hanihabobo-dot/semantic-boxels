@@ -257,26 +257,33 @@ pipeline lock: its caller runs it under `flock /root/sb_pipeline.lock`, and
 whole episodes go through the health gate (`gate_run.ps1`).
 
 ```
-python tools/readable/record_episode.py --episode rp0_look --mode record --run-dir DIR
-python tools/readable/record_episode.py --episode rp0_look --mode replay --tape DIR/tape --run-dir DIR2 [--trace-main]
+python tools/readable/record_episode.py --episode rpP0_look --mode record --run-dir DIR
+python tools/readable/record_episode.py --episode rpP0_look --mode replay --tape DIR/tape --run-dir DIR2 [--trace-main]
 python tools/readable/record_episode.py --episode r140 --mode first-plan --run-dir DIR
-python tools/readable/record_episode.py --record-set TAPES [--episodes r140,r141,r204,r293,rp0_look,rp1o3_look,stack0_look]
+python tools/readable/record_episode.py --record-set TAPES [--episodes rP140,rP141,rP204,rP293,rpP0_look,rpP1o3_look,stackP0_look]
 python tools/readable/record_episode.py --episode r140 --print-argv
 python tools/readable/record_episode.py --renorm DIR
 python tools/readable/record_episode.py --coverage DIR/rec/main_lines.json [...]
 ```
 
-Episodes (`ARM_R_EPISODES`, the default of `--episodes`): `r140`, `r141`,
-`r204`, `r293` (arm R on TAMPURA's generated find_dice scene of that seed:
-the harness's command for arm O, then the declared string, which names
-`--interior-regions on --look boxel --eye arm` itself), and `rp0_look`,
-`rp1o3_look`, `stack0_look` (the tabletop bases of `TABLETOP`: random-pairs
-seed 0 with 2 occluders as `run boxels` builds it, seed 1 with 3 occluders
-since seed 1 with 2 is a pre-flight rejection, and the stack scene seed 0;
-each as `run boxels -Headless -Look boxel -Eye arm` starts it). The
-tabletop entries add `--interior-regions off` at the end: their tapes were
-recorded while that was the tabletop's default, and the parser's default is
-on now. Any entry with `_m7off` is its `--m7 off` twin.
+Episodes (`ARM_R_EPISODES`, the default of `--episodes`): the seven runs
+made again on 4 Dec 2026 with that day's code, each under its old name with
+a P after the letters. `rP140`, `rP141`, `rP204`, `rP293`: arm R on
+TAMPURA's generated find_dice scene of that seed (the harness's command for
+arm O, then the declared string, which names `--interior-regions on --look
+boxel --eye arm` itself); `rP<seed>` has the argv of `r<seed>`.
+`rpP0_look`, `rpP1o3_look`, `stackP0_look`: the tabletop as `run boxels
+-Headless` starts it today (random-pairs seed 0 with the launcher's 2
+occluders, seed 1 with 3 occluders, the stack scene seed 0; `--look boxel
+--eye arm --interior-regions on --hide-from arm`). Any entry with `_m7off`
+is its `--m7 off` twin.
+
+The seven tapes of 25 Nov 2026 (`ARM_R_EPISODES_25NOV`: `r140`, `r141`,
+`r204`, `r293`, `rp0_look`, `rp1o3_look`, `stack0_look`) are kept and
+their entries still resolve; the three tabletop ones name the values their
+tapes were recorded with (`TABLETOP_AS_RECORDED`). Two later changes of the
+planner's start facts have no switch, so these tapes do not replay on
+today's code and no pin replays them.
 
 Modes, all patching inside the child only (an import hook sets them right
 after the module has been executed, so the entry's import order is kept):
@@ -316,8 +323,8 @@ reasons and dispatcher branches of `main` that a traced replay reached
 
 Group `episode` of `pin_outputs.py` (11 pins, and one `p47_scripted_<scenario>`
 per scenario of `scripted_tapes.SCENARIOS`): `p30_planner_failed` and
-`p30_binding_death` (rp0_look with a synthetic one-call tape),
-`p34_start_rp0_look`, `p46_bridge_start_r140` (needs the bridge venv), and
+`p30_binding_death` (rpP0_look with a synthetic one-call tape),
+`p34_start_rpP0_look`, `p46_bridge_start_r140` (needs the bridge venv), and
 `p47_replay_<episode>` for the episodes of `ARM_R_EPISODES` in
 `record_episode.py` (need `READABLE_TAPES`, the folder of `--record-set`;
 the r entries need the bridge venv). On the checkpoint:
@@ -346,14 +353,14 @@ call is a row of the pin's `stubs.json`.
 
 | scenario | source and rule | branch reached |
 |---|---|---|
-| `empty_hand_place`, `_carry`, `_stack` | the first plan of rp0_look or rp1o3_look with a place, a move after a pick, stack0_look's first plan with a stack; stub: EmptyHandError at the place or stack entry, a carry loss | step_end empty_hand (three sites) |
-| `integrity_replan` | the first plan of rp0_look or rp1o3_look that holds a look into a hiding region; stub: a disturbed bystander after the first move | integrity_replan |
+| `empty_hand_place`, `_carry`, `_stack` | the first plan of a tabletop recording (then of a find_dice one) with a place, a move after a pick, the stack recording's (`STACK`) first plan with a stack; stub: EmptyHandError at the place or stack entry, a carry loss | step_end empty_hand (three sites) |
+| `integrity_replan` | the first plan of rpP0_look or rpP1o3_look that holds a look into a hiding region; stub: a disturbed bystander after the first move | integrity_replan |
 | `knocked_off_table` | the same with the look's object (the goal object) knocked off | exit knocked_off_table |
 | `integrity_after_place` | the first plan with a place that ended ok; stub: a disturbed bystander after that place (label `plan#N place(`) | integrity_replan at the place site |
-| `integrity_after_stack` | stack0_look; stub: a disturbed bystander after its stack | integrity_replan at the stack site (then success: the stack was the goal) |
+| `integrity_after_stack` | the stack recording (`STACK`); stub: a disturbed bystander after its stack | integrity_replan at the stack site (then success: the stack was the goal) |
 | `knocked_after_pick` | the first plan with a look into a hiding region and a pick that ended ok; stub: the goal object knocked off after that pick, while holding | integrity_replan at the pick site, exit knocked_off_table |
 | `pick_giveup` | the first plan whose look into a hiding region gave look_ok and went on, up to the pick of its object, the pick alone twice; stub: that object's picks fail | look_ok, pick_failure x3, exit pick_giveup |
-| `home_split` | the last plan of r140, r141, r204 or r293 that ends with a move to q_home after a pick, split before that move | success one plan later (the at_home_ok path) |
+| `home_split` | the last plan of rP140, rP141, rP204 or rP293 that ends with a move to q_home after a pick, split before that move | success one plan later (the at_home_ok path) |
 | `home_not_reached` | the same plan, its final move twice more; stub: readback 0.01 rad off | home_not_reached |
 
 A tape set without a source for a rule makes the pin error with the rule's

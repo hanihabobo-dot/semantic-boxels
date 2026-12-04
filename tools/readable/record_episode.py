@@ -16,8 +16,11 @@ Episodes: r<seed> (the paper's arm R on a generated find_dice scene: the
 harness's command for arm O, then the declared string, see "The entries"),
 a tabletop base of TABLETOP with _look (the tabletop start `run boxels
 -Headless -Look boxel -Eye arm`), and any of these with _m7off (its --m7
-off twin).  The parent takes an episode's argv from its entry only; it
-refuses positional arguments.
+off twin).  The seven recordings made again on 4 Dec 2026 have a P after
+the letters: rP<seed> (r<seed>'s argv under the new tape's name) and a new
+tabletop base with _look (stackP<seed>, rpP<seed>, rpP<seed>o<n>: what
+`run boxels -Headless` builds today).  The parent takes an episode's argv
+from its entry only; it refuses positional arguments.
 --record-set counts, at storing, the ledger rows SPEC D3 and D4 decide on
 (STORED.json beside each tape, STORE.json over the set), records a run
 that holds m7_suspension rows again at once with execution.M7_SUSPEND_S =
@@ -157,16 +160,26 @@ TABLETOP_AS_RECORDED = ['--interior-regions', 'off', '--pick-blockers', 'off',
 # -Headless` builds for the seed (run.ps1: the scene's flags, then -Look boxel
 # and -Eye arm, then the paper's setup it always adds), then the recorder's
 # own additions.  No TABLETOP_AS_RECORDED: the names cannot be mistaken for
-# the three old tapes, which keep their own table.
+# the three old tapes, which keep their own table.  rpP<seed>o<n> is the
+# seed with n occluders (`run boxels -Seed N -Occluders n -Headless`); the
+# launcher's own count has no o form (one argv, one name), and the stack
+# scene, which is built without the count, has none either.
 TABLETOP_NEW = {
     'stackP': ['--scene', 'stack', '--goal', 'stack', '--n-occluders', '0'],
     'rpP': ['--scene', 'random-pairs', '--goal', 'holding', '--n-occluders', '2'],
 }
 RUN_BOXELS_SETUP = ['--interior-regions', 'on', '--hide-from', 'arm']    # run.ps1 adds it to every run boxels
-_NEW_TABLETOP = re.compile(r'(?P<kind>stackP|rpP)(?P<seed>0|[1-9][0-9]*)$')
-# The episodes of pins 34, 46 and 47: arm R, the look with the robot camera,
-# on generated scenes and on the tabletop.
-ARM_R_EPISODES = ('r140', 'r141', 'r204', 'r293', 'rp0_look', 'rp1o3_look', 'stack0_look')
+_NEW_TABLETOP = re.compile(r'(?P<kind>stackP|rpP)(?P<seed>0|[1-9][0-9]*)(?:o(?P<occ>[1-9][0-9]*))?$')
+# The episodes of pin 47: arm R, the look with the robot camera, on generated
+# scenes and on the tabletop.  Since 4 Dec 2026 these are the seven runs made
+# again with that day's code (Hani, 4 Dec: "7 runs again with today's code"),
+# each under its old name with a P after the letters: the four find_dice
+# scenes again, and on the tabletop the same seed, counts and goal as
+# `run boxels -Headless` starts them now.  The seven tapes of 25 Nov
+# (ARM_R_EPISODES_25NOV) are kept and their entries still resolve; two later
+# changes of the planner's start facts have no switch, so they do not replay.
+ARM_R_EPISODES = ('rP140', 'rP141', 'rP204', 'rP293', 'rpP0_look', 'rpP1o3_look', 'stackP0_look')
+ARM_R_EPISODES_25NOV = ('r140', 'r141', 'r204', 'r293', 'rp0_look', 'rp1o3_look', 'stack0_look')
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +198,9 @@ ARM_R_EPISODES = ('r140', 'r141', 'r204', 'r293', 'rp0_look', 'rp1o3_look', 'sta
 #                     the recorder needs the entry's plain exit).  SPEC D2.
 #                     The declared string names the look, the camera and
 #                     interior regions itself.
+#   rP<seed>          r<seed>'s entry, word for word, under the name of the
+#                     tape made again on 4 Dec 2026 (the spec's 'again_of'
+#                     names r<seed>).
 #   <base>_look       a TABLETOP base as `run boxels -Headless -Look boxel
 #                     -Eye arm` starts it (PLAN 5.8's tabletop start in R;
 #                     run.ps1 adds ` --look boxel` and ` --eye arm` after the
@@ -212,7 +228,7 @@ TWIN_SUFFIX = '_m7off'
 LOOK_SUFFIX = '_look'
 LOOK_ARGV = ['--look', 'boxel', '--eye', 'arm']    # run.ps1's -Look boxel and -Eye arm
 HEADLESS_WORD = '--no-gui'      # what -Headless adds to run boxels (every TABLETOP base)
-_CONFIG_ENTRY = re.compile(r'(?P<cfg>r)(?P<seed>[1-9][0-9]*)$')
+_CONFIG_ENTRY = re.compile(r'(?P<cfg>r)(?P<again>P?)(?P<seed>[1-9][0-9]*)$')
 # The recorder's own additions at the end of every entry's argv (the
 # departures from the command an entry reproduces); a twin's --m7 off goes
 # before them.
@@ -362,12 +378,13 @@ def _config_entry(cfg, seed):
 
 
 def entry(name):
-    """The spec of episode `name`: r<seed> (configuration R on a generated
-    scene), a TABLETOP base with LOOK_SUFFIX (R on the tabletop), or either
-    with TWIN_SUFFIX (its --m7 off twin).  A fresh dict on every call, with
-    'kind', 'config', 'argv', 'm7' ('default' or 'off'), 'gen' for the
-    bridge, 'tabletop_of' for the tabletop and, for a twin, 'twin_of'.
-    EntryError for any other name."""
+    """The spec of episode `name`: r<seed> or rP<seed> (configuration R on a
+    generated scene), a TABLETOP base or a new tabletop base with LOOK_SUFFIX
+    (R on the tabletop), or any of them with TWIN_SUFFIX (its --m7 off
+    twin).  A fresh dict on every call, with 'kind', 'config', 'argv', 'm7'
+    ('default' or 'off'), 'gen' for the bridge ('again_of' for rP<seed>),
+    'tabletop_of' for the tabletop ('new' for a new base) and, for a twin,
+    'twin_of'.  EntryError for any other name."""
     if not isinstance(name, str) or not name:
         raise EntryError(f'no episode {name!r}')
     twin = name.endswith(TWIN_SUFFIX)
@@ -380,18 +397,28 @@ def entry(name):
         spec = {'kind': 'boxels', 'argv': argv[:i] + LOOK_ARGV + argv[i:] + TABLETOP_AS_RECORDED,
                 'config': 'R', 'tabletop_of': tabletop}
     elif new is not None:
-        scene = TABLETOP_NEW[new['kind']]
+        scene = list(TABLETOP_NEW[new['kind']])
+        if new['occ'] is not None:
+            if new['kind'] != 'rpP':
+                raise EntryError(f'no episode {name!r}: the stack scene is built without the occluder count; '
+                                 f'its name is {new["kind"]}{new["seed"]}{LOOK_SUFFIX}')
+            if new['occ'] == scene[-1]:
+                raise EntryError(f'no episode {name!r}: {scene[-1]} occluders is what run boxels passes itself; '
+                                 f'its name is {new["kind"]}{new["seed"]}{LOOK_SUFFIX}')
+            scene[-1] = new['occ']
         argv = ([HEADLESS_WORD] + scene[:2] + ['--seed', new['seed']] + scene[2:] + LOOK_ARGV
                 + RUN_BOXELS_SETUP + [DEPARTURE_FLAG, 'normal', '--no-telemetry'])
         spec = {'kind': 'boxels', 'argv': argv, 'config': 'R', 'tabletop_of': tabletop, 'new': True}
     else:
         m = _CONFIG_ENTRY.match(base)
         if m is None:
-            raise EntryError(f'no episode {name!r}: the names are r<seed> for a generated scene and a tabletop '
-                             f'base ({", ".join(sorted(TABLETOP))}, or a new one '
-                             f'{"<seed>, ".join(sorted(TABLETOP_NEW))}<seed>) with {LOOK_SUFFIX}, each also '
-                             f'with {TWIN_SUFFIX}')
+            raise EntryError(f'no episode {name!r}: the names are r<seed> or rP<seed> for a generated scene and '
+                             f'a tabletop base ({", ".join(sorted(TABLETOP))}, or a new one '
+                             f'{"<seed>, ".join(sorted(TABLETOP_NEW))}<seed>, rpP<seed>o<n>) with {LOOK_SUFFIX}, '
+                             f'each also with {TWIN_SUFFIX}')
         spec = _config_entry(m['cfg'], int(m['seed']))
+        if m['again']:
+            spec['again_of'] = f'{m["cfg"]}{m["seed"]}'
     spec['m7'] = 'default'
     if twin:
         argv = spec['argv']
@@ -493,6 +520,10 @@ def entry_notes(name):
                  'the harness sets BOXEL_EYE_IMAGES=0, the recorder leaves it unset (no effect while '
                  'world_eye.SAVE_IMAGES is False); wave 2 ran with P4_SHOTS=none, so neither side passes '
                  '--save-screenshots']
+        if 'again_of' in spec:
+            lines.append(f'made again: the entry of {spec["again_of"]}, word for word, under the name of the '
+                         f'tape recorded again on 4 Dec 2026 with that day\'s code; the tape of '
+                         f'{spec["again_of"]} (25 Nov 2026) is kept')
     if spec['m7'] == 'off':
         lines.append(f'm7: the --m7 off twin of {spec["twin_of"]} (SPEC D3), --m7 off after the command it '
                      f'reproduces')
@@ -2411,7 +2442,8 @@ def record_set(out_dir, episodes, log=print):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--episode', type=entry_name,
-                    help=f'r<seed> (R on a generated scene), a tabletop base ({", ".join(sorted(TABLETOP))}) '
+                    help=f'r<seed> or rP<seed> (R on a generated scene), a tabletop base '
+                         f'({", ".join(sorted(TABLETOP))}, or a new one stackP<seed>, rpP<seed>, rpP<seed>o<n>) '
                          f'with {LOOK_SUFFIX} (run boxels -Headless -Look boxel -Eye arm), each also with '
                          f'{TWIN_SUFFIX} (its --m7 off twin)')
     ap.add_argument('--print-argv', action='store_true',

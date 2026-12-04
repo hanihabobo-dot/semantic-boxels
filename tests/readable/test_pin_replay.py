@@ -28,8 +28,9 @@ under the pipeline lock and through the health gate (PLAN rule 17):
     READABLE_TAPES=<tapes> READABLE_GOLDEN=<folder> PYTHONHASHSEED=0 \\
         flock /root/sb_pipeline.lock /root/armO-venvA/bin/python -m pytest -q tests/readable/test_pin_replay.py
 
-READABLE_EPISODE_ONLY=p47_replay_rp0_look,p30_planner_failed limits the fresh
-generation.  The unit tests at the top need neither folder, start no
+READABLE_EPISODE_ONLY=p47_replay_rpP0_look,p30_planner_failed limits the fresh
+generation (an id the group does not hold selects nothing).  The unit tests
+at the top need neither folder, start no
 physics client and import no pipeline module (they run on Windows too).
 """
 import collections
@@ -85,7 +86,7 @@ SCRIPTED_EXPECT = {
     'knocked_off_table': {'look': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table'},
     'integrity_after_place': {'look': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed',
                               'site': ('integrity_replan', 'place')},
-    # the stack is stack0_look's last action: on_relations holds the goal
+    # the stack is the stack recording's last action: on_relations holds the goal
     # before the integrity check, so the break ends the loop as a success
     'integrity_after_stack': {'look': [], 'ends': ['integrity_replan'], 'exit': None,
                               'site': ('integrity_replan', 'stack')},
@@ -103,56 +104,33 @@ SCRIPTED_EXPECT = {
 # phase0/build/episode.md).
 KNOWN_LIVE_DIFFERENCES = {}
 
-# The six recordings of the paper's setup (the look, the robot camera): four
-# on find_dice and two on the tabletop.  Since 26 Nov 2026 a run writes every
-# switch into its records always, at its default too, and these six are NOT
-# recorded again (Hani, 26 Nov 2026, line by line to the three consequences:
-# "so waht fine", "yes", "no, the dont. its fine").  So a replay of one of
-# them may differ from its live recording by the entries named below, which a
-# run now writes into its records and these six lack, and by nothing else:
-# any other difference fails
-# test_paper_recordings_differ_from_live_only_by_accepted_off_entries.
-# The accepted entries, by the record that holds them:
-#   * the run record (run_config), six entries:
-#       gui_page 'off': the page beside the window, a switch that is off;
-#       hide_from 'fixed': the eye point our table scene hides its targets
-#         from (world/hide_from.py) at its default, the fixed camera, under
-#         which every table scene is what it was (tests/test_hide_from.py);
-#         the two tabletop recordings were made on those scenes, before the
-#         switch existed;
-#       hide_from_redraws 0 and hide_from_seen_refused 0: no switches but the
-#         two counts of how often the table scene's draw was repeated,
-#         written whenever the record holds hide_from; the fixed family never
-#         repeats either draw, so both are always 0 there;
-#       interior_regions 'off' and eye_start_joints '': the region under a
-#         cover and the arm's start configuration as typed, written always;
-#         the two tabletop recordings ran with both at these values.
-#     The test accepts each of the six only as an entry that the replay's
-#     timing_summary.json holds and the live one lacks, and checks its value
-#     there against ACCEPTED_OFF_ENTRIES.  A tabletop replay stores them in
-#     timing_summary.json (and its console echoes the run record as it stands
-#     at the start, which no test here compares: a replay's console differs
-#     from the live one for other reasons).  A find_dice replay stores no run
-#     record.
-#     pick_blockers 'off' (PLAN_BLOCKED_PICK.md Part A) is accepted the same way.
-#   * the bridge's switches (bridge_episode.json) and the ledger's domain row:
-#     nothing here.  The six already carry look and eye.  A branch that adds a
-#     switch which is off in the paper's setup (LW1's ``lw1: 'off'``) names it
-#     in these two tables, with the value.
-#   * the bridge's record beside its switches (bridge_episode.json's own
-#     entries): gui_page 'off' and draw '', what the window showed; a replay
-#     has no window.
-PAPER_RECORDINGS = ('r140', 'r141', 'r204', 'r293', 'rp1o3_look', 'stack0_look')
-ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 'hide_from_redraws': 0,
-                                       'hide_from_seen_refused': 0, 'interior_regions': 'off',
-                                       'eye_start_joints': '', 'pick_blockers': 'off'},
-                        'bridge_episode.json': {'pick_blockers': 'off'}, 'domain_row': {},
-                        'bridge_record': {'gui_page': 'off', 'draw': ''}}
+# The seven recordings of the paper's setup (the look, the robot camera): four
+# on find_dice and three on the tabletop, made again on 4 Dec 2026 with that
+# day's code (Hani, 4 Dec 2026: "7 runs again with today's code"; the tapes of
+# 25 Nov are kept, record_episode.ARM_R_EPISODES_25NOV, and no longer replay).
+# A recording and its replay are made by the same code, so a replay equals
+# its live recording in every compared record: any difference that the
+# tables below do not name fails
+# test_paper_recordings_differ_from_live_only_by_accepted_off_entries, and
+# the tables are empty.
+# The tables are for a later change after which a run writes an entry these
+# seven lack (a switch that is off in the paper's setup, a new field of a
+# record).  It names the entry here with its value, by the record that holds
+# it, and a replay may then differ from its live recording by that entry
+# alone:
+#   * 'run_config': entries of the run record.  The test accepts each only
+#     as an entry that the replay's timing_summary.json holds and the live
+#     one lacks, and checks its value there.  A tabletop replay stores the
+#     run record in timing_summary.json; a find_dice replay stores none.
+#   * 'bridge_episode.json' and 'domain_row': switches of the bridge's
+#     record and of the ledger's domain row.
+#   * 'bridge_record': the bridge record's own entries beside its switches.
+# A red of that test is read first: the cause is found and written down, the
+# unequal outputs are kept, and neither a second recording nor an entry here
+# is made to turn it green.
+PAPER_RECORDINGS = rec.ARM_R_EPISODES
+ACCEPTED_OFF_ENTRIES = {'run_config': {}, 'bridge_episode.json': {}, 'domain_row': {}, 'bridge_record': {}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
-# Partial success (2026-12-01): every counted collision notes what the hand held ('hand'), which
-# the six live recordings lack; a replay may differ from its live run by these entries alone (in
-# world_counts.json's collisions and the records' collision_events), never by a count or a cause.
-_HAND_ONLY_IN_REPLAY = re.compile(r'^/(collisions|collision_events)\[\d+\]/hand: only in replay$')
 
 needs_golden = pytest.mark.skipif(
     not GOLDEN, reason='READABLE_GOLDEN is not set: no stored golden output exists before tag '
@@ -399,7 +377,7 @@ def test_console_masks_times_only():
 def test_group_episode_registers_pins_30_34_46_47():
     ids = list(po.GROUPS['episode'])
     assert [i for i in ids if i.startswith('p30_')] == ['p30_planner_failed', 'p30_binding_death']
-    assert [i for i in ids if i.startswith('p34_')] == ['p34_start_rp0_look']
+    assert [i for i in ids if i.startswith('p34_')] == ['p34_start_rpP0_look']
     assert [i for i in ids if i.startswith('p46_')] == ['p46_bridge_start_r140']
     arms = rec.ARM_R_EPISODES
     assert [i for i in ids if i.startswith('p47_replay_')] == [f'p47_replay_{e}' for e in arms]
@@ -508,7 +486,7 @@ def test_scripted_tape_rules(tmp_path):
     # a rule with no source in the set errors with its name
     with pytest.raises(scripted_tapes.NoSource, match='q_home'):
         scripted_tapes.build('home_split', root, tmp_path / 't7')
-    with pytest.raises(scripted_tapes.NoSource, match='stack0_look'):
+    with pytest.raises(scripted_tapes.NoSource, match=scripted_tapes.STACK):
         scripted_tapes.build('integrity_after_stack', root, tmp_path / 't10')
     _fake_live(root, scripted_tapes.STACK, [[('move', 'q0', 'q1', 'red', 'T'), ('pick', 'red', 'red', 'G', 'q1'),
                                  ('move', 'q1', 'q2', 'blue', 'T'), ('stack', 'red', 'blue', 'G', 'q2')]],
@@ -653,19 +631,11 @@ def _without(switches, accepted):
 @pytest.mark.parametrize('pin_id', [p for p in REPLAY_PINS
                                     if p[len('p47_replay_'):] in PAPER_RECORDINGS])
 def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, pin_id):
-    """The comparison of the six recordings (see PAPER_RECORDINGS above)."""
+    """The comparison of the seven recordings (see PAPER_RECORDINGS above)."""
     status, text = _status(fresh, pin_id)
     assert status == 'ok', f'{pin_id} did not run: {status}\n{text}'
     vs = json.loads((fresh / pin_id / 'vs_live.json').read_text(encoding='utf-8'))
     for name in EQUAL_TO_LIVE:
-        if name == 'world_counts.json' and name in vs and not vs[name]['equal']:
-            # each counted collision notes what the hand held (2026-12-01):
-            # the live episodes (r293, rp1o3_look) were counted before that
-            assert len(vs[name]['paths']) < 30, 'more world_counts.json paths differ than the comparison lists'
-            other = [p for p in vs[name]['paths'] if not _HAND_ONLY_IN_REPLAY.match(p)]
-            assert vs[name]['paths'] and not other, \
-                f'{pin_id}: world_counts.json differs by more than the hands: {other}'
-            continue
         assert name not in vs or vs[name]['equal'], f'{pin_id}: {name} differs from the live episode'
     led = vs['ledger']
     assert led['live_rows'] == led['replay_rows'] and led['kinds_live'] == led['kinds_replay'], led
@@ -678,15 +648,9 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     accepted = {f'/switches/{k}: only in replay' for k in ACCEPTED_OFF_ENTRIES['bridge_episode.json']}
     beside = ACCEPTED_OFF_ENTRIES['bridge_record']
     accepted |= {f'/{k}: only in replay' for k in beside}
-    # partial success (2026-12-01): three record fields the live episodes were
-    # written before; a replay carries them, derived from its own counts
-    partial = {f'/{k}: only in replay' for k in ('partial_success', 'partial_success_why',
-                                                   'partial_only_empty_hand_hit')}
-    accepted |= partial
     assert len(vs.get('bridge_episode.json', {}).get('paths', [])) < 30, \
         'more bridge_episode.json paths differ than the comparison lists'
-    extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', [])
-             if p not in accepted and not _HAND_ONLY_IN_REPLAY.match(p)]
+    extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', []) if p not in accepted]
     assert not extra, f'{pin_id}: bridge_episode.json differs by more than the accepted entries: {extra}'
     if vs.get('bridge_episode.json', {}).get('paths'):
         stored = json.loads((fresh / pin_id / 'bridge_episode.json').read_text(encoding='utf-8'))
@@ -695,9 +659,8 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     run = ACCEPTED_OFF_ENTRIES['run_config']
     assert len(vs.get('timing_summary.json', {}).get('paths', [])) < 30, \
         'more timing_summary.json paths differ than the comparison lists'
-    extra =[p for p in vs.get('timing_summary.json', {}).get('paths', [])
-             if p not in {f'/run_config/{k}: only in replay' for k in run} | partial
-             and not _HAND_ONLY_IN_REPLAY.match(p)]
+    extra = [p for p in vs.get('timing_summary.json', {}).get('paths', [])
+             if p not in {f'/run_config/{k}: only in replay' for k in run}]
     assert not extra, f'{pin_id}: timing_summary.json differs by more than the accepted entries: {extra}'
     if vs.get('timing_summary.json', {}).get('paths'):
         stored = json.loads((fresh / pin_id / 'timing_summary.json').read_text(encoding='utf-8'))

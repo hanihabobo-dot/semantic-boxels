@@ -5006,11 +5006,11 @@ def p35b_bridge_table(out):
 # mapped to their order of first use, paths and stamps masked); files named
 # INFO_* (line numbers, seconds) are not compared.
 #
-#   p30_*            pin 30's real runs: rp0_look with a synthetic one-call
+#   p30_*            pin 30's real runs: rpP0_look with a synthetic one-call
 #                    tape, a no-plan with no text (planner_failed) and a
 #                    no-plan whose text names two skeletons
 #                    (no_plan_binding_death).
-#   p34_start_rp0_look  pin 34: random-pairs seed 0 with the look up to the
+#   p34_start_rpP0_look  pin 34: random-pairs seed 0 with the look up to the
 #                    first plan() call (main's parameters at entry, the stage
 #                    B switches, the first plan() keyword arguments,
 #                    boxel_data.json, problem_initial.pddl, the ledger, eye
@@ -5027,6 +5027,10 @@ def p35b_bridge_table(out):
 
 TAPES_VAR = 'READABLE_TAPES'
 EPISODE_PIN_TIMEOUT_S = 3600
+# Pins 30 and 34 start the tabletop as run boxels -Headless starts it today
+# (random-pairs seed 0).  Pin 46 keeps r140: a bridge entry names a scene's
+# start, and rP140's argv is r140's.
+TABLETOP_START = 'rpP0_look'
 BINDING_DEATH_TEXT = [
     'Stream plan (1, 0, 0.000): [sample-grasp:(orange_object)->(#g0)]\n',
     'Stream plan (2, 1, 0.000): [sample-grasp:(orange_object)->(#g1)]\n',
@@ -5067,21 +5071,21 @@ def _synthetic_noplan(out, chunks, label):
     work = Path.cwd()
     tape = work / 'tape'
     tool.write_synthetic_tape(tape, [((None, float('inf'), None), chunks)])
-    res = tool.run_episode('rp0_look', 'replay', work / 'run', tape=tape, log=lambda s: None)
-    _episode_notes(out, tool, 'rp0_look', work / 'run')
-    out.note(f'pin 30 real run: rp0_look with a synthetic one-call tape ({label}); the solver answer is '
+    res = tool.run_episode(TABLETOP_START, 'replay', work / 'run', tape=tape, log=lambda s: None)
+    _episode_notes(out, tool, TABLETOP_START, work / 'run')
+    out.note(f'pin 30 real run: {TABLETOP_START} with a synthetic one-call tape ({label}); the solver answer is '
              'replaced (plan() itself runs, builds the init and reads the text), PLAN 5.2 row 30')
     _write_norm_files(out, work / 'run')
     out.text('INFO_seconds.txt', f"{res['seconds']}\n")
 
 
-@pin('episode', 'p30_planner_failed', 'R30: rp0_look to the planner_failed ending (synthetic tape: no plan, no text)',
+@pin('episode', 'p30_planner_failed', f'R30: {TABLETOP_START} to the planner_failed ending (synthetic tape: no plan, no text)',
      timeout=EPISODE_PIN_TIMEOUT_S)
 def p30_planner_failed(out):
     _synthetic_noplan(out, [], 'no plan, no solver text')
 
 
-@pin('episode', 'p30_binding_death', 'R30: rp0_look to the no_plan_binding_death ending (synthetic tape: no plan, two skeletons in the text)',
+@pin('episode', 'p30_binding_death', f'R30: {TABLETOP_START} to the no_plan_binding_death ending (synthetic tape: no plan, two skeletons in the text)',
      timeout=EPISODE_PIN_TIMEOUT_S)
 def p30_binding_death(out):
     _synthetic_noplan(out, BINDING_DEATH_TEXT, 'no plan, text with two skeleton lines and a Summary')
@@ -5113,7 +5117,7 @@ def _arm_start(name, pin_id):
     return f
 
 
-for _e, _id in (('rp0_look', 'p34_start_rp0_look'), ('r140', 'p46_bridge_start_r140')):
+for _e, _id in ((TABLETOP_START, f'p34_start_{TABLETOP_START}'), ('r140', 'p46_bridge_start_r140')):
     pin('episode', _id, f'{_id[:3].upper()}: episode {_e} up to the first plan() call'
         + ('' if _e.endswith('_look') else ' with the gate hooks installed (needs the bridge venv)'),
         timeout=EPISODE_PIN_TIMEOUT_S)(_arm_start(_e, _id))

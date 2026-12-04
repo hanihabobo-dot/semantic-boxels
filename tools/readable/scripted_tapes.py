@@ -36,13 +36,18 @@ import sys
 from pathlib import Path
 
 # Candidate sources: episodes ``record_episode.py --record-set`` records by
-# default (ARM_R_EPISODES), in the order a rule tries them.
-BOXELS = ('rp0_look', 'rp1o3_look')
-STACK = 'stack0_look'
-BRIDGE = ('r140', 'r141', 'r204', 'r293')
+# default (ARM_R_EPISODES, the seven runs made again on 4 Dec 2026), in the
+# order a rule tries them.
+BOXELS = ('rpP0_look', 'rpP1o3_look')
+STACK = 'stackP0_look'
+BRIDGE = ('rP140', 'rP141', 'rP204', 'rP293')
 # A scenario that needs a reached pick, place or carry tries the tabletop's
 # recordings first and then the bridge's: the first that holds one is its source.
 ANY = BOXELS + BRIDGE
+# Recordings made only to give pick_giveup its source (a look into a hiding
+# region that found its object, the plan going on to the pick), tried after
+# ANY and by that scenario alone, so no other scenario takes its source here.
+PICK_GIVEUP_ONLY = ()
 # The look's result a rule asks for (look_action.LookResult: the object is
 # where the plan named and its pose is known, the plan goes on).
 LOOK_OK = 'look_ok'
@@ -290,7 +295,7 @@ def build(scenario, tapes_root, out):
             b.no_plan()
             stubs = {'stubs': [{'name': 'integrity_event', 'kind': 'disturbed', 'after': label}]}
     elif scenario == 'pick_giveup':
-        live, plan, i = _look_ok_plan(root, ANY)
+        live, plan, i = _look_ok_plan(root, ANY + PICK_GIVEUP_ONLY)
         target = plan['actions'][i][1]
         picks = [j for j in _steps(plan, 'pick') if j > i and plan['actions'][j][1] == target]
         if not picks:
@@ -340,12 +345,12 @@ def build(scenario, tapes_root, out):
 SCENARIOS = {
     'empty_hand_place': 'the first plan with a place, the place entry raising EmptyHandError (stub)',
     'empty_hand_carry': 'the first plan with a move after a pick, the carry check reporting a loss (stub)',
-    'empty_hand_stack': 'stack0_look, the stack entry raising EmptyHandError (stub)',
+    'empty_hand_stack': f'{STACK}, the stack entry raising EmptyHandError (stub)',
     'integrity_replan': 'the first plan, a disturbed bystander after its first move (stub)',
     'knocked_off_table': 'the first plan, the goal object knocked off the table after its first move (stub)',
     'integrity_after_place': 'the first plan with a place that ended ok, a disturbed bystander '
                              'after that place (stub)',
-    'integrity_after_stack': 'stack0_look, a disturbed bystander after its stack (stub)',
+    'integrity_after_stack': f'{STACK}, a disturbed bystander after its stack (stub)',
     'knocked_after_pick': 'the first plan with a look into a hiding region and a pick that ended ok, '
                           'the goal object knocked off the table after that pick, while holding (stub)',
     'pick_giveup': 'a plan whose look found the target and went on, three failed picks of the target '

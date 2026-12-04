@@ -191,7 +191,7 @@ def test_tabletop_look_entry_is_run_boxels_look_boxel_eye_arm():
     assert rec.TABLETOP_AS_RECORDED == ['--interior-regions', 'off', '--pick-blockers', 'off',
                                         '--eye-start-joints=' + rec.TAMPURA_HOME_TEXT]
     assert sorted(rec.TABLETOP) == ['rp0', 'rp1o3', 'stack0']
-    assert [e for e in rec.ARM_R_EPISODES if e.endswith(rec.LOOK_SUFFIX)] == [
+    assert [e for e in rec.ARM_R_EPISODES_25NOV if e.endswith(rec.LOOK_SUFFIX)] == [
         'rp0_look', 'rp1o3_look', 'stack0_look']
     for b in rec.TABLETOP:
         e = rec.entry(f'{b}_look')
@@ -245,6 +245,65 @@ def test_new_tabletop_entries_parse_to_the_paper_setup():
     for name in ('stackP7_look', 'rpP0_look'):
         a = pipeline_args.parse_pipeline_args(rec.entry(name)['argv'])
         assert (a.look, a.eye, a.interior_regions, a.hide_from) == ('boxel', 'arm', 'on', 'arm'), name
+
+
+def test_the_seven_made_again_have_a_p_after_the_letters():
+    """Hani, 4 Dec 2026: the seven runs again with that day's code.  Each
+    new name is the old one with a P after its letters.  A find_dice name
+    has r<seed>'s argv word for word; a tabletop name is run boxels
+    -Headless of today for the old one's scene, seed, goal and occluder
+    count, without the words the old tape was recorded with.  Catches a new
+    name that starts another scene than its old one."""
+    assert rec.ARM_R_EPISODES == ('rP140', 'rP141', 'rP204', 'rP293', 'rpP0_look', 'rpP1o3_look', 'stackP0_look')
+    assert rec.ARM_R_EPISODES_25NOV == ('r140', 'r141', 'r204', 'r293', 'rp0_look', 'rp1o3_look', 'stack0_look')
+
+    def value(argv, flag):
+        return argv[argv.index(flag) + 1]
+    for new, old in zip(rec.ARM_R_EPISODES, rec.ARM_R_EPISODES_25NOV):
+        assert new == re.sub(r'^([a-z]+)', r'\1P', old), (new, old)
+        e, o = rec.entry(new), rec.entry(old)
+        if o['kind'] == 'bridge':
+            assert e['argv'] == o['argv'] and e['again_of'] == old and 'new' not in e and 'again_of' not in o
+            assert (e['kind'], e['config'], e['seed'], e['gen']) == ('bridge', 'R', o['seed'], True)
+            continue
+        assert e['new'] is True and 'again_of' not in e and e['kind'] == 'boxels'
+        for flag in ('--scene', '--seed', '--goal'):
+            assert value(e['argv'], flag) == value(o['argv'], flag), (new, flag)
+        if value(o['argv'], '--scene') == 'random-pairs':    # the stack scene is built without the count
+            assert value(e['argv'], '--n-occluders') == value(o['argv'], '--n-occluders'), new
+        assert value(e['argv'], '--interior-regions') == 'on' and '--pick-blockers' not in e['argv'], new
+        assert not [w for w in e['argv'] if w.startswith('--eye-start-joints')], new
+    assert value(rec.entry('rpP1o3_look')['argv'], '--n-occluders') == '3'
+
+
+def test_made_again_names_resolve_their_twins_and_refuse_the_other_forms():
+    """rP<seed> and rpP<seed>o<n>: the twin puts --m7 off before the
+    recorder's words.  Refused: a look on the bridge, a seed with a leading
+    zero, the launcher's own count as an o form (one argv, one name), a
+    count of zero, a count for the stack scene, a base without _look."""
+    for name in ('rP140', 'rpP1o3_look'):
+        on, off = rec.entry(name), rec.entry(name + rec.TWIN_SUFFIX)
+        i = on['argv'].index('--log-level')
+        assert off['argv'] == on['argv'][:i] + ['--m7', 'off'] + on['argv'][i:]
+        assert (off['m7'], off['twin_of'], on['m7']) == ('off', name, 'default')
+    for bad in ('rP140_look', 'rP0140', 'rP', 'rPx', 'RP140', 'rpP0o2_look', 'rpP1o0_look', 'rpP1o03_look',
+                'stackP0o3_look', 'rpP1o3', 'rpP1o_look'):
+        with pytest.raises(rec.EntryError):
+            rec.entry(bad)
+
+
+def test_made_again_find_dice_entry_notes_are_the_bridge_s_text():
+    """rP<seed>'s NOTES and printed entry are r<seed>'s (the sources, the
+    harness, the declared string) with one more line that names the tape it
+    is made again from; never the tabletop's text."""
+    notes, old = rec.entry_notes('rP140'), rec.entry_notes('r140')
+    assert notes[0] == old[0].replace('episode r140:', 'episode rP140:')
+    assert notes[1:3] == old[1:3] and len(notes) == len(old) + 1
+    assert notes[3].startswith('made again: the entry of r140, word for word')
+    assert notes[-1] == old[-1].replace('r140_m7off', 'rP140_m7off')
+    d = rec.describe_entry('rP140')
+    assert d['kind'] == 'bridge' and d['command'][2:] == rec.entry('r140')['argv'] and 'sources' in d
+    assert d['sources'] == rec.describe_entry('r140')['sources']
 
 
 def test_tabletop_entries_parse_to_the_values_they_were_recorded_with():
