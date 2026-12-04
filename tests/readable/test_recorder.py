@@ -83,9 +83,10 @@ def _harness_cmd(tmp_path, seed, o_args):
 def test_config_entry_is_the_harness_command_then_the_declared_string(tmp_path, name, arm):
     """SPEC D2: an R entry starts the driver with what the harness's
     run_episode starts for arm O with the declared string as P4_O_ARGS, plus
-    --log-level normal and nothing else.  Catches a flag, value or order the
-    tool would type or read wrongly, and a declared string not passed
-    unchanged."""
+    --log-level normal and --pick-blockers off (the find_dice tapes ran
+    without the blocked pick) and nothing else.  Catches a flag, value or
+    order the tool would type or read wrongly, and a declared string not
+    passed unchanged."""
     spec = rec.entry(name)
     declared = rec.declared_string(arm)
     seed = int(name[1:])
@@ -93,10 +94,11 @@ def test_config_entry_is_the_harness_command_then_the_declared_string(tmp_path, 
     assert want[:2] == ['<python>', os.path.join('<SNAP>', 'tampura_bridge', 'run_bridge_on_finddice.py')]
     save = want[want.index('--save-dir') + 1]
     got = [save if x == '<SAVE>' else x for x in spec['argv']]
-    assert got == want[2:] + ['--log-level', 'normal']
+    assert rec.BRIDGE_AS_RECORDED == ['--pick-blockers', 'off']
+    assert got == want[2:] + ['--log-level', 'normal', '--pick-blockers', 'off']
     assert spec['kind'] == 'bridge' and spec['gen'] is True and spec['config'] == arm
     assert spec['m7'] == 'default' and '--m7' not in spec['argv']
-    assert got[-2 - len(shlex.split(declared['value'])):-2] == shlex.split(declared['value'])
+    assert got[-4 - len(shlex.split(declared['value'])):-4] == shlex.split(declared['value'])
 
 
 def test_declared_strings_of_wave_2_are_read_by_text():
@@ -174,9 +176,16 @@ def test_twin_puts_m7_off_after_the_command_before_the_departures():
 def test_r_entries_name_the_papers_setup_through_the_declared_string():
     """The driver's defaults are the paper's setup, and an R entry's
     declared string names the look, the camera and interior regions itself:
-    the entry adds nothing after --log-level normal."""
+    after --log-level normal the entry adds only --pick-blockers off (the
+    find_dice tapes ran without the blocked pick), and the same for every
+    find_dice entry, the old ones, the ones made again and their twins."""
     r = rec.entry('r140')['argv']
-    assert r[-2:] == ['--log-level', 'normal'] and r.count('--look') == 1 and 'off' not in r[r.index('--look') + 1]
+    assert r[-4:] == ['--log-level', 'normal', '--pick-blockers', 'off']
+    assert r.count('--look') == 1 and 'off' not in r[r.index('--look') + 1]
+    for name in ('r140', 'r293', 'rP140', 'rP293', 'r141_m7off', 'rP204_m7off'):
+        argv = rec.entry(name)['argv']
+        assert argv[-4:] == ['--log-level', 'normal', '--pick-blockers', 'off'], name
+        assert argv.count('--pick-blockers') == 1, name
 
 
 def test_tabletop_look_entry_is_run_boxels_look_boxel_eye_arm():

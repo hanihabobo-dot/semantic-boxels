@@ -216,3 +216,57 @@ def test_default_paths_are_built_from_repo(tmp_path):
     there = json.loads(line[len('@@PATHS '):])
     assert there == here, {k: (here.get(k), there.get(k)) for k in sorted(set(here) | set(there))
                            if here.get(k) != there.get(k)}
+
+
+# A driver of the bridge driver's shape, reduced to what driver_config reads: <RULE> is the line
+# right after parse_args(), <MID> a line before it.
+_FAKE_DRIVER = '''import argparse
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--look', choices=('off', 'boxel', 'fixed'), default='boxel')
+    ap.add_argument('--pick-blockers', choices=('off', 'on'), default=None)
+    a = ap.parse_args()
+<MID><RULE>    cfg = bridge_policy.EpisodeConfig(log_level='normal', max_plan_time=1.0,
+                                      switches={'look': a.look, 'pick_blockers': a.pick_blockers})
+    return 0
+'''
+_FAKE_POLICY = '''DRAW_KINDS = ('none',)
+
+
+def build(cfg):
+    return parse_pipeline_args(['--look', cfg.switches['look']])
+'''
+
+
+def test_driver_config_runs_the_switch_rules_right_after_parse_args(tmp_path, monkeypatch):
+    """Pin 22 records what the bridge driver computes: driver_config runs its main() through
+    parse_args() and the statements right after it that run a switch rule of pipeline_args
+    (pipeline_args._check_<name>(a, ap)).  A driver whose --pick-blockers is unset by default
+    and resolved by that rule gets 'on' with the boxel look and 'off' with another look.  A rule
+    call anywhere else (after another statement, or with other arguments) is refused, since it
+    would not run here.  Catches a slice that stops at parse_args() and records None where the
+    driver sets 'on'."""
+    rule = '    pipeline_args._check_pick_blockers(a, ap)\n'
+    (tmp_path / 'tampura_bridge').mkdir()
+    (tmp_path / 'tampura_bridge' / 'policy.py').write_text(_FAKE_POLICY, encoding='utf-8')
+    monkeypatch.syspath_prepend(str(REPO))          # pipeline_args and acting, as in a pin child
+    monkeypatch.setattr(po, 'REPO', tmp_path)
+
+    def switches(mid, rule_line, argv):
+        text = _FAKE_DRIVER.replace('<MID>', mid).replace('<RULE>', rule_line)
+        (tmp_path / po.DRIVER).write_text(text, encoding='utf-8')
+        cfg, policy_argv, after = po.driver_config(argv)
+        assert policy_argv == ['--look', cfg.switches['look']] and after == []
+        return cfg.switches
+    assert switches('', rule, []) == {'look': 'boxel', 'pick_blockers': 'on'}
+    assert switches('', rule, ['--look', 'fixed']) == {'look': 'fixed', 'pick_blockers': 'off'}
+    assert switches('', rule, ['--pick-blockers', 'off']) == {'look': 'boxel', 'pick_blockers': 'off'}
+    assert switches('', '', [])['pick_blockers'] is None       # no rule: what parse_args() gives
+    with pytest.raises(LookupError, match='a rule elsewhere'):
+        switches('    x = 1\n', rule, [])
+    with pytest.raises(LookupError, match='a rule elsewhere'):
+        switches('', rule.replace('(a, ap)', '(a, ap, 1)'), [])
+    with pytest.raises(SystemExit):        # the rule's own refusal: on without the boxel look
+        switches('', rule, ['--look', 'fixed', '--pick-blockers', 'on'])

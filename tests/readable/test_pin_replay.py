@@ -80,14 +80,20 @@ planted = _load('readable_planted_changes', REPO / 'tools' / 'readable' / 'plant
 
 # REVIEW_PHASE0 B3: the branch each scripted tape must reach (PLAN 5.2 row
 # 47, 24.3 (b)): ledger step_end statuses and look results it must hold,
-# and the episode's exit reason (None: success).
+# and the episode's exit reason (None: success; a tuple: any of them).
+# A scripted no-plan end on the tabletop, where the blocked pick is on, ends
+# the episode with planner_failed, or with pick_blocked when the last start
+# state blocks a pick of the goal object (test_full_pipeline
+# no_plan_ends_episode, after the dead-end reboxelize's tries): either is
+# that end; the branch is the step end before it.
+NO_PLAN_END = ('planner_failed', 'pick_blocked')
 SCRIPTED_EXPECT = {
-    'empty_hand_place': {'look': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'empty_hand_carry': {'look': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'empty_hand_stack': {'look': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'integrity_replan': {'look': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed'},
+    'empty_hand_place': {'look': [], 'ends': ['empty_hand'], 'exit': NO_PLAN_END},
+    'empty_hand_carry': {'look': [], 'ends': ['empty_hand'], 'exit': NO_PLAN_END},
+    'empty_hand_stack': {'look': [], 'ends': ['empty_hand'], 'exit': NO_PLAN_END},
+    'integrity_replan': {'look': [], 'ends': ['integrity_replan'], 'exit': NO_PLAN_END},
     'knocked_off_table': {'look': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table'},
-    'integrity_after_place': {'look': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed',
+    'integrity_after_place': {'look': [], 'ends': ['integrity_replan'], 'exit': NO_PLAN_END,
                               'site': ('integrity_replan', 'place')},
     # the stack is the stack recording's last action: on_relations holds the goal
     # before the integrity check, so the break ends the loop as a success
@@ -404,6 +410,31 @@ def test_group_episode_registers_pins_30_34_46_47():
 # ---------------------------------------------------------------------------
 
 Action = collections.namedtuple('Action', 'name args')
+# The rows of a scripted no-plan end: one, and one per try of the loop's dead-end reboxelize.
+END = 1 + scripted_tapes.dead_end_tries()
+
+
+def test_no_plan_end_covers_the_dead_end_reboxelize(tmp_path):
+    """After a no plan the episode loop may cut the free space again and plan
+    again (test_full_pipeline.dead_end_reboxelize) up to
+    DEAD_END_REBOXELIZE_MAX times, so a scripted end holds a no-plan row for
+    each of those plans, the count read from the pipeline's own constant.
+    Catches a tape that ends before the dead end's plans (ReplayTapeError,
+    child exit 5) when a pick of the goal object is blocked."""
+    tfp = (REPO / 'test_full_pipeline.py').read_text(encoding='utf-8').replace('\r\n', '\n')
+    assert tfp.count('\nDEAD_END_REBOXELIZE_MAX = ') == 1
+    assert END == 1 + int(tfp.split('\nDEAD_END_REBOXELIZE_MAX = ')[1].split('\n')[0])
+    copy = tmp_path / 'tfp.py'
+    copy.write_text('X = 1\nDEAD_END_REBOXELIZE_MAX = 3\n', encoding='utf-8')
+    assert scripted_tapes.dead_end_tries(copy) == 3
+    copy.write_text('X = 1\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='DEAD_END_REBOXELIZE_MAX'):
+        scripted_tapes.dead_end_tries(copy)
+    b = scripted_tapes.Builder(tmp_path / 't', None)
+    b.no_plan('guard')
+    assert [r['no_plan'] for r in b.rows] == [True] * END and [r['k'] for r in b.rows] == list(range(END))
+    assert b.rows[0]['scripted'] == 'guard' and all(r['scripted'].startswith('guard') for r in b.rows)
+    assert all((tmp_path / 't' / f'solution_{k:04d}.pkl').exists() for k in range(END))
 
 
 def test_scripted_solution_cuts_replaces_and_ends():
@@ -454,9 +485,10 @@ def _rows(tape):
 
 def test_scripted_tape_rules(tmp_path):
     root = tmp_path / 'tapes'
-    # call 0: a look into shadow_of_red that did not find orange; call 1: a
-    # pose look of green (?h = ?o, not a look into a hiding region), then a
-    # look into shadow_of_green that found orange and went on
+    # call 0: a look into shadow_of_red that did not find orange (orange is
+    # the goal object); call 1: a pose look of green (?h = ?o, green is not
+    # the goal object), then a look into shadow_of_green that found orange
+    # and went on
     rp = [[('move', 'q0', 'q1', 'red', 'T'), ('pick', 'red', 'red', 'G', 'q1'),
            ('move', 'q1', 'q2', 'free_1', 'T'), ('place', 'red', 'free_1', 'G', 'q2'),
            ('move', 'q2', 'q3', 'v3', 'T'), ('look', 'orange', 'shadow_of_red', 'v3', 'q3'),
@@ -468,12 +500,12 @@ def test_scripted_tape_rules(tmp_path):
     _fake_live(root, name, rp, {(0, i): 'ok' for i in range(5)} | {(0, 5): 'look_not_found', (1, 0): 'look_ok',
                                                                   (1, 4): 'look_ok'})
     # pick give-up: live call 0, call 1 up to the pick after its look into a
-    # hiding region (not the pick after the pose look), the pick alone twice,
-    # no plan
+    # hiding region (not the pick after the pose look of green), the pick
+    # alone twice, no plan
     info = scripted_tapes.build('pick_giveup', root, tmp_path / 't6')
     rows = _rows(tmp_path / 't6')
     assert info['episode'] == name and rows[0]['facts'] == ['(f0)'] and rows[0].get('actions') is None
-    assert [r.get('actions') for r in rows][1:] == [[0, 1, 2, 3, 4, 5], [5], [5], None]
+    assert [r.get('actions') for r in rows][1:] == [[0, 1, 2, 3, 4, 5], [5], [5]] + [None] * END
     assert rows[1]['stream_ints_after'] == {'_c': 1} and rows[2]['stream_ints_after'] is None
     assert (tmp_path / 't6' / 'rng_0001.pkl').exists() and not (tmp_path / 't6' / 'rng_0002.pkl').exists()
     assert info['stubs']['stubs'][0] == {'name': 'pick_fail', 'object': 'orange'}
@@ -485,7 +517,7 @@ def test_scripted_tape_rules(tmp_path):
                                         'object': 'orange'}]}
     # integrity after the first place that ended ok, and knocked after a pick
     info = scripted_tapes.build('integrity_after_place', root, tmp_path / 't8')
-    assert [r.get('no_plan') for r in _rows(tmp_path / 't8')] == [None, True]
+    assert [r.get('no_plan') for r in _rows(tmp_path / 't8')] == [None] + [True] * END
     assert info['stubs'] == {'stubs': [{'name': 'integrity_event', 'kind': 'disturbed',
                                         'after': 'plan#1 place('}]}
     info = scripted_tapes.build('knocked_after_pick', root, tmp_path / 't9')
@@ -504,6 +536,44 @@ def test_scripted_tape_rules(tmp_path):
     assert info['stubs']['stubs'][0]['after'] == 'plan#1 stack('
 
 
+def test_pick_giveup_takes_a_pose_look_of_the_goal_object(tmp_path):
+    """A move that sees the goal object registers it, and the plan then fixes
+    its place with a pose look (?h = ?o) instead of a look into a hiding
+    region.  That pose look, LOOK_OK and ended ok, with the pick of the
+    object after it in the same plan, is pick_giveup's source; a pose look
+    of another object is not, nor a pose look that did not end ok, nor one
+    whose plan does not pick the object after it, nor a pose look in an
+    episode that never searched for its object."""
+    root = tmp_path / 'tapes'
+    # call 0: a look into shadow_of_red that did not find orange (so orange
+    # is the goal object); call 1: a pose look of green that found it, a
+    # move, a pose look of orange that did not end ok; call 2: a pose look of
+    # orange that found it, then a move and no pick; call 3: a pose look of
+    # orange that found it and went on, then its pick
+    plans = [[('move', 'q0', 'q1', 'v1', 'T'), ('look', 'orange', 'shadow_of_red', 'v1', 'q1')],
+             [('look', 'green', 'green', 'v1', 'q1'), ('move', 'q1', 'q2', 'orange', 'T'),
+              ('look', 'orange', 'orange', 'v2', 'q2')],
+             [('move', 'q2', 'q3', 'orange', 'T'), ('look', 'orange', 'orange', 'v3', 'q3'),
+              ('move', 'q3', 'q4', 'free_1', 'T')],
+             [('move', 'q4', 'q5', 'orange', 'T'), ('look', 'orange', 'orange', 'v5', 'q5'),
+              ('pick', 'orange', 'orange', 'G', 'q5')]]
+    name = scripted_tapes.BOXELS[0]
+    _fake_live(root, name, plans, {(0, 0): 'ok', (0, 1): 'look_not_found', (1, 0): 'look_ok', (1, 1): 'ok',
+                                   (1, 2): 'look_not_found', (2, 0): 'ok', (2, 1): 'look_ok', (2, 2): 'ok',
+                                   (3, 0): 'ok', (3, 1): 'look_ok', (3, 2): 'ok'})
+    info = scripted_tapes.build('pick_giveup', root, tmp_path / 't')
+    rows = _rows(tmp_path / 't')
+    assert info['episode'] == name
+    assert [r.get('source_call') for r in rows] == [0, 1, 2, 3, 3, 3] + [None] * END
+    assert [r.get('actions') for r in rows] == [None, None, None, [0, 1, 2], [2], [2]] + [None] * END
+    assert info['stubs']['stubs'][0] == {'name': 'pick_fail', 'object': 'orange'}
+    # the same pose look and pick in an episode without a look into a hiding
+    # region: its object is not known to be the goal object
+    _fake_live(tmp_path / 'tapes2', name, plans[3:], {(0, 0): 'ok', (0, 1): 'look_ok', (0, 2): 'ok'})
+    with pytest.raises(scripted_tapes.NoSource, match='or a pose look'):
+        scripted_tapes.build('pick_giveup', tmp_path / 'tapes2', tmp_path / 't2')
+
+
 def test_home_split_rule(tmp_path):
     root = tmp_path / 'tapes'
     br = [[('move', 'q_home', 'look', 'v', 'T'), ('look', 'dice', 'shadow_of_cup', 'v', 'look')],
@@ -512,7 +582,7 @@ def test_home_split_rule(tmp_path):
     _fake_live(root, scripted_tapes.BRIDGE[0], br, {})
     scripted_tapes.build('home_split', root, tmp_path / 't')
     rows = _rows(tmp_path / 't')
-    assert [r.get('actions') for r in rows] == [None, [0, 1], [2], None]
+    assert [r.get('actions') for r in rows] == [None, [0, 1], [2]] + [None] * END
 
 
 def test_executor_stubs_patch_only_the_named_attributes(tmp_path):
@@ -702,7 +772,7 @@ def test_replay_asks_the_solver_as_the_live_episode_did(fresh, pin_id):
 @pytest.mark.parametrize('pin_id', SCRIPTED_PINS)
 def test_scripted_tape_reaches_its_branch(fresh, pin_id):
     """REVIEW_PHASE0 B3: each scripted tape reaches the branch it is for,
-    its live calls are asked as live, and it uses every call it holds."""
+    its live calls are asked as live, and it never asks beyond its last call."""
     status, text = _status(fresh, pin_id)
     assert status == 'ok', f'{pin_id} did not run: {status}\n{text}'
     want = SCRIPTED_EXPECT[pin_id[len('p47_scripted_'):]]
@@ -721,7 +791,8 @@ def test_scripted_tape_reaches_its_branch(fresh, pin_id):
                  if r.get('kind') == 'step_end' and r['status'] == status]
         assert action in sites, f'{pin_id}: {status} ends after {sites}, want one after a {action}'
     res = json.loads((fresh / pin_id / 'result.json').read_text(encoding='utf-8'))
-    assert res['exit_reason'] == want['exit'], res
+    exits = want['exit'] if isinstance(want['exit'], tuple) else (want['exit'],)
+    assert res['exit_reason'] in exits, res
     assert res['child_exit']['code'] in (0, 1), res              # never the tape error (5)
     for c in json.loads((fresh / pin_id / 'stub_checks.json').read_text(encoding='utf-8')):
         assert c['error'] is None, c

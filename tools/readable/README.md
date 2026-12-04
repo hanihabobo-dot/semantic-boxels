@@ -271,7 +271,10 @@ made again on Hani's word of 4 Dec 2026 (the seven runs again with the code
 of then), each under its old name with a P after the letters. `rP140`, `rP141`, `rP204`, `rP293`: arm R on
 TAMPURA's generated find_dice scene of that seed (the harness's command for
 arm O, then the declared string, which names `--interior-regions on --look
-boxel --eye arm` itself); `rP<seed>` has the argv of `r<seed>`.
+boxel --eye arm` itself), then `--pick-blockers off` after the recorder's
+own `--log-level normal` (`BRIDGE_AS_RECORDED`: these tapes ran without
+the blocked pick, with the driver's default off); `rP<seed>` has the argv
+of `r<seed>`.
 `rpP0_look`, `rpP1o3_look`, `stackP0_look`: the tabletop as `run boxels
 -Headless` starts it today (random-pairs seed 0 with the launcher's 2
 occluders, seed 1 with 3 occluders, the stack scene seed 0; `--look boxel
@@ -281,7 +284,9 @@ is its `--m7 off` twin.
 The seven tapes of 25 Nov 2026 (`ARM_R_EPISODES_25NOV`: `r140`, `r141`,
 `r204`, `r293`, `rp0_look`, `rp1o3_look`, `stack0_look`) are kept and
 their entries still resolve; the three tabletop ones name the values their
-tapes were recorded with (`TABLETOP_AS_RECORDED`). Two later changes of the
+tapes were recorded with (`TABLETOP_AS_RECORDED`), and the four find_dice
+ones end with `--pick-blockers off` like `rP<seed>` (they ran before the
+driver had the switch). Two later changes of the
 planner's start facts have no switch, so these tapes do not replay on
 today's code and no pin replays them.
 
@@ -343,7 +348,10 @@ replays a scripted tape that `scripted_tapes.py` makes from the live tapes
 of READABLE_TAPES by rules over the live ledger: live calls copied as they
 are (facts, goal and RNG still checked), then calls cut from a live plan
 (a plan up to a pick, a pick alone, all but a final move to q_home), or no
-plan (the end). A look into a hiding region is a look(?o ?h ?v ?q) with ?h
+plan (the end: one row, and one more for each try of the loop's dead-end
+reboxelize, `DEAD_END_REBOXELIZE_MAX`, which plans again after a no plan
+when a pick of the goal object is blocked; rows an episode does not reach
+stay unused). A look into a hiding region is a look(?o ?h ?v ?q) with ?h
 another region than ?o; its ?o is the goal object.
 `replay_stub.scripted_solution` serves them; no action is invented. Some
 scenarios add a test-level executor stub (pin 47 allows them;
@@ -359,7 +367,7 @@ call is a row of the pin's `stubs.json`.
 | `integrity_after_place` | the first plan with a place that ended ok; stub: a disturbed bystander after that place (label `plan#N place(`) | integrity_replan at the place site |
 | `integrity_after_stack` | the stack recording (`STACK`); stub: a disturbed bystander after its stack | integrity_replan at the stack site (then success: the stack was the goal) |
 | `knocked_after_pick` | the first plan with a look into a hiding region and a pick that ended ok; stub: the goal object knocked off after that pick, while holding | integrity_replan at the pick site, exit knocked_off_table |
-| `pick_giveup` | the first plan whose look into a hiding region gave look_ok and went on, up to the pick of its object, the pick alone twice; stub: that object's picks fail | look_ok, pick_failure x3, exit pick_giveup |
+| `pick_giveup` | the first plan whose look at the goal object gave look_ok and went on (a look into a hiding region, or a pose look of the object the episode searched for: once a move has seen the goal object, the plan fixes its place with a pose look), up to the pick of that object, the pick alone twice; stub: that object's picks fail | look_ok, pick_failure x3, exit pick_giveup |
 | `home_split` | the last plan of rP140, rP141, rP204 or rP293 that ends with a move to q_home after a pick, split before that move | success one plan later (the at_home_ok path) |
 | `home_not_reached` | the same plan, its final move twice more; stub: readback 0.01 rad off | home_not_reached |
 

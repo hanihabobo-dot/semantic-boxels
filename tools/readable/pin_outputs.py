@@ -1369,9 +1369,21 @@ def harness_argv_arm_o(o_args, seed=140):
     return arm_o, seen['cmd']
 
 
+def _is_switch_rule(st):
+    """True for a statement `pipeline_args._check_<name>(a, ap)`: the pipeline's own rule for a
+    switch, which sets a value parse_args() left unset (or refuses the arguments)."""
+    if not (isinstance(st, ast.Expr) and isinstance(st.value, ast.Call)):
+        return False
+    call = st.value
+    return (ast.unparse(call.func).startswith('pipeline_args._check_') and not call.keywords
+            and [ast.unparse(x) for x in call.args] == ['a', 'ap'])
+
+
 def driver_config(driver_argv):
     """(cfg, policy_argv, after) for the bridge driver started with driver_argv.  Its main()'s
-    statements from 'ap = argparse.ArgumentParser()' through 'a = ap.parse_args()' run with
+    statements from 'ap = argparse.ArgumentParser()' through 'a = ap.parse_args()', and the
+    statements right after it that run a switch rule of pipeline_args (_is_switch_rule; a call
+    pipeline_args._check_<name>(...) anywhere else in main() is refused), run with
     sys.argv = [the driver's file name] + driver_argv (bridge_policy stands in by its DRAW_KINDS,
     read from policy.py's syntax tree; it feeds one help text); the keywords log_level,
     max_plan_time and switches of its one EpisodeConfig(...) call are evaluated, and the statements
@@ -1391,13 +1403,22 @@ def driver_config(driver_argv):
             and isinstance(s.value, ast.Call) and ast.unparse(s.value.func) == 'bridge_policy.EpisodeConfig']
     if not (len(starts) == len(ends) == len(cfgs) == 1 and starts[0] < ends[0] < cfgs[0]):
         raise LookupError(f'{DRIVER} main(): parser {starts} .. {ends}, EpisodeConfig {cfgs}: not one each in order')
-    ns = {'argparse': argparse_mod, 'os': os, 'time': time,
+    end = ends[0]
+    while end + 1 < cfgs[0] and _is_switch_rule(body[end + 1]):
+        end += 1
+    rules = [ast.unparse(n) for s in body for n in ast.walk(s) if isinstance(n, ast.Call)
+             and ast.unparse(n.func).startswith('pipeline_args._check_')]
+    if len(rules) != end - ends[0]:
+        raise LookupError(f'{DRIVER} main(): switch rules {rules}, of which {end - ends[0]} right after '
+                          f'parse_args(): a rule elsewhere would not be run here')
+    import pipeline_args
+    ns = {'argparse': argparse_mod, 'os': os, 'time': time, 'pipeline_args': pipeline_args,
           'bridge_policy': types.SimpleNamespace(
               DRAW_KINDS=_module_literal('tampura_bridge/policy.py', 'DRAW_KINDS'))}
     saved = sys.argv
     sys.argv = [Path(DRIVER).name] + list(driver_argv)
     try:
-        exec(compile(ast.Module(body=body[starts[0]:ends[0] + 1], type_ignores=[]), DRIVER, 'exec'), ns)
+        exec(compile(ast.Module(body=body[starts[0]:end + 1], type_ignores=[]), DRIVER, 'exec'), ns)
     finally:
         sys.argv = saved
     kw = {k.arg: k.value for k in body[cfgs[0]].value.keywords}
@@ -1505,7 +1526,9 @@ def p22_cli(out):
     out.note('bridge: for arm O alone, F and R: harness_cmd is the command tools/slip_eval.run_episode builds '
              'for ARM_O of tools/gen_scene_eval.py with tuple(shlex.split(o_args)) (P4_SHOTS=none: no '
              '--save-screenshots), caught at its Popen; cfg: the bridge driver\'s main() from its ArgumentParser '
-             'through parse_args() run on harness_cmd[2:], then EpisodeConfig\'s log_level, max_plan_time and '
+             'through parse_args(), and the statements right after it that run a switch rule '
+             '(pipeline_args._check_<name>(a, ap)), run on harness_cmd[2:], then EpisodeConfig\'s log_level, '
+             'max_plan_time and '
              'switches (keys in their insertion order) and the statements after it that add keys to '
              'cfg.switches; policy_argv: the argument of policy.py\'s parse_pipeline_args call evaluated with '
              'that cfg; parsed with sys.argv = [run_bridge_on_finddice.py] + harness_cmd[2:]')

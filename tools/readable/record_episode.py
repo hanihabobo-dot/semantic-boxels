@@ -197,7 +197,7 @@ ARM_R_EPISODES_25NOV = ('r140', 'r141', 'r204', 'r293', 'rp0_look', 'rp1o3_look'
 #                     --log-level normal, the one departure (R_PHASE0 3.3:
 #                     the recorder needs the entry's plain exit).  SPEC D2.
 #                     The declared string names the look, the camera and
-#                     interior regions itself.
+#                     interior regions itself.  Then BRIDGE_AS_RECORDED.
 #   rP<seed>          r<seed>'s entry, word for word, under the name of the
 #                     tape made again on the word of 4 Dec 2026 (the spec's
 #                     'again_of' names r<seed>).
@@ -233,6 +233,14 @@ _CONFIG_ENTRY = re.compile(r'(?P<cfg>r)(?P<again>P?)(?P<seed>[1-9][0-9]*)$')
 # departures from the command an entry reproduces); a twin's --m7 off goes
 # before them.
 DEPARTURE_FLAG = '--log-level'
+# The find_dice tapes ran without the blocked pick: rP<seed> (4 Dec 2026)
+# with the bridge driver's default for --pick-blockers off, r<seed> (25 Nov
+# 2026) before the driver had the switch.  The entries name off after the
+# recorder's own additions, as the tabletop entries name their recorded
+# values (TABLETOP_AS_RECORDED), so the driver parses the values of the rP
+# recordings when that default changes and their tapes stay valid.  r<seed>
+# names it too: rP<seed> is r<seed>'s entry word for word.
+BRIDGE_AS_RECORDED = ['--pick-blockers', 'off']
 
 
 class EntryError(ValueError):
@@ -372,7 +380,8 @@ def _config_entry(cfg, seed):
     d = declared_string(CONFIG_ARMS[cfg])
     sub = {'<SEED>': str(seed), '<FIXES>': h['slip_fixes']}
     declared = shlex.split(d['value'])
-    argv = [sub.get(x, x) for x in h['template']] + h['arm_args'] + declared + [DEPARTURE_FLAG, 'normal']
+    argv = ([sub.get(x, x) for x in h['template']] + h['arm_args'] + declared + [DEPARTURE_FLAG, 'normal']
+            + BRIDGE_AS_RECORDED)
     return {'kind': 'bridge', 'gen': True, 'config': CONFIG_ARMS[cfg], 'seed': seed, 'argv': argv,
             'harness': h, 'declared': d}
 
@@ -521,7 +530,9 @@ def entry_notes(name):
                  f'--slip-fixes {h["slip_fixes"]}, arm_args {h["arm_args"]}), then the string the declaration '
                  f'states for arm {spec["config"]} unchanged ({dec["value"]!r}: {dec["file"]} line '
                  f'{dec["line"]}, git blob {dec["git_blob_sha1"]}), then --log-level normal, the one '
-                 f'departure (R_PHASE0 3.3)',
+                 f'departure (R_PHASE0 3.3), then {" ".join(BRIDGE_AS_RECORDED)}: the find_dice tapes ran '
+                 f'without the blocked pick (rP<seed> with the driver\'s default off, r<seed> before the driver '
+                 f'had the switch)',
                  'the harness sets BOXEL_EYE_IMAGES=0, the recorder leaves it unset (no effect while '
                  'world_eye.SAVE_IMAGES is False); wave 2 ran with P4_SHOTS=none, so neither side passes '
                  '--save-screenshots']
