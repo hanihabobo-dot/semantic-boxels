@@ -69,6 +69,19 @@ size and box, the floor box, the start conf and what it touches, the two start
 views and their gap, each object's footprint against the grid's start, the
 grasps per object.
 
+## Watching one episode
+
+```
+pwsh -NoProfile -File tampura_on_sb\watch.ps1 -Seed 3 [-Headless] [-Target NAME] [-DryRun]
+```
+
+The command above with `--vis 1`, for one seed, in a window (our own arm on the
+same seed is `run boxels -Seed 3`). It takes the pipeline lock, shows in
+`run ps`, ends with `run kill`, with Ctrl-C or when its window is closed, and
+prints what the run recorded. A watched run is never scored: with a window
+their executor animates every motion instead of teleporting. Its folder is
+`watch_s<seed>_<stamp>_c2planner` in the main checkout's folder of watched
+runs (`-SaveRoot` names another).
 ## A batch
 
 ```
