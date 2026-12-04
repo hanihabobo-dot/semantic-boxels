@@ -1,34 +1,42 @@
 #!/usr/bin/env python3
-"""The tables of a path 5 batch: both arms on the same seeds of `run boxels`
-(PLAN section 8).  Standard library only; python3 -I -B analysis.py OUT [OUT ...]
+"""The tables of a batch of both arms on the same seeds of `run boxels`: ours
+and the TAMPURA planner on our table (card C2).  Standard library only;
+python3 -I -B analysis.py OUT [OUT ...]
 
 Reads OUT/results.jsonl (tampura_on_sb/batch.py), writes OUT/summary.txt and
-prints it.  The primary success is the world-state test (PLAN section 6): SB's
-own verifier, TAMPURA's Held(T) in its executing world; TAMPURA's own reward
-and "held and at home" are the second columns.
+prints it.  What it reports is what tracks/paper_jobs/C2_DECLARATION.md,
+section 6, names:
 
-Counting (as BF#63): an episode counts if it ended with an outcome (success,
-failure, or the cap, a failure of that arm); a crashed episode does not, and a
-seed whose arm has no counted episode leaves the pairs for both arms and is
-listed.  Wilson 95 % intervals; exact two-sided McNemar on the discordant pairs.
+  success   "target held" at the episode's end, in each arm's own world: ours
+            by the pipeline's own verdict (pad contact forces), the TAMPURA
+            planner's by `world_held` (its world is kinematic).  Its own reward
+            beside it, and every seed where reward and world test disagree.
+  counting  one result per seed and arm, the first attempt; a crash, a hang
+            and an episode over the wall cap are failures of that arm.  Wilson
+            95 % intervals.  Pairs per seed: wins and losses.
+  partial   ours: clean and partial success from the run's drop and collision
+            counts; the TAMPURA planner: not recorded (kinematic carry).
+  time      wall per episode and the load average at its start; episodes that
+            ended at the cap named apart.
+  actions   ours: moves, picks, places, looks and plan calls; the TAMPURA
+            planner: its steps, by kind.  A look is one action on both sides.
+  failures  how each one ends, with the action it repeated.
+  per seed  hidden targets (1 or 2), the target's pixels in either first image.
 
-Two wall budgets, both from the recorded wall time of the episode: 900 s, the
-cap BF#63 ran both arms under on the cluster, and the kill cap of this batch
-(1800 s: the laptop is shared, and one TAMPURA planning step alone took 458 s
-under a load average of 6 to 7).  An episode that succeeded after more than a
-budget counts as a failure under that budget.  Two step budgets: TAMPURA as
-configured (20 steps) and SB as `run boxels` runs it, plus SB's 20-step
-re-count by BF#63's t_equiv rule (picks + places + senses + observes, + 1
-go-home on a success; a success past 20 is a failure).
+It also lists what must be empty or small before a batch counts: a target that
+is not our own run's or not the replica draw's (voids the pair), an object in
+front of the TAMPURA planner's grid, a start pose that touches a body, and the
+gap between the two start views.
 """
 import json
 import math
 import os
 import statistics
 import sys
+from collections import Counter
 
 Z = 1.959964
-BUDGETS = (900, None)      # None: the kill cap of the batch, whatever it was
+OURS, THEIRS = 'ours', 'TAMPURA planner'
 
 
 def wilson(k, n):
@@ -41,183 +49,264 @@ def wilson(k, n):
     return (c - h, c + h)
 
 
-def mcnemar_exact(b, c):
-    """Two-sided exact p on b and c discordant pairs."""
-    n = b + c
-    if n == 0:
-        return 1.0
-    k = min(b, c)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n
-    return min(1.0, 2 * tail)
+def fmt_ci(k, n):
+    lo, hi = wilson(k, n)
+    return '%d of %d = %.2f (Wilson 95 %%: %.2f to %.2f)' % (k, n, k / n if n else float('nan'), lo, hi)
 
 
 def load(paths):
-    rows = []
+    """{(arm, seed): row}: the first row of an (arm, seed) is its result; a
+    later row of the same pair (which batch.py never writes) is listed, not used."""
+    final, extra = {}, []
     for p in paths:
         f = p if p.endswith('.jsonl') else os.path.join(p, 'results.jsonl')
         with open(f, encoding='utf-8') as fh:
-            rows += [json.loads(l) for l in fh if l.strip()]
-    final = {}
-    for r in rows:      # the last counted attempt of an (arm, seed); else the last row
-        k = (r['arm'], r['seed'])
-        counted = r['status'] in ('success', 'failure', 'cap')
-        if k not in final or counted or final[k]['status'] == 'crashed':
-            if k in final and final[k]['status'] in ('success', 'failure', 'cap') and not counted:
-                continue
-            final[k] = r
-    return final
+            for line in fh:
+                if line.strip():
+                    r = json.loads(line)
+                    k = (r['arm'], r['seed'])
+                    if k in final:
+                        extra.append(k)
+                    else:
+                        final[k] = r
+    return final, extra
 
 
-def med(xs):
-    xs = [x for x in xs if x is not None]
-    return round(statistics.median(xs), 1) if xs else None
+def med(xs, digits=1):
+    xs = [x for x in xs if isinstance(x, (int, float)) and not isinstance(x, bool)]
+    return round(statistics.median(xs), digits) if xs else None
 
 
-def fmt_ci(k, n):
-    lo, hi = wilson(k, n)
-    return '%d/%d = %.2f (Wilson %.2f to %.2f)' % (k, n, k / n if n else float('nan'), lo, hi)
+def span(xs, digits=0):
+    """median (min to max) of the numbers in xs."""
+    xs = [x for x in xs if isinstance(x, (int, float)) and not isinstance(x, bool)]
+    if not xs:
+        return 'none'
+    return '%s (%s to %s)' % (round(statistics.median(xs), digits), round(min(xs), digits),
+                              round(max(xs), digits))
 
 
-def ok(r, budget):
-    """Success of an episode record under a wall budget (None: no extra budget)."""
-    if not r or not r.get('success'):
-        return False
-    return budget is None or (r.get('wall_s') is not None and r['wall_s'] <= budget)
+def load1(r):
+    return ((r.get('loadavg') or {}).get('start') or [None])[0]
 
 
-def pairs_block(title, seeds, a, b, name_a, name_b, out):
-    both = sum(1 for s in seeds if a(s) and b(s))
-    only_a = sum(1 for s in seeds if a(s) and not b(s))
-    only_b = sum(1 for s in seeds if b(s) and not a(s))
-    neither = len(seeds) - both - only_a - only_b
-    out.append('%s: %d pairs: both %d, only %s %d, only %s %d, neither %d; exact McNemar p = %.3f'
-               % (title, len(seeds), both, name_a, only_a, name_b, only_b, neither,
-                  mcnemar_exact(only_a, only_b)))
+def action_kind(text):
+    """The action's name from its text ('pick(o1, g3)' -> 'pick')."""
+    return str(text).split('(')[0].strip()
 
 
-def counted_rows(final, arm):
-    return [r for (a, _), r in sorted(final.items(), key=lambda x: x[0][1])
-            if a == arm and r['status'] in ('success', 'failure', 'cap')]
+def ending_theirs(r):
+    """How a failed episode of the TAMPURA planner ends."""
+    if r['status'] == 'cap':
+        return 'wall cap (%s s)%s' % (r.get('cap_s'), ', its record was written before'
+                                      if r.get('record_written_before_cap') else '')
+    if r['status'] == 'crashed':
+        tail = (r.get('crash') or '').strip().splitlines()
+        return 'crash: %s' % (tail[-1][:160] if tail else 'no record')
+    actions = [a for a in (r.get('actions') or [])]
+    executed = [a for a in actions if action_kind(a) != 'no-op']
+    kinds = Counter(action_kind(a) for a in executed)
+    words = []
+    if len(executed) >= (r.get('max_steps') or 20):
+        words.append('step limit (%s steps, all executed)' % r.get('max_steps'))
+    elif len(actions) >= (r.get('max_steps') or 20):
+        words.append('step limit (%s steps, %d of them no-op: no plan)'
+                     % (r.get('max_steps'), len(actions) - len(executed)))
+    else:
+        words.append('ended after %d steps' % len(actions))
+    same = Counter(executed).most_common(1)
+    if same and same[0][1] > 1:
+        words.append('repeated %dx: %s' % (same[0][1], same[0][0]))
+    if kinds:
+        words.append('by kind: ' + ', '.join('%s %d' % kv for kv in sorted(kinds.items())))
+    detail = r.get('world_held_detail') or {}
+    if detail.get('reason'):
+        words.append('at the end: ' + detail['reason'])
+    return '; '.join(words)
 
 
-def budget_block(final, valid, budget, cap_s, out):
-    S = lambda s: final[('S', s)]
-    T = lambda s: final[('T', s)]
-    label = ('%d s per episode (BF#63\'s cap, counted from the recorded wall time)' % budget
-             if budget else '%s s per episode (the kill cap of this batch)' % (cap_s or 'no'))
-    out.append('=' * 78)
-    out.append('WALL BUDGET %s' % label)
-    out.append('=' * 78)
-    out.append('SUCCESS (world-state test, counted pairs)')
-    out.append('  SB (our arm, run boxels, no step budget): %s'
-               % fmt_ci(sum(1 for s in valid if ok(S(s), budget)), len(valid)))
-    out.append('  TAMPURA (Held(T) in its world, 20 steps):  %s'
-               % fmt_ci(sum(1 for s in valid if ok(T(s), budget)), len(valid)))
-    out.append('  TAMPURA own reward (holding(die) and at-home, belief): %s'
-               % fmt_ci(sum(1 for s in valid if T(s).get('tampura_reward') and ok(T(s), budget)), len(valid)))
-    out.append('  TAMPURA held and arm at home (world):                  %s'
-               % fmt_ci(sum(1 for s in valid if T(s).get('world_held_and_home') and ok(T(s), budget)), len(valid)))
-    out.append('  SB re-counted under 20 steps (t_equiv <= 20):          %s'
-               % fmt_ci(sum(1 for s in valid if ok(S(s), budget) and (S(s).get('t_equiv') or 99) <= 20), len(valid)))
-    out.append('')
-    pairs_block('PAIRS as run (SB vs TAMPURA Held)', valid, lambda s: ok(S(s), budget),
-                lambda s: ok(T(s), budget), 'SB', 'TAMPURA', out)
-    pairs_block('PAIRS, SB under 20 steps', valid,
-                lambda s: ok(S(s), budget) and (S(s).get('t_equiv') or 99) <= 20,
-                lambda s: ok(T(s), budget), 'SB', 'TAMPURA', out)
-    pairs_block('PAIRS, SB vs TAMPURA own reward', valid, lambda s: ok(S(s), budget),
-                lambda s: bool(T(s).get('tampura_reward')) and ok(T(s), budget), 'SB', 'TAMPURA', out)
-    out.append('')
-    cs, ct = counted_rows(final, 'S'), counted_rows(final, 'T')
-    out.append('ALL COUNTED EPISODES, not paired: SB %s; TAMPURA %s'
-               % (fmt_ci(sum(1 for r in cs if ok(r, budget)), len(cs)),
-                  fmt_ci(sum(1 for r in ct if ok(r, budget)), len(ct))))
-    out.append('')
+def ending_ours(r):
+    """How a failed episode of ours ends."""
+    if r['status'] == 'cap':
+        return 'wall cap (%s s)%s' % (r.get('cap_s'), ', its summary was written before'
+                                      if r.get('record_written_before_cap') else '')
+    if r['status'] == 'crashed':
+        tail = (r.get('crash') or '').strip().splitlines()
+        return 'crash: %s' % (tail[-1][:160] if tail else 'no record')
+    m = r.get('metrics') or {}
+    return '%s; plan calls %s, picks %s, places %s, looks %s, moves %s' % (
+        r.get('exit_reason'), m.get('plan_calls'), m.get('picks'), m.get('places'),
+        m.get('look_moves'), m.get('moves'))
 
 
-NO_SCENE = 'Could not place'     # random_pairs_scene: the hidden targets do not fit behind the occluders
-
-
-def no_scene(final, s):
-    """The seed's scene cannot be built (our own generator raises, identically for
-    both arms, before any planning): a seed without a scene, not a crash of an arm."""
-    rows = [final.get((arm, s)) for arm in ('S', 'T')]
-    return all(r and r['status'] == 'crashed' and NO_SCENE in (r.get('crash') or '') for r in rows)
-
-
-def summarize(final):
+def summarize(final, extra):
     out = []
-    scene_less = sorted({s for (_, s) in final if no_scene(final, s)})
-    final = {k: r for k, r in final.items() if k[1] not in scene_less}
-    seeds_all = sorted({s for (_, s) in final})
-    if scene_less:
-        out.append('seeds without a scene (random_pairs_scene cannot place the hidden targets; both arms '
-                   'stop at scene build, no planning ran): %s' % scene_less)
-    valid = [s for s in seeds_all
-             if all(final.get((arm, s), {}).get('status') in ('success', 'failure', 'cap')
-                    for arm in ('S', 'T'))]
-    crashed = [(arm, s) for (arm, s), r in sorted(final.items(), key=lambda x: (x[0][1], x[0][0]))
-               if r['status'] == 'crashed']
-    out.append('seeds run: %s' % seeds_all)
-    out.append('counted pairs (both arms ended with an outcome): %d of %d seeds' % (len(valid), len(seeds_all)))
-    if crashed:
-        out.append('crashed, counted apart (arm, seed): %s' % crashed)
-        for arm, s in crashed:
-            c = (final[(arm, s)].get('crash') or '').strip().splitlines()
-            out.append('   %s s%d: %s' % (arm, s, c[-1] if c else 'no record'))
-    left_out = [s for s in seeds_all if s not in valid]
-    if left_out:
-        out.append('seeds left out of the pairs: %s' % left_out)
-    odd = [(s, final[('T', s)].get('target_source')) for s in seeds_all
-           if final.get(('T', s)) and final[('T', s)].get('target_source') not in (None, 'S record')]
-    if odd:
-        out.append('TARGET NOT FROM THE S RECORD (seed, source): %s' % odd)
-    caps = sorted({r.get('cap_s') for r in final.values() if r.get('cap_s')})
-    out.append('kill cap(s) of the batch: %s s' % caps)
-    out.append('')
-    S = lambda s: final[('S', s)]
-    T = lambda s: final[('T', s)]
-    for budget in BUDGETS:
-        budget_block(final, valid, budget, caps[-1] if caps else None, out)
+    seeds = sorted({s for (_, s) in final})
+    S = lambda s: final.get(('S', s))
+    T = lambda s: final.get(('T', s))
+    both = [s for s in seeds if S(s) and T(s)]
+    order = []
+    for (_, s) in final:        # the file's own order: the run order
+        if s not in order:
+            order.append(s)
+    out.append('seeds in run order: %s' % order)
+    out.append('code: %s' % sorted({r.get('code') or '(not recorded)' for r in final.values()}))
+    out.append('wall cap(s): %s s; TAMPURA planner set-up: %s'
+               % (sorted({r.get('cap_s') for r in final.values() if r.get('cap_s')}),
+                  sorted({json.dumps(T(s).get('setup_resolved'), sort_keys=True)
+                          for s in seeds if T(s)})))
+    if extra:
+        out.append('ROWS BEYOND THE FIRST of an (arm, seed), not used: %s' % sorted(extra))
+    lone = [s for s in seeds if s not in both]
+    if lone:
+        out.append('SEEDS WITH ONE ARM ONLY (not in the pairs): %s' % lone)
 
-    out.append('=' * 78)
-    out.append('STEPS, TIME AND LOAD (counted pairs; independent of the wall budget)')
-    out.append('=' * 78)
-    out.append('  SB t_equiv (picks+places+senses+observes+1), median over successes: %s'
-               % med([S(s).get('t_equiv') for s in valid if S(s)['success']]))
-    out.append('  SB dispatched steps (all episodes), median: %s'
-               % med([(S(s).get('metrics') or {}).get('steps') for s in valid]))
-    out.append('  TAMPURA actions to the first reward 1 (their count), median: %s'
-               % med([T(s).get('t_first_reward') for s in valid if T(s).get('tampura_reward')]))
-    out.append('  TAMPURA non-no-op actions executed (all episodes), median: %s'
-               % med([T(s).get('n_actions_executed') for s in valid]))
-    out.append('  wall excludes the wait for the lock')
-    out.append('  SB wall %s, planning %s'
-               % (med([S(s).get('wall_s') for s in valid]), med([S(s).get('planning_s') for s in valid])))
-    out.append('  TAMPURA wall %s, planning (get_action spans) %s, loop %s'
-               % (med([T(s).get('wall_s') for s in valid]), med([T(s).get('planning_s') for s in valid]),
-                  med([T(s).get('loop_s') for s in valid])))
-    out.append('  lock waits (s): SB %s, TAMPURA %s'
-               % (med([S(s).get('lock_wait_s') for s in valid]), med([T(s).get('lock_wait_s') for s in valid])))
-    ld = lambda arm, i: med([((final[(arm, s)].get('loadavg') or {}).get('start') or [None] * 3)[0]
-                             if i == 0 else ((final[(arm, s)].get('loadavg') or {}).get('end') or [None] * 3)[0]
-                             for s in valid])
-    out.append('  load average (1 min) at the start / end of the episode, median: SB %s / %s, TAMPURA %s / %s'
-               % (ld('S', 0), ld('S', 1), ld('T', 0), ld('T', 1)))
+    # ----- what must be empty before the batch counts -------------------------
     out.append('')
-    out.append('PER SEED (S: SB success / t_equiv / wall; T: Held / own reward / actions / wall; load1 at start S/T; target; grid cells; target in first image)')
-    for s in seeds_all:
-        sr, tr = final.get(('S', s)), final.get(('T', s))
-        sc = (tr or {}).get('scene') or {}
-        l1 = lambda r: (((r or {}).get('loadavg') or {}).get('start') or [None])[0]
-        out.append('  s%-3d S %-8s %-5s t_eq %-4s %6ss | T %-8s Held %-5s own %-5s act %-3s %6ss | load %s/%s | %s | cells %s | in view %s'
-                   % (s, sr['status'] if sr else '-', sr['success'] if sr else '-',
-                      sr.get('t_equiv') if sr else '-', sr.get('wall_s') if sr else '-',
-                      tr['status'] if tr else '-', tr['success'] if tr else '-',
-                      tr.get('tampura_reward') if tr else '-', tr.get('n_actions_executed') if tr else '-',
-                      tr.get('wall_s') if tr else '-', l1(sr), l1(tr),
+    out.append('CHECKS')
+    not_s = [(s, T(s).get('target_source')) for s in both if T(s).get('target_source') != 'S record']
+    mismatch = [(s, T(s).get('target'), T(s).get('target_replica')) for s in both
+                if T(s).get('target_matches_replica') is False]
+    differ = [(s, S(s).get('target'), T(s).get('target')) for s in both
+              if S(s).get('target') is not None and S(s).get('target') != T(s).get('target')]
+    out.append('  listed: our run named no target, so a set-up-only pass of our driver did '
+               '(seed, source): %s' % not_s)
+    out.append('  each list below must be empty:')
+    out.append('  target differs between the arms; voids the pair (seed, ours, its): %s' % differ)
+    out.append('  target is not the replica draw\'s; voids the pair (seed, target, replica): %s' % mismatch)
+    sc = lambda s: (T(s) or {}).get('scene') or {}
+    out.append('  objects in front of its grid, by centre (seed, names): %s'
+               % [(s, sc(s)['objects_below_grid_x']) for s in seeds if sc(s).get('objects_below_grid_x')])
+    out.append('  objects in front of its grid, by footprint (seed, names): %s'
+               % [(s, sc(s)['footprints_below_grid_x']) for s in seeds if sc(s).get('footprints_below_grid_x')])
+    out.append('  its start pose touches a body (seed, names): %s'
+               % [(s, sc(s)['start_conf_touches']) for s in seeds if sc(s).get('start_conf_touches')])
+    no_scene = [s for s in seeds if T(s) and not sc(s)]
+    out.append('  TAMPURA planner rows without a scene record (seed): %s' % no_scene)
+    gaps = [(sc(s).get('start_view') or {}) for s in seeds]
+    out.append('  the two start views (its hand camera, our arm camera): position gap up to %s mm, '
+               'optical axis gap up to %s deg'
+               % (max([g['position_gap_mm'] for g in gaps if 'position_gap_mm' in g], default=None),
+                  max([g['axis_gap_deg'] for g in gaps if 'axis_gap_deg' in g], default=None)))
+    void = sorted({s for s, *_ in mismatch} | {s for s, *_ in differ})
+    pairs = [s for s in both if s not in void]
+    if void:
+        out.append('  VOID PAIRS (left out of every count below): %s' % void)
+
+    # ----- success -------------------------------------------------------------
+    ok = lambda r: bool(r and r.get('success'))
+    out.append('')
+    out.append('=' * 78)
+    out.append('SUCCESS: target held at the episode\'s end, each arm in its own world (%d pairs)' % len(pairs))
+    out.append('=' * 78)
+    out.append('  %-16s %s' % (OURS + ':', fmt_ci(sum(ok(S(s)) for s in pairs), len(pairs))))
+    out.append('  %-16s %s' % (THEIRS + ':', fmt_ci(sum(ok(T(s)) for s in pairs), len(pairs))))
+    out.append('  its own reward at the end (belief): %s'
+               % fmt_ci(sum(bool(T(s).get('tampura_reward')) for s in pairs), len(pairs)))
+    out.append('  its reward and its world test disagree (seed, reward, held): %s'
+               % [(s, T(s).get('tampura_reward'), T(s).get('world_held')) for s in pairs
+                  if T(s)['status'] in ('success', 'failure')
+                  and bool(T(s).get('tampura_reward')) != bool(T(s).get('world_held'))])
+    for arm, rows in ((OURS, [S(s) for s in pairs]), (THEIRS, [T(s) for s in pairs])):
+        c = Counter(r['status'] for r in rows)
+        out.append('  %s by outcome: %s' % (arm, ', '.join('%s %d' % kv for kv in sorted(c.items()))))
+    won = [s for s in pairs if ok(S(s)) and not ok(T(s))]
+    lost = [s for s in pairs if ok(T(s)) and not ok(S(s))]
+    out.append('  PAIRS: both %d, only ours %d %s, only the TAMPURA planner %d %s, neither %d'
+               % (sum(ok(S(s)) and ok(T(s)) for s in pairs), len(won), won, len(lost), lost,
+                  sum(not ok(S(s)) and not ok(T(s)) for s in pairs)))
+
+    # ----- partial success -----------------------------------------------------
+    out.append('')
+    out.append('PARTIAL SUCCESS (goal reached with a drop or a collision)')
+    ours_ok = [S(s) for s in pairs if ok(S(s))]
+    out.append('  ours, of %d successes: clean %d, partial %d, not known %d'
+               % (len(ours_ok), sum(r.get('clean_success') is True for r in ours_ok),
+                  sum(r.get('partial_success') is True for r in ours_ok),
+                  sum(r.get('partial_success') is None and r.get('clean_success') is not True
+                      for r in ours_ok)))
+    for r in ours_ok:
+        if r.get('partial_success'):
+            out.append('    s%d: %s (only from empty-hand arm hits: %s)'
+                       % (r['seed'], '; '.join(r.get('partial_success_why') or []),
+                          r.get('partial_only_empty_hand_hit')))
+    out.append('  TAMPURA planner: not recorded (its carry is kinematic: no drop can happen, and its '
+               'execution reports no collision)')
+
+    # ----- time and load -------------------------------------------------------
+    out.append('')
+    out.append('WALL TIME per episode, s: median (min to max); the wait for the lock is not in it')
+    for arm, row in ((OURS, S), (THEIRS, T)):
+        rows = [row(s) for s in pairs]
+        out.append('  %-16s all %s | successes %s | at the cap: %s'
+                   % (arm + ':', span([r.get('wall_s') for r in rows]),
+                      span([r.get('wall_s') for r in rows if ok(r)]),
+                      [r['seed'] for r in rows if r['status'] == 'cap']))
+        out.append('  %-16s load average (1 min) at the start: %s'
+                   % ('', span([load1(r) for r in rows], 2)))
+    out.append('  TAMPURA planner, up to its first reward: loop %s s, planning %s s'
+               % (span([T(s).get('loop_s_at_first_reward') for s in pairs]),
+                  span([T(s).get('planning_s_at_first_reward') for s in pairs])))
+    out.append('  planning time, whole episode: ours %s s, TAMPURA planner %s s'
+               % (span([S(s).get('planning_s') for s in pairs]), span([T(s).get('planning_s') for s in pairs])))
+
+    # ----- actions -------------------------------------------------------------
+    out.append('')
+    out.append('ACTIONS per episode: median (min to max); a look is one action on both sides')
+    m = lambda s, k: (S(s).get('metrics') or {}).get(k)
+    for label, sel in (('all episodes', pairs), ('successes', [s for s in pairs if ok(S(s))])):
+        out.append('  ours, %s: moves %s, picks %s, places %s, looks %s, plan calls %s'
+                   % (label, span([m(s, 'moves') for s in sel]), span([m(s, 'picks') for s in sel]),
+                      span([m(s, 'places') for s in sel]), span([m(s, 'look_moves') for s in sel]),
+                      span([m(s, 'plan_calls') for s in sel])))
+    kinds = lambda s: Counter(action_kind(a) for a in (T(s).get('actions') or [])
+                              if action_kind(a) != 'no-op')
+    for label, sel in (('all episodes', pairs), ('successes', [s for s in pairs if ok(T(s))])):
+        out.append('  TAMPURA planner, %s: steps executed %s, picks %s, places %s, looks %s, go-home %s'
+                   % (label, span([T(s).get('n_actions_executed') for s in sel]),
+                      span([kinds(s).get('pick', 0) for s in sel if T(s).get('actions') is not None]),
+                      span([kinds(s).get('place', 0) for s in sel if T(s).get('actions') is not None]),
+                      span([kinds(s).get('look', 0) for s in sel if T(s).get('actions') is not None]),
+                      span([kinds(s).get('go-home', 0) for s in sel if T(s).get('actions') is not None])))
+    out.append('  TAMPURA planner, steps to its first reward (successes by its reward): %s'
+               % span([T(s).get('t_first_reward') for s in pairs if T(s).get('tampura_reward')]))
+
+    # ----- failures ------------------------------------------------------------
+    out.append('')
+    out.append('HOW EACH FAILURE ENDS')
+    for s in pairs:
+        if not ok(S(s)):
+            out.append('  ours            s%d: %s' % (s, ending_ours(S(s))))
+        if not ok(T(s)):
+            out.append('  TAMPURA planner s%d: %s' % (s, ending_theirs(T(s))))
+
+    # ----- per seed ------------------------------------------------------------
+    out.append('')
+    out.append('PER SEED: hidden targets | target | its pixels in our first image / in its first image | '
+               'grid cells | ours: outcome, wall s | TAMPURA planner: outcome, held, reward, steps, wall s | '
+               'load at start ours/its')
+    for s in order:
+        sr, tr, c = S(s), T(s), sc(s)
+        out.append('  s%-6d %s | %-14s | %s / %s | %s | %-8s %7s | %-8s %-5s %-5s %-3s %7s | %s/%s%s'
+                   % (s, len(c.get('hidden_by_generator') or []) or '?',
                       (sr or {}).get('target') or (tr or {}).get('target'),
-                      sc.get('grid_cells'), sc.get('target_in_first_image')))
+                      c.get('target_pixels_in_our_first_image'), c.get('target_pixels_in_first_image'),
+                      c.get('grid_cells'),
+                      sr['status'] if sr else '-', sr.get('wall_s') if sr else '-',
+                      tr['status'] if tr else '-', tr.get('world_held') if tr else '-',
+                      tr.get('tampura_reward') if tr else '-',
+                      tr.get('n_actions_executed') if tr else '-', tr.get('wall_s') if tr else '-',
+                      load1(sr or {}), load1(tr or {}), '  VOID' if s in void else ''))
+    seen = lambda key: [s for s in pairs if (sc(s).get(key) or 0) > 0]
+    out.append('  target with pixels in our first image: %d of %d seeds %s'
+               % (len(seen('target_pixels_in_our_first_image')), len(pairs),
+                  seen('target_pixels_in_our_first_image')))
+    out.append('  target with pixels in its first image: %d of %d seeds %s'
+               % (len(seen('target_pixels_in_first_image')), len(pairs),
+                  seen('target_pixels_in_first_image')))
+    n_hidden = Counter(len(sc(s).get('hidden_by_generator') or []) for s in pairs)
+    out.append('  hidden targets per scene: %s' % ', '.join('%d target(s): %d seeds' % kv
+                                                           for kv in sorted(n_hidden.items())))
     return out
 
 
@@ -225,8 +314,8 @@ def main():
     paths = sys.argv[1:]
     if not paths:
         raise SystemExit(__doc__)
-    final = load(paths)
-    text = '\n'.join(summarize(final))
+    final, extra = load(paths)
+    text = '\n'.join(summarize(final, extra))
     print(text)
     out_dir = paths[0] if os.path.isdir(paths[0]) else os.path.dirname(paths[0])
     with open(os.path.join(out_dir, 'summary.txt'), 'w', encoding='utf-8') as f:

@@ -10,9 +10,10 @@ no contact force to read; the same question is asked geometrically: the
 executor's grasp is on T and both finger links are within PAD_TOLERANCE of T.
 The difference in mechanism is declared in the plan, not hidden here.
 
-TAMPURA's own reward (rewards[-1] == 1.0: holding(die) and at-home, read in
-the belief) is recorded beside it, and so is Held(T) with the arm at their home
-configuration, read in the world with their own tolerance.
+TAMPURA's own reward (rewards[-1] == 1.0, read in the belief: holding(die) and
+at-home as shipped, holding(die) alone under sb_goal held) is recorded beside
+it, and so is Held(T) with the arm at their home configuration, read in the
+world with their own tolerance.
 """
 import numpy as np
 
@@ -85,6 +86,14 @@ def episode_record(env, history, spans, wall_s, max_steps):
     home = arm_at_home(env)
     loop_s = float(history.time_deltas[-1]) if history.time_deltas else None
     planning_s = float(sum(s['get_action_s'] for s in spans))
+    # rewards[i] is read before step i, so a first reward at index i was reached
+    # by steps 0 to i-1: the loop time after step i-1 and the planning of those
+    # steps.  (The rollout runs all its steps; past the goal each one is a no-op.)
+    loop_hit = planning_hit = None
+    if hit is not None:
+        deltas = list(history.time_deltas)
+        loop_hit = 0.0 if hit == 0 else (float(deltas[hit - 1]) if len(deltas) >= hit else None)
+        planning_hit = float(sum(s['get_action_s'] for s in spans if s['step'] < hit))
     return {
         'tampura_reward': bool(rewards and rewards[-1] == 1.0),
         'rewards': rewards,
@@ -96,6 +105,8 @@ def episode_record(env, history, spans, wall_s, max_steps):
         'looks': look_log(env, history),
         'n_actions_executed': len(executed),
         't_first_reward': hit,
+        'loop_s_at_first_reward': None if loop_hit is None else round(loop_hit, 3),
+        'planning_s_at_first_reward': None if planning_hit is None else round(planning_hit, 3),
         'max_steps': int(max_steps),
         'loop_s': loop_s,
         'planning_s': round(planning_s, 3),
