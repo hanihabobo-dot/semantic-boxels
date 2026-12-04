@@ -414,6 +414,10 @@ class SbFindDiceEnv(FindDiceEnv):
                           [round(float(v), 5) for v in grid.aabb.upper]],
             'pixels_in_first_image': pixels,
             'target_pixels_in_first_image': pixels[scene.target],
+            'pixels_in_our_first_image': dict(scene.our_first_pixels),
+            'target_pixels_in_our_first_image': scene.our_first_pixels.get(scene.target),
+            'target_replica': scene.replica_target,
+            'target_matches_replica': scene.target == scene.replica_target,
             'footprint_near_edge_x': near_edge,
             'footprints_below_grid_x': sorted(n for n, x in near_edge.items()
                                               if x < GRID_X_START),

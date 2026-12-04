@@ -73,6 +73,12 @@ class SbScene:
     start_joints: Optional[List[float]] = None
     arm_camera_pose: Optional[List[List[float]]] = None
     redraws: int = 0                       # how often the generator drew the blocks again
+    # pixels of each object in our own first image (the env's detection render
+    # from the scene's eye: the arm camera at its start for the arm family)
+    our_first_pixels: Dict[str, int] = field(default_factory=dict)
+    # the goal object by the replica of our driver's draw (sb_draw), whatever
+    # target was given: the cross-check of a given target
+    replica_target: Optional[str] = None
 
     def index(self, name: str) -> int:
         return [o.name for o in self.objects].index(name)
@@ -156,6 +162,10 @@ def load_sb_scene(seed: int, n_occluders: int = 2,
             all_targets = [s.name for s in cfg.targets]
             hidden = [t for t in all_targets if t not in visible]
             redraws = int(getattr(env, 'hide_from_redraws', 0))
+            # our own first image, as our driver's first observation renders it
+            seg = np.asarray(env.detect_objects()[3])
+            first_pixels = {name: int(np.sum(seg == env.objects[name].object_id))
+                            for name in specs}
         finally:
             env.close()
     finally:
@@ -171,11 +181,14 @@ def load_sb_scene(seed: int, n_occluders: int = 2,
         notes.append(f"scene hidden from the {hide_from} camera's start view; of its hidden "
                      f"targets {by_generator} the ray oracle from that view reaches "
                      f"{[t for t in by_generator if t not in hidden]}")
+    replica = None if not pool else pool[0] if len(pool) == 1 else sb_draw(seed, pool)
     if target is not None:
         if target not in all_targets:
             raise ValueError(f"target {target!r} is not a target of this scene "
                              f"({all_targets})")
         source = 'given'
+        if target != replica:
+            notes.append(f"the given target {target} is not the replica draw's ({replica})")
         if target not in hidden:
             notes.append(f"the given target {target} is visible to the ray oracle")
     elif len(pool) == 1:
@@ -191,4 +204,5 @@ def load_sb_scene(seed: int, n_occluders: int = 2,
                    hidden=hidden, target=target, target_source=source,
                    camera=camera, notes=notes, hide_from=hide_from,
                    hidden_by_generator=by_generator, start_joints=start_joints,
-                   arm_camera_pose=arm_pose, redraws=redraws)
+                   arm_camera_pose=arm_pose, redraws=redraws,
+                   our_first_pixels=first_pixels, replica_target=replica)
