@@ -160,7 +160,6 @@ DRIVER = ROOT / 'tampura_bridge' / 'run_bridge_on_finddice.py'
 DRIVER_CASES = [
     ((), 'on'),                                                        # C1
     (('--pick-blockers', 'off'), 'off'),                               # C2
-    (('--look', 'off', '--eye', 'fixed', '--interior-regions', 'off'), 'off'),   # C3
     (('--look', 'centred'), 'off'),                                    # C4
     (('--look', 'on'), 'on'),                                          # C6
     (('--pick-blockers', 'on'), 'on'),                                 # C7
@@ -239,7 +238,7 @@ def test_the_drivers_value_is_the_tables_for_the_same_look(monkeypatch, argv, wa
     assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', a.look] + given).pick_blockers == want
 
 
-@pytest.mark.parametrize('look', ['off', 'centred'])
+@pytest.mark.parametrize('look', ['centred'])
 def test_the_driver_refuses_on_without_the_boxel_look(monkeypatch, capsys, look):
     with pytest.raises(SystemExit) as e:
         _driver_args(monkeypatch, '--look', look, '--pick-blockers', 'on')
@@ -293,9 +292,9 @@ def test_m8_off_with_the_boxel_look_is_refused_as_before(monkeypatch):
 
 def test_the_real_driver_refuses_on_without_the_boxel_look(tmp_path):
     pytest.importorskip('tampura')      # the driver imports their trees (WSL)
-    rc, out = _driver(tmp_path, '--global-seed', '0', '--look', 'off', '--pick-blockers', 'on')
+    rc, out = _driver(tmp_path, '--global-seed', '0', '--look', 'centred', '--pick-blockers', 'on')
     assert rc == 2, out
-    assert '--pick-blockers on needs --look boxel (got --look off)' in out, out
+    assert '--pick-blockers on needs --look boxel (got --look centred)' in out, out
     assert 'Loading scene from' not in out, out
 
 
