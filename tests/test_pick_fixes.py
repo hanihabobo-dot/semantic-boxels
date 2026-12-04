@@ -1,11 +1,17 @@
 """The pick fixes of the box audit (tracks/shadows/pick_size_audit; Hani,
 2026-12-03, "okay go"): A the pinch from the body outline, B no blind box
 grasp, C one aim point, D no 76 mm cut.  Each behind its own switch in
-pose_belief.PICK_FIXES, off by default; with every switch off the code is
-today's (the other suites pin that)."""
+pose_belief.PICK_FIXES; B and D are off by default, A is top (A2) and C is
+on by default with --m9 on (Hani, 4 Dec 2026, "A2 top band, switch it on",
+and his card "On" for C the same evening); with every switch off the code
+is today's (the other suites pin that)."""
+import argparse
 import ast
 import inspect
 import math
+import os
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -377,12 +383,112 @@ def test_a2_parse_takes_top_with_m9_and_refuses_it_without(fixes, capsys):
         run_logger.parse_pipeline_args(['--no-gui', '--grasp-width-outline', 'slice'])
 
 
-def test_a2_the_bridge_takes_top_and_records_it_as_given():
+def test_a2_is_the_default_with_m9_and_off_without_it(capsys):
+    """Hani, 4 Dec 2026 ("A2 top band, switch it on"): unset, the flag is
+    top with --m9 on (the default) and off with --m9 off, which parses
+    without an error; a value given is kept; B and D stay off (C has its own
+    default, the test below)."""
+    from console import run_logger
+    args = run_logger.parse_pipeline_args(['--no-gui'])
+    assert (args.m9, args.grasp_width_outline) == ('on', 'top')
+    assert (args.grasp_fit_first, args.fitted_size_uncapped) == ('off',) * 2
+    assert run_logger.parse_pipeline_args(['--no-gui', '--m9', 'off']).grasp_width_outline == 'off'
+    for value in ('off', 'on', 'top'):
+        assert run_logger.parse_pipeline_args(
+            ['--no-gui', '--grasp-width-outline', value]).grasp_width_outline == value
+    assert run_logger.parse_pipeline_args(
+        ['--no-gui', '--grasp-width-outline', 'off', '--m9', 'off']).grasp_width_outline == 'off'
+    assert capsys.readouterr().err == ''
+
+
+def test_c_is_the_default_with_m9_and_off_without_it(capsys):
+    """Hani, 4 Dec 2026 (his card "On" for fix C): unset, --grasp-aim-fitted
+    is on with --m9 on (the default) and off with --m9 off, which parses
+    without an error; a value given is kept; on without M9 is refused as
+    before."""
+    from console import run_logger
+    assert run_logger.parse_pipeline_args(['--no-gui']).grasp_aim_fitted == 'on'
+    assert run_logger.parse_pipeline_args(['--no-gui', '--m9', 'off']).grasp_aim_fitted == 'off'
+    for value in ('off', 'on'):
+        assert run_logger.parse_pipeline_args(
+            ['--no-gui', '--grasp-aim-fitted', value]).grasp_aim_fitted == value
+    assert capsys.readouterr().err == ''
+    with pytest.raises(SystemExit) as e:
+        run_logger.parse_pipeline_args(['--no-gui', '--grasp-aim-fitted', 'on', '--m9', 'off'])
+    assert e.value.code == 2
+    assert '--grasp-aim-fitted on needs --m9 on (got --m9 off)' in capsys.readouterr().err
+
+
+DRIVER = REPO / 'tampura_bridge' / 'run_bridge_on_finddice.py'
+# The driver's argv after --global-seed 0, with the value --grasp-aim-fitted
+# resolves to.
+DRIVER_C_CASES = [
+    ((), 'on'),                                         # unset, M9 on: C
+    (('--m9', 'off'), 'off'),                           # unset without M9: off, no error
+    (('--grasp-aim-fitted', 'off'), 'off'),
+    (('--grasp-aim-fitted', 'on'), 'on'),
+]
+# The driver's argv after --global-seed 0, with the value --grasp-width-outline
+# resolves to.
+DRIVER_A2_CASES = [
+    ((), 'top'),                                        # unset, M9 on: A2
+    (('--m9', 'off'), 'off'),                           # unset without M9: off, no error
+    (('--grasp-width-outline', 'off'), 'off'),
+    (('--grasp-width-outline', 'on'), 'on'),
+    (('--grasp-width-outline', 'top'), 'top'),
+]
+
+
+def _driver_main():
+    (main,) = [n for n in ast.parse(DRIVER.read_text(encoding='utf-8')).body
+               if isinstance(n, ast.FunctionDef) and n.name == 'main']
+    return main
+
+
+def _driver_args(monkeypatch, *argv):
+    """The driver's arguments for argv as its main() resolves them: the
+    statements from 'ap = argparse.ArgumentParser()' through
+    'a = ap.parse_args()' and the pipeline_args rules right after it
+    (pipeline_args._check_<name>(a, ap)), run from its source, so without
+    their trees (bridge_policy stands in by DRAW_KINDS, which feeds one help
+    text)."""
+    import pipeline_args
+    main = _driver_main()
+    texts = [ast.unparse(s) for s in main.body]
+    start = texts.index('ap = argparse.ArgumentParser()')
+    end = texts.index('a = ap.parse_args()')
+    while texts[end + 1].startswith('pipeline_args._check_'):
+        end += 1
+    ns = {'argparse': argparse, 'os': os, 'time': time, 'pipeline_args': pipeline_args,
+          'bridge_policy': SimpleNamespace(DRAW_KINDS=('boxels', 'cameras'))}
+    monkeypatch.setattr(sys, 'argv', [DRIVER.name, '--global-seed', '0', *argv])
+    exec(compile(ast.Module(body=main.body[start:end + 1], type_ignores=[]), str(DRIVER), 'exec'), ns)
+    return ns['a']
+
+
+def _driver_switches(monkeypatch, *argv):
+    """The episode's switches as the driver builds them for argv: its one
+    EpisodeConfig(switches=...) literal, evaluated with those arguments, and
+    the 'eye' entry set after it.  exec and eval here run the repository's
+    own source, as tools/readable/pin_outputs.py driver_config does."""
+    from acting import slip_fixes
+    a = _driver_args(monkeypatch, *argv)
+    (cfg,) = [n for n in ast.walk(_driver_main()) if isinstance(n, ast.Call)
+              and ast.unparse(n.func) == 'bridge_policy.EpisodeConfig']
+    (literal,) = [k.value for k in cfg.keywords if k.arg == 'switches']
+    switches = eval(compile(ast.Expression(body=literal), str(DRIVER), 'eval'),
+                    {'a': a, 'slip_fixes': slip_fixes})
+    switches['eye'] = a.eye
+    return switches
+
+
+def test_a2_the_bridge_takes_the_flag_unset_and_records_the_resolved_value():
     """The find_dice driver (read from its source: it imports TAMPURA's
-    trees) declares top for this flag only, records a.grasp_width_outline
-    as parsed, and the pipeline parses the flag with that value."""
-    tree = ast.parse((REPO / 'tampura_bridge' / 'run_bridge_on_finddice.py')
-                     .read_text(encoding='utf-8'))
+    trees) declares top for this flag only, takes it unset, applies
+    pipeline_args._check_grasp_fixes right after its parser (before any
+    scene is loaded), records a.grasp_width_outline, the resolved value, and
+    the pipeline parses the flag with that value."""
+    tree = ast.parse(DRIVER.read_text(encoding='utf-8'))
     calls = [n for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == 'add_argument' and n.args
@@ -390,7 +496,12 @@ def test_a2_the_bridge_takes_top_and_records_it_as_given():
              and n.args[0].value == '--grasp-width-outline']
     assert len(calls) == 1
     kw = {k.arg: ast.literal_eval(k.value) for k in calls[0].keywords}
-    assert tuple(kw['choices']) == ('off', 'on', 'top') and kw['default'] == 'off'
+    assert tuple(kw['choices']) == ('off', 'on', 'top') and kw['default'] is None
+    assert 'import pipeline_args' in [ast.unparse(n) for n in tree.body]
+    texts = [ast.unparse(s) for s in _driver_main().body]
+    after = texts[texts.index('a = ap.parse_args()') + 1:]
+    rules = after[:[t.startswith('pipeline_args._check_') for t in after].index(False)]
+    assert 'pipeline_args._check_grasp_fixes(a, ap)' in rules
     recorded = [v for n in ast.walk(tree) if isinstance(n, ast.Dict)
                 for k, v in zip(n.keys, n.values)
                 if isinstance(k, ast.Constant) and k.value == 'grasp_width_outline']
@@ -399,6 +510,64 @@ def test_a2_the_bridge_takes_top_and_records_it_as_given():
     from console import run_logger
     argv = ['--no-gui', '--goal', 'holding', '--grasp-width-outline', 'top', '--m9', 'on']
     assert run_logger.parse_pipeline_args(argv).grasp_width_outline == 'top'
+
+
+@pytest.mark.parametrize('argv,want', DRIVER_A2_CASES)
+def test_a2_the_bridge_value_is_the_tables_and_reaches_the_pipeline(monkeypatch, argv, want):
+    """The episode records the resolved value (bridge_episode.json writes
+    dict(cfg.switches)), our table resolves the same flags to the same value,
+    and the pipeline parses that value from the argv policy.py builds."""
+    from console import run_logger
+    from test_bridge_corridor_passthrough import _pipeline_argv
+    switches = _driver_switches(monkeypatch, *argv)
+    assert switches['grasp_width_outline'] == want
+    assert run_logger.parse_pipeline_args(['--no-gui', *argv]).grasp_width_outline == want
+    assert run_logger.parse_pipeline_args(_pipeline_argv(switches)).grasp_width_outline == want
+
+
+@pytest.mark.parametrize('argv,want', DRIVER_C_CASES)
+def test_c_the_bridge_value_is_the_tables_and_reaches_the_pipeline(monkeypatch, argv, want):
+    """Fix C in the bridge as fix A above: the driver takes the flag unset
+    (its one add_argument for it has default None), records the resolved
+    value, our table resolves the same flags to the same value, and the
+    pipeline parses that value from the argv policy.py builds."""
+    from console import run_logger
+    from test_bridge_corridor_passthrough import _pipeline_argv
+    calls = [n for n in ast.walk(_driver_main())
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == 'add_argument' and n.args
+             and isinstance(n.args[0], ast.Constant) and n.args[0].value == '--grasp-aim-fitted']
+    assert len(calls) == 1
+    kw = {k.arg: ast.literal_eval(k.value) for k in calls[0].keywords}
+    assert tuple(kw['choices']) == ('off', 'on') and kw['default'] is None
+    switches = _driver_switches(monkeypatch, *argv)
+    assert switches['grasp_aim_fitted'] == want
+    assert run_logger.parse_pipeline_args(['--no-gui', *argv]).grasp_aim_fitted == want
+    assert run_logger.parse_pipeline_args(_pipeline_argv(switches)).grasp_aim_fitted == want
+
+
+def test_c_the_bridge_refuses_on_without_m9(monkeypatch, capsys):
+    with pytest.raises(SystemExit) as e:
+        _driver_args(monkeypatch, '--grasp-aim-fitted', 'on', '--m9', 'off')
+    assert e.value.code == 2
+    assert '--grasp-aim-fitted on needs --m9 on (got --m9 off)' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('value', ['top', 'on'])
+def test_a2_the_bridge_refuses_a_given_value_without_m9(monkeypatch, capsys, value):
+    with pytest.raises(SystemExit) as e:
+        _driver_args(monkeypatch, '--grasp-width-outline', value, '--m9', 'off')
+    assert e.value.code == 2
+    assert f'--grasp-width-outline {value} needs --m9 on (got --m9 off)' in capsys.readouterr().err
+
+
+def test_a2_the_real_driver_refuses_top_without_m9_before_any_scene(tmp_path):
+    pytest.importorskip('tampura')      # the driver imports their trees (WSL)
+    from test_bridge_corridor_passthrough import _driver
+    rc, out = _driver(tmp_path, '--global-seed', '0', '--grasp-width-outline', 'top', '--m9', 'off')
+    assert rc == 2, out
+    assert '--grasp-width-outline top needs --m9 on (got --m9 off)' in out, out
+    assert 'Loading scene from' not in out, out
 
 
 def test_a2_main_sets_the_slice_from_the_executors_constants():
@@ -417,7 +586,8 @@ def test_a2_main_sets_the_slice_from_the_executors_constants():
     # Only fix A takes top; the other three switch on for on alone.
     assert "('width_outline', 'grasp_width_outline', ('on', 'top'))," in main_src
     assert "getattr(args, _flag, 'off') in _values" in main_src
-    # The run record keeps the value given (off, on or top).
+    # The run record keeps the value parsed (off, on or top; unset, top with
+    # --m9 on and off with --m9 off).
     assert ("\"grasp_width_outline\": getattr(args, 'grasp_width_outline', 'off'),"
             in main_src)
 
@@ -484,7 +654,7 @@ def test_b_parse_refuses_without_m8(fixes, capsys):
     run_logger.parse_pipeline_args(['--no-gui', '--m8', 'off'])        # alone it parses
     args = run_logger.parse_pipeline_args(['--no-gui'])
     assert (args.grasp_width_outline, args.grasp_fit_first, args.grasp_aim_fitted,
-            args.fitted_size_uncapped) == ('off',) * 4
+            args.fitted_size_uncapped) == ('top', 'off', 'on', 'off')    # A2 and C by default (4 Dec)
 
 
 # ----- C: one aim point -------------------------------------------------------

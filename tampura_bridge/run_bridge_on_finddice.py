@@ -41,6 +41,7 @@ from tampura_bridge import bridge_page               # noqa: E402
 from tampura_bridge import g13_runtime              # noqa: E402
 from tampura_bridge import gui_panes                 # noqa: E402
 from tampura_bridge import policy as bridge_policy   # noqa: E402
+import pipeline_args                                             # noqa: E402  (the pick fixes' rule)
 from acting import slip_fixes                                    # noqa: E402  (BF#59, BF#62)
 from world import world_counts                                  # noqa: E402  (TB-22, rule 18)
 
@@ -190,11 +191,16 @@ def main():
     # passed through and recorded always.
     ap.add_argument('--pick-blockers', choices=('off', 'on'), default='off')
     # The pick fixes A to D of the box audit (pipeline_args, pose_belief.
-    # PICK_FIXES): off by default here as on our table, passed through and
-    # recorded always (as given); A also takes top (A2, the outline of the
-    # top slice the pads can touch).
-    ap.add_argument('--grasp-width-outline', choices=('off', 'on', 'top'), default='off')
-    for flag in ('--grasp-fit-first', '--grasp-aim-fitted', '--fitted-size-uncapped'):
+    # PICK_FIXES), by the rule of our own table (pipeline_args.
+    # _check_grasp_fixes, applied right after parse_args): A unset is top
+    # (A2, the outline of the top slice the pads can touch) with --m9 on and
+    # off with --m9 off (Hani, 4 Dec 2026, "A2 top band, switch it on"); C
+    # unset is on with --m9 on and off with --m9 off (Hani, the same day);
+    # B and D are off unless asked; A, B and C are refused without what
+    # they need.  Passed through and recorded always, as resolved.
+    ap.add_argument('--grasp-width-outline', choices=('off', 'on', 'top'), default=None)
+    ap.add_argument('--grasp-aim-fitted', choices=('off', 'on'), default=None)
+    for flag in ('--grasp-fit-first', '--fitted-size-uncapped'):
         ap.add_argument(flag, choices=('off', 'on'), default='off')
     # BF#65 option 1 (D6, model tweak M2): the hiding region under a cup
     # (interior_regions.py; task_spec.HOLLOW_CAVITY declares the cavities),
@@ -245,6 +251,10 @@ def main():
                     help='with --vis 1: serve the page beside the window '
                          '(console/gui_page.py); display only')
     a = ap.parse_args()
+    # --grasp-width-outline and --grasp-aim-fitted resolved, and the pick
+    # fixes' needs checked, by the pipeline's own rule before any scene is
+    # loaded: the bridge and our table cannot differ.
+    pipeline_args._check_grasp_fixes(a, ap)
     draw = [d.strip() for d in a.draw.split(',') if d.strip()]
     unknown = [d for d in draw if d not in bridge_policy.DRAW_KINDS]
     if unknown:

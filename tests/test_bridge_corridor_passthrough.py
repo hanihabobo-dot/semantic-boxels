@@ -36,8 +36,8 @@ SWITCH_VALUES = {
     'slip_fixes': 'force_hold,grasp_wrist_home,pose_radius_keep,solver_iters',
     'save_screenshots': 'off', 'interior_regions': 'on', 'm7': 'on',
     'look': 'boxel', 'eye': 'arm', 'pick_blockers': 'off',
-    'grasp_width_outline': 'off', 'grasp_fit_first': 'off',
-    'grasp_aim_fitted': 'off', 'fitted_size_uncapped': 'off',
+    'grasp_width_outline': 'top', 'grasp_fit_first': 'off',
+    'grasp_aim_fitted': 'on', 'fitted_size_uncapped': 'off',
 }
 
 

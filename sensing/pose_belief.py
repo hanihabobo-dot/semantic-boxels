@@ -69,7 +69,9 @@ SWITCHES = {'M8': False, 'M9': False, 'M10': False,
 
 # The pick fixes of the box audit (tracks/shadows/pick_size_audit: REPORT.md,
 # MAP_MAIN.md; Hani, 2026-12-03, "okay go" to A, B, C and D), one switch
-# each, set once per run by main(), all off by default:
+# each, set once per run by main() from the run's flags (pipeline_args: A is
+# on by default with --m9 on as top, A2, and C on with --m9 on, since Hani's
+# choices of 2026-12-04; B and D off), all off here until main() sets them:
 #   width_outline (A): the pinch is sized on the body's outline (the convex
 #       hull of every body pixel of the latest complete detection), measured
 #       along the real pad direction, not on the registry box; with

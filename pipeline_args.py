@@ -39,7 +39,9 @@ The rules applied to the parsed arguments, one function each, in call order:
   _apply_random_pairs_rules          random-pairs errors, auto seed, distractor
   _default_scene_for_stack_goal      stack goal on the default scene: stack
   _check_pick_blockers               --pick-blockers on needs --look boxel
-  _check_grasp_fixes                 pick fixes A and C need --m9 on, B --m8 and --m9
+  _check_grasp_fixes                 pick fixes A and C unset: top (A2) and on with
+                                     --m9 on, else off; A and C need --m9 on, B
+                                     --m8 and --m9
 """
 
 import argparse
@@ -231,25 +233,34 @@ def parse_pipeline_args(argv=None):
         help="M8's aperture rule: open the pads to the pinch half-width "
              "plus pose_radius plus 8 mm (capped at the finger limit).")
     # The pick fixes of the box audit (tracks/shadows/pick_size_audit; Hani,
-    # 2026-12-03, "okay go"), one switch each, OFF by default until their
-    # paired runs and his word decide (pose_belief.PICK_FIXES).
+    # 2026-12-03, "okay go"), one switch each (pose_belief.PICK_FIXES).  A
+    # is top (A2) by default with --m9 on and off with --m9 off, Hani's
+    # choice after their paired runs (2026-12-04, "A2 top band, switch it
+    # on"): _check_grasp_fixes sets it.  C is on by default with --m9 on and
+    # off with --m9 off, his choice of the same day (decision card, "On",
+    # after seed 158 of the blocked-pick runs: a cup placed out of view was
+    # picked again at its old fitted centre, 123 mm off), set by the same
+    # function.  B and D are OFF by default; A's value on (the whole outline)
+    # is asked for by name.
     parser.add_argument(
-        '--grasp-width-outline', choices=['off', 'on', 'top'], default='off',
+        '--grasp-width-outline', choices=['off', 'on', 'top'], default=None,
         help='Pick fix A: size the pinch on the body outline (the hull of '
              'every body pixel of the latest complete fitted view, along '
              'the pads) instead of the wider of the fitted rectangle and '
              'the registry box (Q-H (a)).  top (A2): the outline only of '
-             'the pixels in the band the pads can touch, the top 16.25 mm.')
+             'the pixels in the band the pads can touch, the top 16.25 mm.  '
+             'Default: top with --m9 on, else off.')
     parser.add_argument(
         '--grasp-fit-first', choices=['off', 'on'], default='off',
         help='Pick fix B: a body with no fitted pose is not picked from its '
              'box until one complete wrist view since it last moved; then '
              'the box sizes the pick (logged).  Needs --m8 on and --m9 on.')
     parser.add_argument(
-        '--grasp-aim-fitted', choices=['off', 'on'], default='off',
+        '--grasp-aim-fitted', choices=['off', 'on'], default=None,
         help='Pick fix C: the reach check, the blocked-pick descent and the '
              'pick aim at one point, the fitted centre, kept fresh at every '
-             'box write (the box centre for a body without one).')
+             'box write (the box centre for a body without one).  Default: '
+             'on with --m9 on, else off.')
     parser.add_argument(
         '--fitted-size-uncapped', choices=['off', 'on'], default='off',
         help='Pick fix D: store the fused top-face rectangle as measured, '
@@ -651,7 +662,14 @@ def _check_grasp_fixes(args, parser):
     # The pick fixes A, B and C act on fitted bodies (M9), and B holds back
     # M8's pose commit: an arm labelled "on" that cannot act would be
     # mislabelled, so those combinations are refused.  D needs nothing.
-    # A's second value, top (A2), needs what on needs.
+    # A's second value, top (A2), needs what on needs.  Unset, A is top with
+    # --m9 on and off with --m9 off (Hani, 2026-12-04), so a run without M9
+    # is not refused for a value it did not ask for.  C unset is on with
+    # --m9 on and off with --m9 off by the same rule (Hani, 2026-12-04).
+    if args.grasp_width_outline is None:
+        args.grasp_width_outline = 'top' if args.m9 == 'on' else 'off'
+    if args.grasp_aim_fitted is None:
+        args.grasp_aim_fitted = 'on' if args.m9 == 'on' else 'off'
     need = [('grasp_width_outline', '--grasp-width-outline', ('m9',)),
             ('grasp_fit_first', '--grasp-fit-first', ('m8', 'm9')),
             ('grasp_aim_fitted', '--grasp-aim-fitted', ('m9',))]
