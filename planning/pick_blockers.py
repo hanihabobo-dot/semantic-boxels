@@ -225,6 +225,9 @@ def descent(streams, bd, grasp):
     robot, cid = streams.robot_id, streams.physics_client
     orn = np.asarray(grasp.orientation, dtype=float)
     top = np.asarray(bd.center, dtype=float) + np.asarray(grasp.position, dtype=float)
+    if pose_belief.PICK_FIXES['aim_fitted']:
+        # Fix C: compute_kin's target, the executor's aim (pick_aim_xy).
+        top[:2] = pose_belief.pick_aim_xy(bd) + np.asarray(grasp.position, dtype=float)[:2]
     if not streams.ee_reachable(top):
         return None                 # compute_kin's pre-IK gate: no pick here
     contact = np.asarray(streams.contact_target(bd.id, bd, grasp), dtype=float)
@@ -253,7 +256,8 @@ def aperture(bd, grasp, r_o) -> float:
     pinch_half = 0.5 * float(ext[robot_utils.pinch_axis(grasp.orientation)])
     if pose_belief.uses_fitted_pose(bd):
         pinch_half = pose_belief.sized_pinch_half(
-            robot_utils.pinch_direction(grasp.orientation), bd.yaw, bd.body_extents, ext)
+            robot_utils.pinch_direction(grasp.orientation), bd.yaw, bd.body_extents, ext,
+            hull=pose_belief.body_hull(bd))
     full = robot_model().finger_limits[0][1]
     if pose_belief.SWITCHES['pick_aperture_from_pose']:
         return min(full, pinch_half + r_o + EXECUTOR_APERTURE_CLEARANCE_M)

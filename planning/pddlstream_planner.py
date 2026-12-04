@@ -1083,10 +1083,10 @@ class PDDLStreamPlanner:
                      if b.boxel_type == BoxelType.OBJECT and b.id != held_obj
                      and b.id not in self.streams.ungraspable_objects
                      and not _pose_known(b)
-                     and pose_belief.believed_margin(
+                     and pose_belief.look_eligible(
                          b, robot_model().finger_limits[0][1],
                          self.streams.GRASP_MAX_SPAN,
-                         self.streams.GRASP_SQUARE_TOL) is not None]
+                         self.streams.GRASP_SQUARE_TOL)]
             _declared = [current_config] + (
                 [self.goal_config] if self.goal_config is not None else [])
             _t0 = time.perf_counter()
@@ -1209,10 +1209,10 @@ class PDDLStreamPlanner:
                  and b.id not in self.streams.ungraspable_objects
                  and b.id not in parked
                  and not pose_known(b)
-                 and pose_belief.believed_margin(
+                 and pose_belief.look_eligible(
                      b, robot_model().finger_limits[0][1],
                      self.streams.GRASP_MAX_SPAN,
-                     self.streams.GRASP_SQUARE_TOL) is not None]
+                     self.streams.GRASP_SQUARE_TOL)]
         return look_for, posed
 
     def _look_facts_centred(self, init, target_objects, shadows, held_obj,

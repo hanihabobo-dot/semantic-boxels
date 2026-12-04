@@ -901,9 +901,11 @@ class BoxelStreams:
         # fitted yaw gets its grasps at that yaw, spans from its fused
         # extents; else the AABB candidates below exactly.
         if pose_belief.uses_fitted_pose(obj_boxel):
+            # Fix A (pose_belief.body_hull, None while off): spans from the
+            # body outline in place of the box.
             candidates = pose_belief.fitted_grasp_candidates(
                 obj_boxel.yaw, obj_boxel.body_extents, self.GRASP_SQUARE_TOL,
-                aabb_ext=ext)
+                aabb_ext=ext, hull=pose_belief.body_hull(obj_boxel))
         elif abs(float(ext[0]) - float(ext[1])) <= self.GRASP_SQUARE_TOL:
             candidates = [(0.0, max(float(ext[0]), float(ext[1])))]
         else:
@@ -1533,6 +1535,11 @@ class BoxelStreams:
         else:
             top = surface + float(NOMINAL_HIDDEN_EXTENTS[2])
         contact_z = max(top - self.CONTACT_TOP_CLEARANCE, surface + self.contact_floor)
+        if (aim_xy is None and pose_belief.PICK_FIXES['aim_fitted']
+                and obj_boxel is not None and obj_boxel.id == boxel.id):
+            # Fix C: a pick at the object's own boxel aims at the point
+            # the executor aims at (pose_belief.pick_aim_xy).
+            aim_xy = pose_belief.pick_aim_xy(obj_boxel)
         cx, cy = ((float(boxel.center[0]), float(boxel.center[1]))
                   if aim_xy is None else (float(aim_xy[0]), float(aim_xy[1])))
         return np.array([cx + float(grasp.position[0]),
@@ -1609,6 +1616,14 @@ class BoxelStreams:
         # the boxel center).  Adding it to boxel.center gives the absolute
         # position the end-effector must reach.
         target_pos = self.place_centre(obj_id, boxel) + grasp.position
+        if (pose_belief.PICK_FIXES['aim_fitted'] and boxel.id == str(obj_id)
+                and boxel.boxel_type == BoxelType.OBJECT):
+            # Fix C: a pick at the object's own boxel is checked at the
+            # point the executor aims at (pose_belief.pick_aim_xy), not at
+            # the box centre.
+            _aim = pose_belief.pick_aim_xy(boxel)
+            target_pos = np.array([_aim[0] + grasp.position[0],
+                                   _aim[1] + grasp.position[1], target_pos[2]])
         ee_orn = grasp.orientation
 
         # #P3(c) pre-IK reach gate (2026-08-21): free-space PLACEMENT

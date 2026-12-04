@@ -502,8 +502,13 @@ def test_main_starts_the_arm_camera_at_our_table_start_and_makes_it_q_home(
     monkeypatch.setattr(streams.BoxelStreams, 'set_home_joints', set_home)
     # main() writes M8-M10 into pose_belief.SWITCHES; a copy keeps that out of later tests
     # (test_pose_writers, test_m9_grasp and test_interior_regions read the module defaults)
-    from sensing import pose_belief
+    from sensing import perception, pose_belief
     monkeypatch.setattr(pose_belief, 'SWITCHES', dict(pose_belief.SWITCHES))
+    # Likewise the pick fixes and fix A's two values in perception, which main() sets from the
+    # flags (A2 is on by default with --m9 on since 4 Dec 2026)
+    monkeypatch.setattr(pose_belief, 'PICK_FIXES', dict(pose_belief.PICK_FIXES))
+    monkeypatch.setattr(perception, 'OUTLINE_XY', perception.OUTLINE_XY)
+    monkeypatch.setattr(perception, 'OUTLINE_TOP_DEPTH', perception.OUTLINE_TOP_DEPTH)
     monkeypatch.setattr(tfp, 'args', run_logger.parse_pipeline_args(
         ['--no-gui', '--look', 'boxel', '--eye', 'arm', '--log-level', 'quiet']),
         raising=False)

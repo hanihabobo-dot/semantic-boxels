@@ -2243,10 +2243,16 @@ def do_pick(st, env, params):
             _pick_bd, robot_model().finger_limits[0][1],
             st.setup.planner.streams.GRASP_MAX_SPAN,
             st.setup.planner.streams.GRASP_SQUARE_TOL):
-        print(f"    [M8] {obj_str} pose_radius "
-              f"{_pick_bd.pose_radius * 1e3:.2f} mm is outside its "
-              f"commit margin — the pick's obj_pose_known no longer "
-              f"holds; replanning")
+        if pose_belief.awaiting_fit(_pick_bd):
+            # Fix B holds the pick, not the radius.
+            print(f"    [B] {obj_str} has no fitted pose and no complete "
+                  f"wrist view since it last moved, so the pick's "
+                  f"obj_pose_known does not hold; replanning")
+        else:
+            print(f"    [M8] {obj_str} pose_radius "
+                  f"{_pick_bd.pose_radius * 1e3:.2f} mm is outside its "
+                  f"commit margin — the pick's obj_pose_known no longer "
+                  f"holds; replanning")
         dispatch_end('stale_precondition')
         return True
     pick_pos = np.asarray(_pick_bd.center, dtype=float).copy()
@@ -2310,7 +2316,8 @@ def do_pick(st, env, params):
         for _tn in sorted(result.touched):
             _tb = st.setup.registry.get_boxel(_tn)
             if _tb is not None:
-                _tb.pose_radius = float('inf')
+                # pose_radius inf, and fixes B and C: it may have moved.
+                pose_belief.mark_pose_unknown(_tb)
                 print(f"    [M10] {_tn} touched by the pads in the "
                       f"failed pick — pose unknown")
         dispatch_end('pick_failure')
@@ -2592,14 +2599,26 @@ def do_place(st, env, params):
             # complete); the occluded fallback is the commanded
             # cell, PLACE_POSE_TOL.
             _placed_bd = st.setup.registry.get_boxel(obj_str)
+            _aim_renewed = _pcomplete = False
             if _commanded:
                 pose_belief.mark_pose_commanded(_placed_bd)
             elif _placed_bd is not None:
-                pose_belief.record_detection(
-                    _placed_bd, _det, 'eye',
-                    detection_complete(env, aabb_min, aabb_max,
-                                       _det, _prender),
+                pose_belief.note_moved(_placed_bd)      # fix B: it moved
+                _pcomplete = detection_complete(env, aabb_min, aabb_max,
+                                                _det, _prender)
+                _aim_renewed = pose_belief.record_detection(
+                    _placed_bd, _det, 'eye', _pcomplete,
                     rigid_ext=_prev_ext)
+            # Fix C: unless this place's own view measured the fitted
+            # centre, the aim is the box centre its complete view measured,
+            # else where the hand let the body go (the cell's centre).
+            pose_belief.aim_after_box_write(
+                _placed_bd, None, _aim_renewed, drop=bool(_pcomplete),
+                camera=None if _commanded else 'eye',
+                set_to=(None if _pcomplete
+                        else np.asarray(consumed_free.center, dtype=float)[:2]),
+                why=('placed, seen completely without a fit' if _pcomplete
+                     else 'the hand let it go (the place cell)'))
 
             if st.setup.viz is not None:
                 st.setup.viz.remove_boxel_viz(boxel_id_str)
@@ -2854,6 +2873,10 @@ def do_stack(st, env, params):
                 pose_belief.mark_pose_commanded(bd)
             bd.min_corner = a_min
             bd.max_corner = a_max
+            # Fix C: a stack's aim is the support's box centre, not a
+            # measured point; the next fitted view sets the centre again.
+            pose_belief.aim_after_box_write(bd, None, False, drop=True,
+                                            why='stacked')
             bd.on_surface = None
             st.setup.boxel_centers[obj_str] = bd.center
             if st.setup.viz is not None:
@@ -3129,6 +3152,34 @@ def main(gui=True, run_logger=None, scene_config=None,
     for _key, _flag in (('M8', 'm8'), ('M9', 'm9'), ('M10', 'm10'),
                         ('pick_aperture_from_pose', 'pick_aperture_from_pose')):
         pose_belief.SWITCHES[_key] = getattr(args, _flag, 'on') == 'on'
+    # The pick fixes A to D (pose_belief.PICK_FIXES), set every run so a
+    # previous main() in the same process does not carry over; fix A's
+    # outline points come from perception.  One console line, only when a
+    # fix is on, so a run with all four off prints what it printed.  Fix A
+    # is on for both its values, on (the whole outline) and top (A2).
+    for _key, _flag, _values in (
+            ('width_outline', 'grasp_width_outline', ('on', 'top')),
+            ('fit_first', 'grasp_fit_first', ('on',)),
+            ('aim_fitted', 'grasp_aim_fitted', ('on',)),
+            ('size_uncapped', 'fitted_size_uncapped', ('on',))):
+        pose_belief.PICK_FIXES[_key] = getattr(args, _flag, 'off') in _values
+    from sensing import perception as _perception
+    from acting import execution
+    _perception.OUTLINE_XY = pose_belief.PICK_FIXES['width_outline']
+    # A2: the outline only of the cloud's top slice, the band the pads can
+    # touch: execute_pick lowers the grasp point _GRASP_MARGIN_FROM_TOP below
+    # the body's top and the fingertips end _FINGER_TIP_REACH below the
+    # grasp point (16.25 mm in all).  None: the whole cloud (on); with fix A
+    # off no outline is taken at all.
+    _perception.OUTLINE_TOP_DEPTH = (
+        execution._GRASP_MARGIN_FROM_TOP + execution._FINGER_TIP_REACH
+        if getattr(args, 'grasp_width_outline', 'off') == 'top' else None)
+    if any(pose_belief.PICK_FIXES.values()):
+        print("  pick fixes on: " + ', '.join(
+            k + (f" (top {_perception.OUTLINE_TOP_DEPTH * 1e3:.0f} mm)"
+                 if k == 'width_outline' and _perception.OUTLINE_TOP_DEPTH is not None
+                 else '')
+            for k, v in pose_belief.PICK_FIXES.items() if v))
     # GF10 (BF#38): the pick close's squeeze, set every run so a previous
     # main() in the same process does not carry over.
     from acting import robot_utils
@@ -3147,7 +3198,6 @@ def main(gui=True, run_logger=None, scene_config=None,
     # previous run's "seen under a cover" log notes.
     interior_regions.configure(getattr(args, 'interior_regions', 'off'))
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
-    from acting import execution
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
     check_domain_matches_switches(st)
     # The curated console's header (a no-op without console_ui installed).
@@ -3356,6 +3406,11 @@ if __name__ == "__main__":
         "look": look_domain.mode_of(getattr(args, 'look', 'off')),      # path 9; written always
         "pick_blockers": getattr(args, 'pick_blockers', 'off'),         # PLAN_BLOCKED_PICK.md Part A; written always
         "pick_aperture_from_pose": args.pick_aperture_from_pose,
+        # The pick fixes A to D (pose_belief.PICK_FIXES); written always.
+        "grasp_width_outline": getattr(args, 'grasp_width_outline', 'off'),
+        "grasp_fit_first": getattr(args, 'grasp_fit_first', 'off'),
+        "grasp_aim_fitted": getattr(args, 'grasp_aim_fitted', 'off'),
+        "fitted_size_uncapped": getattr(args, 'fitted_size_uncapped', 'off'),
         "grip_squeeze_mm": getattr(args, 'grip_squeeze_mm', '0.5'),
         "save_screenshots": getattr(args, 'save_screenshots', 'off'),   # BF#50
         "sense_over_region": getattr(args, 'sense_over_region', 'on'),  # BF#52

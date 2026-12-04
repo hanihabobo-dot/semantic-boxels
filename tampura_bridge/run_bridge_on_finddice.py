@@ -41,7 +41,7 @@ from tampura_bridge import bridge_page               # noqa: E402
 from tampura_bridge import g13_runtime              # noqa: E402
 from tampura_bridge import gui_panes                 # noqa: E402
 from tampura_bridge import policy as bridge_policy   # noqa: E402
-import pipeline_args                                             # noqa: E402  (--pick-blockers' rule)
+import pipeline_args                                             # noqa: E402  (--pick-blockers' and the pick fixes' rules)
 from acting import slip_fixes                                    # noqa: E402  (BF#59, BF#62)
 from world import world_counts                                  # noqa: E402  (TB-22, rule 18)
 
@@ -189,6 +189,18 @@ def main():
     # look; on without the boxel look is refused (Hani, 30 Nov 2026 for our
     # table, 4 Dec 2026 for find_dice); passed through and recorded always.
     ap.add_argument('--pick-blockers', choices=('off', 'on'), default=None)
+    # The pick fixes A to D of the box audit (pipeline_args, pose_belief.
+    # PICK_FIXES), by the rule of our own table (pipeline_args.
+    # _check_grasp_fixes, applied right after parse_args): A unset is top
+    # (A2, the outline of the top slice the pads can touch) with --m9 on and
+    # off with --m9 off (Hani, 4 Dec 2026, "A2 top band, switch it on"); C
+    # unset is on with --m9 on and off with --m9 off (Hani, the same day);
+    # B and D are off unless asked; A, B and C are refused without what
+    # they need.  Passed through and recorded always, as resolved.
+    ap.add_argument('--grasp-width-outline', choices=('off', 'on', 'top'), default=None)
+    ap.add_argument('--grasp-aim-fitted', choices=('off', 'on'), default=None)
+    for flag in ('--grasp-fit-first', '--fitted-size-uncapped'):
+        ap.add_argument(flag, choices=('off', 'on'), default='off')
     # BF#65 option 1 (D6, model tweak M2): the hiding region under a cup
     # (interior_regions.py; task_spec.HOLLOW_CAVITY declares the cavities),
     # passed through like the switches; on unless asked.
@@ -241,6 +253,10 @@ def main():
     # --pick-blockers resolved by the pipeline's own rule, before any scene
     # is loaded: the bridge and our table cannot differ.
     pipeline_args._check_pick_blockers(a, ap)
+    # --grasp-width-outline and --grasp-aim-fitted resolved, and the pick
+    # fixes' needs checked, by the pipeline's own rule before any scene is
+    # loaded: the bridge and our table cannot differ.
+    pipeline_args._check_grasp_fixes(a, ap)
     draw = [d.strip() for d in a.draw.split(',') if d.strip()]
     unknown = [d for d in draw if d not in bridge_policy.DRAW_KINDS]
     if unknown:
@@ -356,6 +372,10 @@ def main():
                   'slip_fixes': slip_fixes.resolve(a.slip_fixes),
                   'save_screenshots': a.save_screenshots,
                   'pick_blockers': a.pick_blockers,
+                  'grasp_width_outline': a.grasp_width_outline,
+                  'grasp_fit_first': a.grasp_fit_first,
+                  'grasp_aim_fitted': a.grasp_aim_fitted,
+                  'fitted_size_uncapped': a.fitted_size_uncapped,
                   'look': a.look})
     cfg.switches['eye'] = a.eye                           # path 9, the arm camera only
     cfg.driver = {'events': events, 'seed': config['global_seed'],

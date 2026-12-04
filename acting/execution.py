@@ -96,10 +96,29 @@ from acting.execution_render import (_observe_release, frame_judgement,  # noqa:
                               record_initial_detections)
 
 
-# The pick's contact floor above the table (#P1 F24): the pads reach
-# 35 mm below panda_grasptarget, so a pinch lower than this grinds the
-# fingertips into the table.  A scene may declare its own (D8).
+# The pick's default contact floor (#P1 F24): the lowest height above the
+# table of the grasp point (panda_grasptarget).  A scene may declare its own
+# (D8).  It is not the fingers' reach: the fingertips end _FINGER_TIP_REACH
+# below the grasp point.
 _FINGER_TIP_DEPTH = 0.035
+
+# How far the fingertips reach below panda_grasptarget with the gripper
+# pointing down, open or closed: the bottom of the finger links' collision
+# AABB on both Panda URDFs (pybullet_data's, our table; TAMPURA's srl one,
+# find_dice), measured by archive/tampura_bridge_plan_2026-10-25/tracks/
+# shadows/pick_size_audit/a2_review/probe_reach.py (2026-12-04); BF#26's
+# probe read 11.2 mm (tampura_bridge/task_spec.py, PICK_CONTACT_FLOOR).
+# The AABB is the larger, safe-side number: the fingers' closest point to
+# a floor under them is 8.25 mm below the grasp point (the same probe).
+_FINGER_TIP_REACH = 0.01125
+
+# execute_pick lowers the grasp point this far below the body's top, never
+# under the contact floor; the planner's twin is
+# streams.BoxelStreams.CONTACT_TOP_CLEARANCE.  With _FINGER_TIP_REACH it
+# bounds the band of the body the pads can touch, the top 16.25 mm (a higher
+# grasp point only narrows it): the slice pick fix A2 measures (main() sets
+# perception.OUTLINE_TOP_DEPTH to the sum).
+_GRASP_MARGIN_FROM_TOP = 0.005  # 5 mm below cube top
 
 
 def _capture_freeze(label: str) -> None:
@@ -788,6 +807,40 @@ def _apply_post_action_lift(robot_id, contact_ee, orientation, contact_joints,
     move_robot_smooth(robot_id, lift_joints, gui)
 
 
+def _aim_fitted_xy(env, pose, obj_name, obj_aabb, fresh, why, est_centre,
+                   fresh_out, new_box):
+    """Fix C (pose_belief.PICK_FIXES['aim_fitted']): the xy the descent of a
+    fitted body aims at, the point the planner's reach check and the
+    blocked-pick descent used (pose_belief.pick_aim_xy).  When the
+    pre-descent re-observation passed execute_pick's gates and carries a
+    fitted centre from a COMPLETE render (the robot counts as an occluder:
+    the arm parked above the body can hide part of its top, REVIEW e-F4-2),
+    that centre is the aim; else the held centre plus the re-observation's
+    box shift (today's rule), or the held centre alone without one."""
+    reg_c = (np.asarray(obj_aabb[0], dtype=float)[:2]
+             + np.asarray(obj_aabb[1], dtype=float)[:2]) / 2.0
+    shift = np.asarray(est_centre, dtype=float)[:2] - reg_c
+    aim = pose_belief.pick_aim_xy(pose) + shift
+    held = ('the held centre' if pose.rect_center is not None
+            else 'the box centre')
+    src = held
+    if why is None:
+        src = held + ' plus the re-observation shift'
+        if fresh.yaw_valid and fresh.rect_center is not None:
+            render = (env._depth_buffer_to_meters(fresh_out[2]), fresh_out[3],
+                      *env._view_and_projection_matrices())
+            if detection_complete(env, new_box[0], new_box[1], fresh, render):
+                aim = np.asarray(fresh.rect_center, dtype=float)[:2].copy()
+                src = 'the fresh fitted centre'
+    if pose.rect_center is not None:
+        old = np.asarray(pose.rect_center, dtype=float)[:2] + shift
+    else:
+        old = np.asarray(est_centre, dtype=float)[:2]
+    print(f"    [C] {obj_name}: aim at {src}, "
+          f"{float(np.linalg.norm(aim - old)) * 1e3:.1f} mm from the old rule's")
+    return aim
+
+
 def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
                  obj_aabb=None, _retry: bool = False, pose=None
                  ) -> Tuple[Optional[int], Optional[RobotConfig]]:
@@ -853,7 +906,7 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     """
     # --- Contact height from cube TOP, not cube centre (audit #81 refine) ---
     # panda_grasptarget (link 11) sits at the centre of the finger-
-    # pad closing area; pads extend ~3.5 cm below the grasptarget.
+    # pad closing area; the fingertips end 11.25 mm below it.
     # Pre-refine we used obj_pos[2] (cube centre) clamped to
     # table_z + 0.035 — for 4 cm cubes this happened to land 5 mm
     # below the cube top (good wrap-around), but for larger cubes
@@ -895,7 +948,8 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     est_min = np.asarray(obj_aabb[0], dtype=float).copy()
     est_max = np.asarray(obj_aabb[1], dtype=float).copy()
     rigid_ext = est_max - est_min
-    fresh = env.detect_objects()[0].get(obj_name)
+    _fresh_out = env.detect_objects()
+    fresh = _fresh_out[0].get(obj_name)
     if fresh is None:
         _why = "no detection"
     elif fresh.pixel_count < DETECTION_MIN_PIXELS:
@@ -942,16 +996,36 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     # at the rectangle's centre, shifted by the pre-descent
     # re-observation like the AABB centre above.
     if pose_belief.uses_fitted_pose(pose):
+        _hull = pose_belief.body_hull(pose)
         pinch_half = pose_belief.sized_pinch_half(
             pinch_direction(grasp.orientation), pose.yaw, pose.body_extents,
-            rigid_ext)
-        if pose.rect_center is not None:
+            rigid_ext, hull=_hull)
+        if _hull is not None:
+            # Fix A: the pinch from the outline; the box rule's for the log.
+            _box_half = pose_belief.sized_pinch_half(
+                pinch_direction(grasp.orientation), pose.yaw, pose.body_extents,
+                rigid_ext)
+            print(f"    [A] {obj_name}: pinch half {pinch_half * 1e3:.1f} mm from the "
+                  f"outline (the box rule gave {_box_half * 1e3:.1f} mm)")
+        elif pose_belief.PICK_FIXES['width_outline']:
+            # Fix A on, but no complete view kept an outline of this body.
+            print(f"    [A] {obj_name}: no outline kept; the box rule sizes the "
+                  f"pinch ({pinch_half * 1e3:.1f} mm half)")
+        if pose_belief.PICK_FIXES['aim_fitted']:
+            est_centre = est_centre.copy()
+            est_centre[:2] = _aim_fitted_xy(env, pose, obj_name, obj_aabb, fresh,
+                                            _why, est_centre, _fresh_out,
+                                            None if _why else (_new_min, _new_max))
+        elif pose.rect_center is not None:
             _shift = est_centre[:2] - (np.asarray(obj_aabb[0], dtype=float)[:2]
                                        + np.asarray(obj_aabb[1], dtype=float)[:2]) / 2.0
             est_centre = est_centre.copy()
             est_centre[:2] = np.asarray(pose.rect_center, dtype=float)[:2] + _shift
+    elif pose is not None and pose_belief.awaiting_fit_reason(pose):
+        # Fix B's fallback, after one complete wrist view without a fit.
+        print(f"    [B] {obj_name}: no fitted pose after a complete wrist view; "
+              f"the box sizes the pinch ({pinch_half * 2e3:.1f} mm span)")
 
-    _GRASP_MARGIN_FROM_TOP = 0.005  # 5 mm below cube top
     table_z = env.table_surface_height
     min_contact_z = table_z + pick_contact_floor(env)
     contact_z = max(cube_top_z - _GRASP_MARGIN_FROM_TOP, min_contact_z)
@@ -1247,7 +1321,7 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
 
 def pick_contact_floor(env) -> float:
     """The pick's lowest contact height above the table: our Panda's
-    35 mm finger-tip depth, unless the scene declares its own (#P4
+    35 mm default contact floor, unless the scene declares its own (#P4
     B3(d), D8: env.pick_contact_floor)."""
     floor = getattr(env, "pick_contact_floor", None)
     return _FINGER_TIP_DEPTH if floor is None else float(floor)
@@ -1275,7 +1349,7 @@ def _grasp_ee_to_obj_z(held_aabb, table_z: float,
                        contact_floor: float = None) -> float:
     """EE-to-object-centre vertical offset the pick established (#P1
     WP2b, 2026-09-19).  execute_pick descends to max(top - 5 mm,
-    table + 35 mm finger-tip depth) and pinches there, so with the
+    table + the 35 mm default contact floor) and pinches there, so with the
     object's rigid box (the registry estimate it was picked with) the
     offset is known without reading the held body's pose.  Negative:
     the object's centre hangs below the EE.  A vertical slip inside the
@@ -1874,6 +1948,9 @@ def world_integrity_check(*, env, registry, belief, viz, shadows, occluders,
             # rectangle no longer describes its top.
             pose_belief.mark_pose_unknown(bd)
             bd.yaw, bd.yaw_valid, bd.body_extents, bd.rect_center = 0.0, False, None, None
+            if pose_belief.PICK_FIXES['width_outline']:
+                # Fix A: the outline went with the rectangle.
+                bd.body_hull = bd.body_hull_ref = None
             if viz is not None and viz.tracks_boxel(bd.id):
                 viz.remove_boxel_viz(bd.id)
                 viz.draw_boxel_data(bd)
@@ -1882,6 +1959,9 @@ def world_integrity_check(*, env, registry, belief, viz, shadows, occluders,
                            "box_cm": [round(float(v) * 100, 1)
                                       for v in (bd.max_corner - bd.min_corner)]})
         elif shift > INTEGRITY_DISTURB_M:
+            # Fix B: it moved, so its unfitted wrist views no longer count
+            # (whether or not this render saw it completely).
+            pose_belief.note_moved(bd)
             # M8 A: disturbed without a complete detection: pose unknown
             # (a complete one already set the radius in the refresh).
             if not detection_complete(env, bd.min_corner, bd.max_corner,
@@ -2069,15 +2149,19 @@ def refresh_object_aabbs(env, registry, viz=None, detections=None,
         # M8 A: the radius rule runs before the unchanged-box early
         # return, so a complete render confirming the box still tightens
         # the radius.
-        pose_belief.record_detection(
-            obj_boxel, det, 'eye',
-            detection_complete(env, new_min, new_max, det, render),
-            rigid_ext=cur_ext)
+        _complete = detection_complete(env, new_min, new_max, det, render)
+        _aim_renewed = pose_belief.record_detection(
+            obj_boxel, det, 'eye', _complete, rigid_ext=cur_ext)
         if (np.allclose(new_min, obj_boxel.min_corner, atol=_aabb_tol) and
                 np.allclose(new_max, obj_boxel.max_corner, atol=_aabb_tol)):
             continue
+        _old_box_xy = (np.asarray(obj_boxel.min_corner, dtype=float)[:2]
+                       + np.asarray(obj_boxel.max_corner, dtype=float)[:2]) / 2.0
         obj_boxel.min_corner = new_min
         obj_boxel.max_corner = new_max
+        pose_belief.aim_after_box_write(obj_boxel, _old_box_xy, _aim_renewed,
+                                        why='an eye re-pose without a fitted view',
+                                        camera='eye', complete=_complete)
         # Review 2026-09-19: a re-posed body may now overlap FREE cells
         # (a rejected release left the object where the cell still reads
         # free); the dirty flag makes the next replan re-carve free space.
@@ -2605,13 +2689,19 @@ def handle_observe_action(*, env, registry, viz, obj, robot_id, pose_known):
         new_min = new_max - canon_ext
         if not detection_complete(env, new_min, new_max, det, render):
             continue
-        pose_belief.record_detection(bd, det, 'wrist', True, rigid_ext=cur_ext)
+        _aim_renewed = pose_belief.record_detection(bd, det, 'wrist', True,
+                                                    rigid_ext=cur_ext)
         reposed.append(bd.id)
         if (np.allclose(new_min, bd.min_corner, atol=1e-4)
                 and np.allclose(new_max, bd.max_corner, atol=1e-4)):
             continue
+        _old_box_xy = (np.asarray(bd.min_corner, dtype=float)[:2]
+                       + np.asarray(bd.max_corner, dtype=float)[:2]) / 2.0
         bd.min_corner = new_min
         bd.max_corner = new_max
+        pose_belief.aim_after_box_write(bd, _old_box_xy, _aim_renewed,
+                                        why='a wrist re-pose without a fitted view',
+                                        camera='wrist', complete=True)
         setattr(registry, "_dirty", True)
         if viz is not None and viz.tracks_boxel(bd.id):
             viz.remove_boxel_viz(bd.id)

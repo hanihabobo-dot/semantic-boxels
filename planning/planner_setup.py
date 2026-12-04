@@ -63,7 +63,10 @@ def build_planner(st, env, slip_fixes, args):
                                look=st.setup.look_mode,                       # path 9; 'off' is written too
                                # PLAN_BLOCKED_PICK.md Part A: written only when on,
                                # so a switch-off row is the row it was before.
-                               **({'pick_blockers': 'on'} if st.setup.pick_blockers else {})))
+                               **({'pick_blockers': 'on'} if st.setup.pick_blockers else {}),
+                               # The pick fixes A to D: likewise only when on.
+                               **{f'pick_fix_{k}': 'on'
+                                  for k, v in pose_belief.PICK_FIXES.items() if v}))
     # #P4 B3(d): the scene's reach envelope (None: streams' constants),
     # and D7 (i) to (iii): the home joints, and with a declared goal
     # configuration its init facts and the goal conjunct.
