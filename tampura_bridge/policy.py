@@ -230,11 +230,13 @@ def make_execute_fn(their_env, cfg: EpisodeConfig):
                 camera_view = ()
                 camera_proj = ()
             # B4 / M8: the domain the planner loads (the generated one
-            # with M8 on), the same path for main() and G10's runtime pin.
+            # with M8 on; Part A's pick-blocker domain with --pick-blockers
+            # on), the same path for main() and G10's runtime pin.
             if look_domain.mode_of(cfg.switches.get('look', 'off')) != 'off':
                 domain_file = look_domain.domain_file(
                     cfg.switches.get('look'),
-                    cfg.switches.get('m8', 'on') == 'on')         # path 9
+                    cfg.switches.get('m8', 'on') == 'on',         # path 9
+                    cfg.switches.get('pick_blockers', 'off') == 'on')   # Part A
             else:
                 domain_file = m8_domain.domain_file(cfg.switches.get('m8', 'on') == 'on')
             gate_hooks.install(gate_hooks.GateConfig(
