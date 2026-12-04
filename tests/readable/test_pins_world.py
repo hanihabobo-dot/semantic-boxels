@@ -61,7 +61,7 @@ COVERAGE = {
     '14': ('p14_sense_render',),
     '15': ('p15_shadow_blockers',),
     '16': ('p16_fragment_render',),
-    '21': ('p21_pick_record',),
+    '21': ('p21_pick_record', 'p21b_place_record', 'p21c_stack_record'),
     '35': ('p35_bridge_pure', 'p35b_bridge_table'),
 }
 

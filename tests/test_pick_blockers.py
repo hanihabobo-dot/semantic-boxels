@@ -100,10 +100,10 @@ def _bridge_gates():
 # ----- 1. the switch -----------------------------------------------------------
 
 def test_the_switch_is_off_by_default_without_the_boxel_look():
-    assert pipeline_args.parse_pipeline_args(['--no-gui']).pick_blockers == 'off'
-    for look in ('off', 'centred'):
-        assert pipeline_args.parse_pipeline_args(
-            ['--no-gui', '--look', look]).pick_blockers == 'off'
+    """The look from a boxel is the default look, so a plain start has the
+    switch on; the reference look (centred) has it off."""
+    assert pipeline_args.parse_pipeline_args(['--no-gui']).pick_blockers == 'on'
+    assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', 'centred']).pick_blockers == 'off'
 
 
 @pytest.mark.parametrize('look', ['boxel', 'on'])
@@ -120,7 +120,7 @@ def test_on_takes_the_boxel_look(look):
     assert args.pick_blockers == 'on'
 
 
-@pytest.mark.parametrize('look', ['off', 'centred'])
+@pytest.mark.parametrize('look', ['centred'])
 def test_on_without_the_boxel_look_is_refused_with_a_sentence(look, capsys):
     with pytest.raises(SystemExit):
         pipeline_args.parse_pipeline_args(['--no-gui', '--look', look, '--pick-blockers', 'on'])
@@ -162,14 +162,19 @@ def test_the_bridge_pins_the_switch_off():
     assert others == []
 
 
-def test_the_paper_recordings_accept_the_switch_off_in_the_run_record_and_the_bridge():
+def test_the_paper_recordings_carry_the_switch_themselves():
+    """The seven recordings made again on Hani's word of 4 Dec 2026 were made
+    with the switch in their records (on with the boxel look on our table,
+    off on the bridge), so a replay holds it as its live recording does and
+    the replay test's tables accept no pick_blockers entry.  Catches an entry
+    left there, under which a replay could differ from its recording in the
+    switch."""
     tree = ast.parse((ROOT / 'tests' / 'readable' / 'test_pin_replay.py').read_text(encoding='utf-8'))
     (node,) = [n for n in tree.body if isinstance(n, ast.Assign)
                and [ast.unparse(t) for t in n.targets] == ['ACCEPTED_OFF_ENTRIES']]
     accepted = ast.literal_eval(node.value)
-    assert accepted['run_config']['pick_blockers'] == 'off'
-    assert 'pick_blockers' not in accepted['domain_row']
-    assert accepted['bridge_episode.json']['pick_blockers'] == 'off'
+    for table in ('run_config', 'bridge_episode.json', 'domain_row'):
+        assert 'pick_blockers' not in accepted[table], table
 
 
 def test_off_loads_the_domain_of_today():

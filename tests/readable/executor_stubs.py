@@ -39,12 +39,7 @@ time, so the branch's statements are run and their outputs pinned:
                       release of a place does (placing=True), so the
                       dispatcher's finger probe finds them open (arm (b),
                       "drop-verify failed").
-  sense_outcome       execution.sense_shadow_from_render runs for real; at
-                      its first call the outcome is replaced by the one in
-                      the config and the detected bodies by the pybullet id
-                      of the named body (contains_nontarget: a body the
-                      render shows; contains_unlocalizable: one it does not).
-  home_offset         robot_utils.arm_joint_positions adds a fixed offset
+  home_offset        robot_utils.arm_joint_positions adds a fixed offset
                       to joint 0 when main() of test_full_pipeline reads it
                       (the at-home test fails; the start check is left).
 
@@ -56,7 +51,7 @@ import sys
 from pathlib import Path
 
 NAMES = ('place_empty_hand', 'stack_empty_hand', 'carry_loss', 'integrity_event',
-         'pick_fail', 'place_fail', 'sense_outcome', 'home_offset')
+         'pick_fail', 'place_fail', 'home_offset')
 PLACE_FAIL_FINGERS = ('closed', 'open')
 
 
@@ -161,46 +156,6 @@ def _patch_execution(mod, stubs, rec):
                 print(f"    place of {name_}: failed, fingers {_fingers} (executor stub)")
                 return None
             mod.execute_place = stub
-        elif name == 'sense_outcome':
-            orig = mod.sense_shadow_from_render
-            state = {'done': False}
-            outcome = s['outcome']
-            body = s['body']
-
-            def stub(*a, _orig=orig, _state=state, _outcome=outcome, _body=body, **k):
-                res = _orig(*a, **k)
-                # only the sense action's classification, not the other
-                # callers (the lost-region check reads it too)
-                if _state['done'] or sys._getframe(1).f_code.co_name != 'handle_sense_action':
-                    return res
-                _state['done'] = True
-                # '#none': a pybullet id no body has (nothing in the render)
-                ids = NO_BODY_ID if _body == '#none' else _BODY_IDS.get(_body)
-                if ids is None:
-                    raise RuntimeError(f'sense_outcome stub: body {_body!r} unknown')
-                new = (_outcome, res[1], {ids}, res[3], res[4])
-                _log(rec, {'stub': 'sense_shadow_from_render', 'outcome_real': res[0],
-                           'outcome': _outcome, 'body': _body})
-                return new
-            mod.sense_shadow_from_render = stub
-
-
-# pybullet ids of named bodies, filled when BoxelTestEnv has built its scene
-_BODY_IDS = {}
-NO_BODY_ID = 10 ** 6
-
-
-def _patch_boxel_env(mod, rec):
-    cls = mod.BoxelTestEnv
-    orig = cls.__init__
-
-    def __init__(self, *a, **k):
-        orig(self, *a, **k)
-        # the last scene built wins (the pre-flight probe builds the same
-        # scene first, in its own client; the run's scene comes after)
-        for n, info in self.objects.items():
-            _BODY_IDS[n] = info.object_id
-    cls.__init__ = __init__
 
 
 def _patch_robot_utils(mod, stubs, rec):
@@ -211,8 +166,10 @@ def _patch_robot_utils(mod, stubs, rec):
         delta = float(s.get('offset_rad', 0.01))
         state = {'n': 0}
 
-        def stub(robot_id, _orig=orig, _delta=delta, _state=state):
-            q = _orig(robot_id)
+        # The second argument is the physics client (the look's precondition passes it);
+        # the stub's own values are keyword-only, so a positional client never lands on them.
+        def stub(robot_id, physics_client=None, *, _orig=orig, _delta=delta, _state=state):
+            q = _orig(robot_id, physics_client)
             if not _caller_is_main_of_tfp():
                 return q
             _state['n'] += 1
@@ -242,8 +199,6 @@ def install(config, rec, patch_on_load):
     ex = [s for s in stubs if s['name'] != 'home_offset']
     if ex:
         patch_on_load('execution', lambda mod: _patch_execution(mod, ex, rec))
-    if any(s['name'] == 'sense_outcome' for s in stubs):
-        patch_on_load('boxel_env', lambda mod: _patch_boxel_env(mod, rec))
     if any(s['name'] == 'home_offset' for s in stubs):
         patch_on_load('robot_utils', lambda mod: _patch_robot_utils(mod, stubs, rec))
     return stubs

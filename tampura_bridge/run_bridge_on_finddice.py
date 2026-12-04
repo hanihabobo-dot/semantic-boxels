@@ -174,16 +174,14 @@ def main():
     for flag in ('--m8', '--m9', '--m10', '--pick-aperture-from-pose',
                  '--sense-over-region'):
         ap.add_argument(flag, choices=('off', 'on'), default='on')
-    # Path 9 (BF#68): one look action from a free-space boxel in place of
-    # sense and observe; passed through and recorded always, 'off' as well.
-    # The paper's setup is the default: the look from a boxel, the arm
-    # camera, interior regions on.  The old mode is asked for by name
-    # (--look off --eye fixed --interior-regions off).
-    ap.add_argument('--look', choices=('off', 'on', 'boxel', 'centred'), default='boxel')
-    # Path 9, the arm camera only (arm_eye): every image from the arm camera
-    # (main() refuses it without a look); passed through and recorded always,
-    # 'fixed' as well.
-    ap.add_argument('--eye', choices=('fixed', 'arm'), default='arm')
+    # Path 9 (BF#68): the look action, from a free-space boxel unless asked
+    # (centred: the reference look); passed through and recorded always.  A
+    # run without the look cannot be started.
+    ap.add_argument('--look', choices=('on', 'boxel', 'centred'), default='boxel')
+    # Path 9, the arm camera only (arm_eye): every image from the arm camera,
+    # the only camera; the option stays so that a command that names it
+    # still parses.  Passed through and recorded always.
+    ap.add_argument('--eye', choices=('arm',), default='arm')
     # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md: on by default on our own
     # table (Hani, 30 Nov 2026), off on the bridge until he OKs it for
     # find_dice in writing (rule 12, a deviation from TAMPURA's setup);

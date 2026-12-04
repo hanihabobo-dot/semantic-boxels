@@ -119,14 +119,26 @@ def test_bare_seed_words_are_given_seeds_and_no_seed_is_drawn(what, flag):
 
 def test_boxels_flags_in_both_spellings():
     a, _ = dry('boxels', '--seed', '3', '--headless', '--scene', 'stack', '--goal', 'stack', '--occluders', '0',
-               '--look', 'boxel', '--eye', 'arm', '--squeeze', '0.5', '--screenshots', '--off')
+               '--look', 'boxel', '--eye', 'arm', '--squeeze', '0.5', '--screenshots')
     b = run('boxels', '-Seed', '3', '-Headless', '-Scene', 'stack', '-Goal', 'stack', '-Occluders', '0',
-            '-Look', 'boxel', '-Eye', 'arm', '-Squeeze', '0.5', '-Screenshots', '-Off', '-DryRun')
+            '-Look', 'boxel', '-Eye', 'arm', '-Squeeze', '0.5', '-Screenshots', '-DryRun')
     assert b.returncode == 0 and b.stdout.strip().splitlines() == a
     assert a[0].endswith(f"cd {ROOT} && PYTHONHASHSEED=0 /opt/py/bin/python test_full_pipeline.py --no-gui "
-                         "--scene stack --seed 3 --goal stack --n-occluders 0 --m8 off --m9 off --m10 off "
-                         "--pick-aperture-from-pose off --look boxel --eye arm --grip-squeeze-mm 0.5 "
-                         "--save-screenshots on'")
+                         "--scene stack --seed 3 --goal stack --n-occluders 0 --look boxel --eye arm "
+                         "--interior-regions on --hide-from arm --grip-squeeze-mm 0.5 --save-screenshots on'")
+
+
+def test_boxels_names_the_papers_setup_and_tampura_only_what_is_asked():
+    """run boxels with no --look or --eye names the paper's setup, and --eye arm
+    adds nothing; run tampura names a look or a camera only when asked."""
+    bare, _ = dry('boxels', '--seed', '3', '--headless')
+    assert bare[0].endswith("--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm'")
+    arm, _ = dry('boxels', '--seed', '3', '--headless', '--eye', 'arm')
+    assert arm[0] == bare[0]
+    plain, _ = dry('tampura', '--seed', '5')
+    assert '--look' not in plain[0] and '--eye' not in plain[0]
+    centred, _ = dry('tampura', '--seed', '5', '--look', 'centred', '--eye', 'arm')
+    assert ' --look centred --eye arm' in centred[0]
 
 
 def test_unknown_flags_and_args_reach_the_pipeline():
@@ -185,11 +197,9 @@ def test_audio_switches():
 @pytest.mark.parametrize('words, said', [
     (('nonsense',), "unknown target 'nonsense'"),
     (('boxels', '--seed', 'x'), '--seed takes a seed or a list'),
-    (('boxels', '--look', 'off', '--eye', 'arm'), '--eye arm needs --look'),
-    (('tampura', '--look', 'off'), '--look off needs --eye fixed'),
-    (('tampura', '--off'), '--off needs --look off --eye fixed'),
-    (('tampura', '--off', '--eye', 'fixed'), '--off needs --look off --eye fixed'),
-    (('boxels', '--look', 'sideways'), '--look takes'),
+    (('boxels', '--look', 'sideways'), '--look takes boxel, centred or on'),
+    (('tampura', '--look', 'off'), "--look takes boxel, centred or on, not 'off'"),
+    (('boxels', '--eye', 'fixed'), "--eye takes arm, not 'fixed'"),
     (('tampura', '--draw', 'boxles'), "not 'boxles'"),
     (('tampura', '--gen', '--seed', '5'), 'no generated scene for seed 5'),
     (('boxels', '--size', 'big'), '--size and --occluders take a whole number'),

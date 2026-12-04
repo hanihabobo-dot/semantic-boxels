@@ -1369,9 +1369,21 @@ def harness_argv_arm_o(o_args, seed=140):
     return arm_o, seen['cmd']
 
 
+def _is_switch_rule(st):
+    """True for a statement `pipeline_args._check_<name>(a, ap)`: the pipeline's own rule for a
+    switch, which sets a value parse_args() left unset (or refuses the arguments)."""
+    if not (isinstance(st, ast.Expr) and isinstance(st.value, ast.Call)):
+        return False
+    call = st.value
+    return (ast.unparse(call.func).startswith('pipeline_args._check_') and not call.keywords
+            and [ast.unparse(x) for x in call.args] == ['a', 'ap'])
+
+
 def driver_config(driver_argv):
     """(cfg, policy_argv, after) for the bridge driver started with driver_argv.  Its main()'s
-    statements from 'ap = argparse.ArgumentParser()' through 'a = ap.parse_args()' run with
+    statements from 'ap = argparse.ArgumentParser()' through 'a = ap.parse_args()', and the
+    statements right after it that run a switch rule of pipeline_args (_is_switch_rule; a call
+    pipeline_args._check_<name>(...) anywhere else in main() is refused), run with
     sys.argv = [the driver's file name] + driver_argv (bridge_policy stands in by its DRAW_KINDS,
     read from policy.py's syntax tree; it feeds one help text); the keywords log_level,
     max_plan_time and switches of its one EpisodeConfig(...) call are evaluated, and the statements
@@ -1391,13 +1403,22 @@ def driver_config(driver_argv):
             and isinstance(s.value, ast.Call) and ast.unparse(s.value.func) == 'bridge_policy.EpisodeConfig']
     if not (len(starts) == len(ends) == len(cfgs) == 1 and starts[0] < ends[0] < cfgs[0]):
         raise LookupError(f'{DRIVER} main(): parser {starts} .. {ends}, EpisodeConfig {cfgs}: not one each in order')
-    ns = {'argparse': argparse_mod, 'os': os, 'time': time,
+    end = ends[0]
+    while end + 1 < cfgs[0] and _is_switch_rule(body[end + 1]):
+        end += 1
+    rules = [ast.unparse(n) for s in body for n in ast.walk(s) if isinstance(n, ast.Call)
+             and ast.unparse(n.func).startswith('pipeline_args._check_')]
+    if len(rules) != end - ends[0]:
+        raise LookupError(f'{DRIVER} main(): switch rules {rules}, of which {end - ends[0]} right after '
+                          f'parse_args(): a rule elsewhere would not be run here')
+    import pipeline_args
+    ns = {'argparse': argparse_mod, 'os': os, 'time': time, 'pipeline_args': pipeline_args,
           'bridge_policy': types.SimpleNamespace(
               DRAW_KINDS=_module_literal('tampura_bridge/policy.py', 'DRAW_KINDS'))}
     saved = sys.argv
     sys.argv = [Path(DRIVER).name] + list(driver_argv)
     try:
-        exec(compile(ast.Module(body=body[starts[0]:ends[0] + 1], type_ignores=[]), DRIVER, 'exec'), ns)
+        exec(compile(ast.Module(body=body[starts[0]:end + 1], type_ignores=[]), DRIVER, 'exec'), ns)
     finally:
         sys.argv = saved
     kw = {k.arg: k.value for k in body[cfgs[0]].value.keywords}
@@ -1497,7 +1518,7 @@ def p22_cli(out):
     out.note('cli_tag2.json (gate 7, INDEX_PINS P1): flags: the add_argument calls of the five flags added '
              'since refactor-checkpoint-1 (' + ', '.join(TAG2_FLAGS) + '), choices and default read from '
              'pipeline_args.py\'s syntax tree; cases: each choice, a value outside the choices, the free text of '
-             '--eye-start-joints, --eye arm without a look (the parser takes it; main refuses it), and the '
+             '--eye-start-joints, --eye arm without a look (the look takes its default, a boxel), and the '
              'declared F and R strings alone; parsed as in cli.json')
     out.note(f'declared: the P4_O_ARGS strings of the F and R arms read by text from {source["path"]} '
              f'(git blob {source["git_blob_sha1"]}): the one line that starts each arm, the one value '
@@ -1505,14 +1526,15 @@ def p22_cli(out):
     out.note('bridge: for arm O alone, F and R: harness_cmd is the command tools/slip_eval.run_episode builds '
              'for ARM_O of tools/gen_scene_eval.py with tuple(shlex.split(o_args)) (P4_SHOTS=none: no '
              '--save-screenshots), caught at its Popen; cfg: the bridge driver\'s main() from its ArgumentParser '
-             'through parse_args() run on harness_cmd[2:], then EpisodeConfig\'s log_level, max_plan_time and '
+             'through parse_args(), and the statements right after it that run a switch rule '
+             '(pipeline_args._check_<name>(a, ap)), run on harness_cmd[2:], then EpisodeConfig\'s log_level, '
+             'max_plan_time and '
              'switches (keys in their insertion order) and the statements after it that add keys to '
              'cfg.switches; policy_argv: the argument of policy.py\'s parse_pipeline_args call evaluated with '
              'that cfg; parsed with sys.argv = [run_bridge_on_finddice.py] + harness_cmd[2:]')
     out.note('the case O (the empty string) and the declared F string name no look and no camera (they left '
              'them to the driver\'s defaults of their day): parsed alone both now give the driver\'s '
-             'defaults, the look from a boxel and the arm camera, R\'s values.  The D and F episodes of pins '
-             '46 and 47 name the old mode (record_episode.OLD_MODE_D and OLD_MODE_F)')
+             'defaults, the look from a boxel and the arm camera, R\'s values')
     out.note('cell_argv.json (REVIEW_PHASE0 item 2): every cell of every eval_runner preset, '
              'cell_to_argv(cell, [])[2:] through parse_pipeline_args with sys.argv = cell_to_argv(cell, [])[1:]; '
              'per preset pin 31\'s form: count, sha256 of the lines, the lines or the first and last 20 of more '
@@ -1623,8 +1645,8 @@ def p23_run_config(out):
              + ', '.join(f for f in TAG2_FLAGS if specs[f]['choices']) + ' (read from pipeline_args.py\'s syntax '
              'tree), --eye-start-joints as a list, --look boxel and centred with --eye arm, and the declared F '
              f'and R strings (read by text from {source["path"]}, git blob {source["git_blob_sha1"]}); rows as '
-             'in run_config.json. The slice never runs main(), so --eye arm without a look shows the key that '
-             'main would refuse')
+             'in run_config.json. The slice never runs main(), so a row main would refuse still shows its '
+             'keys (off_squeeze in run_config.json: M8 off under the default look, which needs M8)')
     out.note('cell_run_config.json (REVIEW_PHASE0 item 2): every cell of every eval_runner preset, '
              'cell_to_argv(cell, [])[2:] as the argv of a row as in run_config.json, the case named by the '
              'cell tag; per preset pin 31\'s form (count, sha256 of the lines, the lines or the first and last '
@@ -2197,8 +2219,6 @@ def p32_run_ps1(out):
     cases = [
         ('tampura_default', "tampura -Seed 7"), ('tampura_headless', "tampura -Seed 7 -Headless"),
         ('tampura_gen', "tampura -Seed 118 -Gen -Headless"), ('tampura_gen_missing', "tampura -Seed 5 -Gen"),
-        ('tampura_off', "tampura -Seed 0 -Off"),      # refused: the look, the driver's default, needs M8
-        ('tampura_off_old_mode', "tampura -Seed 0 -Off -Look off -Eye fixed"),
         ('tampura_squeeze', "tampura -Seed 0 -Squeeze 1"),
         ('tampura_squeeze_frac', "tampura -Seed 0 -Squeeze 0.75"),
         ('tampura_screenshots', "tampura -Seed 0 -Screenshots"),
@@ -2212,7 +2232,7 @@ def p32_run_ps1(out):
         ('seed_list_brackets', "tampura -Seed '[118, 102, 103]' -Headless"),
         ('seed_list_spaces', "tampura -Seed 118 102 -Headless"),
         ('seed_bad', "tampura -Seed x"), ('target_bad', "foo -Seed 1"),
-        ('boxels_default', "boxels -Seed 3"), ('boxels_headless_off', "boxels -Seed 3 -Headless -Off"),
+        ('boxels_default', "boxels -Seed 3"),
         ('boxels_scene_goal', "boxels -Seed 0 -Scene stack -Goal stack -Occluders 0"),
         ('alias_d', "tampura -Seed 1 -D"),
     ]
@@ -4784,8 +4804,158 @@ def p21_pick_record(out):
         _set_switches(False)
 
 
-# ----- pin 35: bridge pure parts -------------------------------------------
+def _scripted_pick(env, registry, s, obj):
+    """The pick of pin 21, not recorded: the first grasp, the first approach
+    configuration, the move to it, execute_pick.  Returns (grasp, the held
+    body's id, the configuration after the pick, the object's boxel)."""
+    from acting import robot_utils
+    from acting import execution
+    bd = registry.get_boxel(obj)
+    grasp = next(s.sample_grasp(obj))[0]
+    config = next(s.compute_kin_solution(obj, obj, grasp))[0]
+    rid = env.objects['robot'].object_id
+    with captured():
+        robot_utils.move_robot_smooth(rid, config.joint_positions, steps=60, settle=True)
+        res = execution.execute_pick(rid, env, obj, bd.center, grasp, config, False,
+                                     obj_aabb=(bd.min_corner, bd.max_corner), pose=bd)
+    return grasp, res[0], res[1], bd
 
+
+def _scripted_streams(env, registry):
+    from acting.execution import pick_contact_floor
+    from planning.streams import BoxelStreams
+    obj_ids = {n: env.plan_body_id(i.object_id) for n, i in env.objects.items() if n not in STATIC_NAMES}
+    support = frozenset({env.plan_body_id(env.objects['plane'].object_id),
+                         env.plan_body_id(env.objects['table'].object_id)})
+    s = BoxelStreams(registry, robot_id=env.plan_robot_id, physics_client=env.plan_client_id,
+                     object_body_ids=obj_ids, support_body_ids=support)
+    s.contact_floor = pick_contact_floor(env)
+    s.surface_z_default = float(env.table_surface_height)
+    return s
+
+
+def _body_poses(env, names):
+    pb = _pb()
+    return {n: list(pb.getBasePositionAndOrientation(env.objects[n].object_id, physicsClientId=env.client_id))
+            for n in names}
+
+
+def _release_record(out, fname, env, rec, box, extra):
+    from acting import robot_utils
+    rid = env.objects['robot'].object_id
+    seq = rec.seq
+    doc = dict(extra)
+    doc.update({
+        'state': _module_state(),
+        'after_arm': robot_utils.arm_joint_positions(rid, env.client_id),
+        'call_counts': {k: rec.counts[k] for k in sorted(rec.counts)},
+        'sequence_len': len(seq), 'sequence_sha256': text_digest(dumps(seq)),
+        'sequence_first': seq[:60], 'sequence_last': seq[-60:],
+        'stdout_sha256': text_digest(box['out'].getvalue())})
+    out.json(fname, doc)
+
+
+@pin('world', 'p21b_place_record', 'K4: one scripted place of red_object in the default scene, motor calls and step runs recorded',
+     timeout=1200)
+def p21b_place_record(out):
+    from acting import robot_utils
+    from acting import execution
+    from world.boxel_env import default_scene
+    _set_switches(True)
+    robot_utils.GRIP_SQUEEZE = 0.5 / 1000.0
+    out.note('default_scene, switches on, GRIP_SQUEEZE 0.0005, slip fixes default; _first_registry; BoxelStreams as '
+             'main; the pick of pin 21 (red_object, first grasp, first approach configuration), not recorded; the '
+             'destination is the first free-space boxel on the surface, in id order, that test_boxel_fits accepts and '
+             'compute_kin_solution(red_object, boxel, grasp) answers; move_robot_smooth(config, steps 60, settle '
+             'True) to its approach; then the recorder and execute_place(..., place_pos=boxel centre, held_aabb=the '
+             'picked boxel) as main calls it (do_place)')
+    out.note('no planner and no motion planner: the move between the two approach configurations is one joint '
+             'interpolation; sequence as pin 21: [name, args, kwargs] and stepSimulation runs as ["steps", n], '
+             'written as its sha256 and the first and last 60 entries')
+    env, _ = _make_env(default_scene())
+    try:
+        with captured():
+            obs, registry, _ = _first_registry(env)
+        env.sync_to_plan_client(registry=registry)
+        s = _scripted_streams(env, registry)
+        obj = 'red_object'
+        grasp, held, after_pick, bd = _scripted_pick(env, registry, s, obj)
+        held_aabb = (bd.min_corner.copy(), bd.max_corner.copy())
+        dest, config, tried = None, None, []
+        for b in sorted(registry.get_free_space_boxels(), key=lambda x: x.id):
+            if not b.on_surface:
+                continue
+            with captured():
+                fits = bool(s.test_boxel_fits(obj, b.id))
+                config = next(s.compute_kin_solution(obj, b.id, grasp), (None,))[0] if fits else None
+            tried.append([b.id, fits, config is not None])
+            if config is not None:
+                dest = b
+                break
+        if dest is None:
+            raise RuntimeError(f'no free-space boxel takes the place: {tried}')
+        rid = env.objects['robot'].object_id
+        with captured():
+            robot_utils.move_robot_smooth(rid, config.joint_positions, steps=60, settle=True)
+        before = {'arm': robot_utils.arm_joint_positions(rid, env.client_id), 'poses': _body_poses(env, [obj])}
+        with _CallRecorder() as rec, captured() as box:
+            res = execution.execute_place(rid, env, obj, dest.center, grasp, config, held, False,
+                                          held_aabb=held_aabb)
+        _release_record(out, 'place.json', env, rec, box, {
+            'grasp': _grasp_rec(grasp), 'held_body_id': held, 'after_pick': _config_rec(after_pick),
+            'destination': [dest.id, dest.min_corner.tolist(), dest.max_corner.tolist()],
+            'destinations_tried': tried, 'config': _config_rec(config), 'before': before,
+            'result': _config_rec(res), 'after_poses': _body_poses(env, [obj])})
+    finally:
+        env.close()
+        _set_switches(False)
+
+
+@pin('world', 'p21c_stack_record', 'K4: one scripted stack of red_object on green_object in the default scene, motor calls and step runs recorded',
+     timeout=1200)
+def p21c_stack_record(out):
+    from acting import robot_utils
+    from acting import execution
+    from world.boxel_env import default_scene
+    _set_switches(True)
+    robot_utils.GRIP_SQUEEZE = 0.5 / 1000.0
+    out.note('default_scene, switches on, GRIP_SQUEEZE 0.0005, slip fixes default; _first_registry; BoxelStreams as '
+             'main; the pick of pin 21 (red_object), not recorded; config = the first of '
+             'compute_stack_kin_solution(red_object, green_object, grasp); move_robot_smooth(config, steps 60, '
+             'settle True); then the recorder and execute_stack(..., held_aabb=the picked boxel, support_aabb='
+             "green_object's boxel) as main calls it (do_stack)")
+    out.note('no planner and no motion planner; sequence as pin 21')
+    env, _ = _make_env(default_scene())
+    try:
+        with captured():
+            obs, registry, _ = _first_registry(env)
+        env.sync_to_plan_client(registry=registry)
+        s = _scripted_streams(env, registry)
+        obj, on = 'red_object', 'green_object'
+        grasp, held, after_pick, bd = _scripted_pick(env, registry, s, obj)
+        sup = registry.get_boxel(on)
+        held_aabb = (bd.min_corner.copy(), bd.max_corner.copy())
+        sup_aabb = (sup.min_corner.copy(), sup.max_corner.copy())
+        with captured():
+            config = next(s.compute_stack_kin_solution(obj, on, grasp))[0]
+        rid = env.objects['robot'].object_id
+        with captured():
+            robot_utils.move_robot_smooth(rid, config.joint_positions, steps=60, settle=True)
+        before = {'arm': robot_utils.arm_joint_positions(rid, env.client_id), 'poses': _body_poses(env, [obj, on])}
+        with _CallRecorder() as rec, captured() as box:
+            res = execution.execute_stack(rid, env, obj, on, grasp, config, held, False,
+                                          held_aabb=held_aabb, support_aabb=sup_aabb)
+        _release_record(out, 'stack.json', env, rec, box, {
+            'grasp': _grasp_rec(grasp), 'held_body_id': held, 'after_pick': _config_rec(after_pick),
+            'support': [on, sup.min_corner.tolist(), sup.max_corner.tolist()],
+            'config': _config_rec(config), 'before': before,
+            'result': _config_rec(res), 'after_poses': _body_poses(env, [obj, on])})
+    finally:
+        env.close()
+        _set_switches(False)
+
+
+# ----- pin 35: bridge pure parts -------------------------------------------
 @pin('world', 'p35_bridge_pure', 'R35: symbol_names, task_spec hash and constants, search_options_from, episode_outcome')
 def p35_bridge_pure(out):
     import types
@@ -4859,27 +5029,31 @@ def p35b_bridge_table(out):
 # mapped to their order of first use, paths and stamps masked); files named
 # INFO_* (line numbers, seconds) are not compared.
 #
-#   p30_*            pin 30's real runs: rp0 with a synthetic one-call tape,
-#                    a no-plan with no text (planner_failed) and a no-plan
-#                    whose text names two skeletons (no_plan_binding_death).
-#   p34_start_rp*    pin 34: random-pairs seeds 0 to 4 up to the first plan()
-#                    call (main's parameters at entry, the stage B switches,
-#                    the first plan() keyword arguments, boxel_data.json,
-#                    problem_initial.pddl, the ledger, eye and console).
-#   p46_bridge_*     pin 46: the bridge driver up to the first plan() call
-#                    with the gate hooks installed (shipped seeds 0, 1, 5,
-#                    generated seed 100); gate counts in first_plan.json.
-#   p47_replay_*     pin 47: the tapes recorded live on the checkpoint
+#   p30_*            pin 30's real runs: rpP0_look with a synthetic one-call
+#                    tape, a no-plan with no text (planner_failed) and a
+#                    no-plan whose text names two skeletons
+#                    (no_plan_binding_death).
+#   p34_start_rpP0_look  pin 34: random-pairs seed 0 with the look up to the
+#                    first plan() call (main's parameters at entry, the stage
+#                    B switches, the first plan() keyword arguments,
+#                    boxel_data.json, problem_initial.pddl, the ledger, eye
+#                    and console).
+#   p46_bridge_start_r140  pin 46: the bridge driver (generated seed 140) up
+#                    to the first plan() call with the gate hooks installed;
+#                    gate counts in first_plan.json.
+#   p47_replay_*     pin 47: the tapes of record_episode.ARM_R_EPISODES
+#                    recorded live on the checkpoint
 #                    (READABLE_TAPES/<episode>/tape, made by
 #                    "record_episode.py --record-set"), replayed; vs_live.json
 #                    holds the differences from the live episode's own
 #                    normalised outputs (PLAN 24.3 (a)).
-#   Arms R and F (record_episode.ARM_R_EPISODES, ARM_F_EPISODES) have the
-#   same pins: p34_start_rp0_look, p46_bridge_start_r140 and f140,
-#   p47_replay_<episode>.
 
 TAPES_VAR = 'READABLE_TAPES'
 EPISODE_PIN_TIMEOUT_S = 3600
+# Pins 30 and 34 start the tabletop as run boxels -Headless starts it today
+# (random-pairs seed 0).  Pin 46 keeps r140: a bridge entry names a scene's
+# start, and rP140's argv is r140's.
+TABLETOP_START = 'rpP0_look'
 BINDING_DEATH_TEXT = [
     'Stream plan (1, 0, 0.000): [sample-grasp:(orange_object)->(#g0)]\n',
     'Stream plan (2, 1, 0.000): [sample-grasp:(orange_object)->(#g1)]\n',
@@ -4920,21 +5094,21 @@ def _synthetic_noplan(out, chunks, label):
     work = Path.cwd()
     tape = work / 'tape'
     tool.write_synthetic_tape(tape, [((None, float('inf'), None), chunks)])
-    res = tool.run_episode('rp0', 'replay', work / 'run', tape=tape, log=lambda s: None)
-    _episode_notes(out, tool, 'rp0', work / 'run')
-    out.note(f'pin 30 real run: rp0 with a synthetic one-call tape ({label}); the solver answer is '
+    res = tool.run_episode(TABLETOP_START, 'replay', work / 'run', tape=tape, log=lambda s: None)
+    _episode_notes(out, tool, TABLETOP_START, work / 'run')
+    out.note(f'pin 30 real run: {TABLETOP_START} with a synthetic one-call tape ({label}); the solver answer is '
              'replaced (plan() itself runs, builds the init and reads the text), PLAN 5.2 row 30')
     _write_norm_files(out, work / 'run')
     out.text('INFO_seconds.txt', f"{res['seconds']}\n")
 
 
-@pin('episode', 'p30_planner_failed', 'R30: rp0 to the planner_failed ending (synthetic tape: no plan, no text)',
+@pin('episode', 'p30_planner_failed', f'R30: {TABLETOP_START} to the planner_failed ending (synthetic tape: no plan, no text)',
      timeout=EPISODE_PIN_TIMEOUT_S)
 def p30_planner_failed(out):
     _synthetic_noplan(out, [], 'no plan, no solver text')
 
 
-@pin('episode', 'p30_binding_death', 'R30: rp0 to the no_plan_binding_death ending (synthetic tape: no plan, two skeletons in the text)',
+@pin('episode', 'p30_binding_death', f'R30: {TABLETOP_START} to the no_plan_binding_death ending (synthetic tape: no plan, two skeletons in the text)',
      timeout=EPISODE_PIN_TIMEOUT_S)
 def p30_binding_death(out):
     _synthetic_noplan(out, BINDING_DEATH_TEXT, 'no plan, text with two skeleton lines and a Summary')
@@ -4955,50 +5129,18 @@ def _first_plan(out, name):
     out.text('INFO_seconds.txt', f"{res['seconds']}\n")
 
 
-def _p34(seed):
-    def f(out):
-        _first_plan(out, f'rp{seed}')
-    f.__name__ = f'p34_start_rp{seed}'
-    return f
-
-
-for _s in range(5):
-    pin('episode', f'p34_start_rp{_s}',
-        f'R34: random-pairs seed {_s} (run boxels -Headless) up to the first plan() call',
-        timeout=EPISODE_PIN_TIMEOUT_S)(_p34(_s))
-
-
-def _p46(seed):
-    def f(out):
-        _need_tampura()
-        _first_plan(out, f'br{seed}')
-        out.note('needs the bridge venv (TAMPURA\'s tree at /root/tampura-work); seeds 1 and 5 load '
-                 'another scene than the campaign pins on this machine (index 12): '
-                 '--allow-g19-mismatch 1 as run.ps1 -Headless passes it')
-    f.__name__ = f'p46_bridge_start_s{seed}'
-    return f
-
-
-for _s in (0, 1, 5, 100):
-    pin('episode', f'p46_bridge_start_s{_s}',
-        f'P46: the bridge driver, seed {_s}{" (generated)" if _s >= 100 else ""}, up to the first plan() '
-        f'call with the gate hooks installed (needs the bridge venv)',
-        timeout=EPISODE_PIN_TIMEOUT_S)(_p46(_s))
-
-
-# Pins 34 and 46 in arms R and F: the tabletop start in R, the bridge in both.
+# Pins 34 and 46 in arm R: the tabletop start with the look, the bridge.
 
 def _arm_start(name, pin_id):
     def f(out):
-        if name[0] in 'rf' and name[1:].isdigit():
+        if name[0] == 'r' and name[1:].isdigit():
             _need_tampura()
         _first_plan(out, name)
     f.__name__ = pin_id
     return f
 
 
-for _e, _id in (('rp0_look', 'p34_start_rp0_look'), ('r140', 'p46_bridge_start_r140'),
-                ('f140', 'p46_bridge_start_f140')):
+for _e, _id in ((TABLETOP_START, f'p34_start_{TABLETOP_START}'), ('r140', 'p46_bridge_start_r140')):
     pin('episode', _id, f'{_id[:3].upper()}: episode {_e} up to the first plan() call'
         + ('' if _e.endswith('_look') else ' with the gate hooks installed (needs the bridge venv)'),
         timeout=EPISODE_PIN_TIMEOUT_S)(_arm_start(_e, _id))
@@ -5040,14 +5182,9 @@ def _p47(name):
     return f
 
 
-for _e in ('rp0', 'rp1', 'rp1o3', 'stack0', 'br0', 'br5'):
+for _e in _episode_tool().ARM_R_EPISODES:
     pin('episode', f'p47_replay_{_e}',
-        f'P47: episode {_e} replayed from its recorded tape (needs READABLE_TAPES'
-        + ('; needs the bridge venv)' if _e.startswith('br') else ')'),
-        timeout=EPISODE_PIN_TIMEOUT_S)(_p47(_e))
-for _e in _episode_tool().ARM_R_EPISODES + _episode_tool().ARM_F_EPISODES:
-    pin('episode', f'p47_replay_{_e}',
-        f'P47: episode {_e} (arm {_e[0].upper() if _e[1:2].isdigit() else "R"}) replayed from its recorded tape (needs READABLE_TAPES'
+        f'P47: episode {_e} (arm R) replayed from its recorded tape (needs READABLE_TAPES'
         + (')' if _e.endswith('_look') else '; needs the bridge venv)'),
         timeout=EPISODE_PIN_TIMEOUT_S)(_p47(_e))
 
@@ -5075,7 +5212,7 @@ def _p47s(scenario):
         work = Path.cwd()
         info = st.build(scenario, _tapes_root(), work / 'tape')
         name = info['episode']
-        if tool.EPISODES[name]['kind'] == 'bridge':
+        if tool.entry(name)['kind'] == 'bridge':
             _need_tampura()
         stubs = info['stubs'] if info['stubs'].get('stubs') else None
         res = tool.run_episode(name, 'replay', work / 'run', tape=work / 'tape', rng='restore',
@@ -5130,8 +5267,6 @@ _register_scripted()
 #                paths, a G19 stop before the run, a crash, an interrupt.
 #   p27_run_*    archived bridge runs (tracked in the repo): the ledger, the
 #                run log and bridge_episode.json as recorded.
-#   p27_tape_*   the live runs behind pin 47's tapes (READABLE_TAPES), the
-#                run's own ledger and run log.
 
 CONSOLE_PIN_TIMEOUT_S = 900
 CONSOLE_RUNS = {
@@ -5139,8 +5274,6 @@ CONSOLE_RUNS = {
                 'ours/run_2026-10-30_14-03-01',
     'bf38_s0': 'archive/tampura_bridge_plan_2026-10-25/bf/BF38_q14/seed0_sq0.5mm/ours/run_2026-10-30_09-00-03',
 }
-CONSOLE_TAPE_RUNS = ('rp0', 'rp1o3', 'stack0', 'br0', 'br5')
-
 
 def _console_tool():
     import importlib.util
@@ -5193,31 +5326,6 @@ def _p27_run(key):
 for _k in CONSOLE_RUNS:
     pin('console', f'p27_run_{_k}', f'R27: the archived bridge run {_k} (ledger and run log) through the real Console',
         timeout=CONSOLE_PIN_TIMEOUT_S)(_p27_run(_k))
-
-
-def _console_tape_run(name):
-    live = _tapes_root() / name
-    runs = sorted((live / 'work' / 'logs').glob('run_*')) + sorted((live / 'save' / 'ours').glob('run_*'))
-    runs = [r for r in runs if r.is_dir() and (r / 'ledger.jsonl').exists()]
-    if not runs:
-        raise RuntimeError(f'needs READABLE_TAPES: no live run with a ledger under {live}')
-    return runs[-1]
-
-
-def _p27_tape(name):
-    def f(out):
-        run = _console_tape_run(name)
-        tape, info = _console_tool().build_run_tape(run)
-        _console_play(out, tape, info)
-        out.note(f'the live run behind pin 47\'s tape {name} (READABLE_TAPES/{name}), recorded with '
-                 f'--log-level normal: its ledger and run log as a smart run writes them')
-    f.__name__ = f'p27_tape_{name}'
-    return f
-
-
-for _e in CONSOLE_TAPE_RUNS:
-    pin('console', f'p27_tape_{_e}', f'R27: the live run of pin 47\'s tape {_e} through the real Console '
-        f'(needs READABLE_TAPES)', timeout=CONSOLE_PIN_TIMEOUT_S)(_p27_tape(_e))
 
 
 if __name__ == '__main__':

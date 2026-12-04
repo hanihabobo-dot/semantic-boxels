@@ -30,10 +30,9 @@ tracks/meeting_2026-11-13/cluster_requests/B_find_dice_defaults_DRAFT.md)
 adds three things, all off unless asked for:
   an arm 'a+b@corridor_object' runs the fixes a and b with the driver flag
   ARM_FLAGS names for 'corridor_object' (--corridor-test object, TB-25).
-  Under the look, which the driver starts with no option, this arm changes
-  nothing (the corridor test runs only without the look,
-  planning/pddlstream_planner.py); it goes with the old mode's removal, and
-  no evaluation is started with it;
+  Under the look, the only mode the driver starts, this arm changes nothing
+  (the corridor test runs only without the look,
+  planning/pddlstream_planner.py); no evaluation is started with it;
   --scenes FOLDER runs every episode in a fresh folder that holds only its
   seed's scene of FOLDER/manifest.json (BF#63's generated scenes, as
   tools/gen_scene_eval.py does it for its two arms), and the row says which
@@ -89,10 +88,9 @@ GOAL_LOSS_RE = re.compile(r"PHYSICAL_FAILURE \(goal\): \(holding dice\).{0,4}"
 PICK_TRY_RE = re.compile(r"Picking dice")
 # A driver flag an arm carries besides its slip fixes, named after an '@'
 # ('a+b@corridor_object').  A fixed table: an arm stays a name in the
-# record and never becomes a command line.  Under the look (the driver's
-# default) corridor_object changes nothing: the corridor test runs only
-# without the look.  It goes with the old mode's removal; no evaluation is
-# started with it.
+# record and never becomes a command line.  Under the look (the only mode
+# the driver starts) corridor_object changes nothing: the corridor test runs
+# only without the look.  No evaluation is started with it.
 ARM_FLAGS = {'corridor_object': ('--corridor-test', 'object')}
 # --scenes: where their loader looks under the working directory, and its
 # line on the console (tools/gen_scene_eval.py's, BF#63).

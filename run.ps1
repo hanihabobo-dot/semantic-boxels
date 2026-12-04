@@ -69,9 +69,8 @@ param(
     [string]$Scene = 'random-pairs',
     [string]$Goal = 'holding',
     [int]$Occluders = 2,
-    [switch]$Off,
-    [ValidateSet('', 'off', 'boxel', 'centred', 'on')][string]$Look = '',
-    [ValidateSet('', 'fixed', 'arm')][string]$Eye = '',
+    [ValidateSet('', 'boxel', 'centred', 'on')][string]$Look = '',
+    [ValidateSet('', 'arm')][string]$Eye = '',
     [double]$Squeeze = 0,
     [string]$Tilt = '',
     [switch]$Screenshots,
@@ -162,44 +161,20 @@ if ($What -eq 'tampura' -and $Gen) {
     }
 }
 
-# Every form of run boxels starts the paper's setup (Hani, 2026-11-27: "switch and complete
-# purge of fixed camera", "not just plain run all forms of run"): the look from a boxel and the
-# arm camera unless named otherwise, passed from here since the pipeline's own defaults stay
-# the earlier mode until readable's purge, and with the arm camera the paper's table: interior
-# regions on, the targets hidden from the arm camera's start view (--hide-from arm).
-$paperTable = $false
-if ($What -eq 'boxels' -and -not $Off) {
+# Every form of run boxels names the paper's setup (Hani, 2026-11-27: "not just plain run all
+# forms of run"): the look from a boxel unless -Look names the other look, the arm camera,
+# interior regions on, and the targets hidden from the arm camera's start view (--hide-from
+# arm: the pipeline's own default for that one is still the fixed view).  run tampura passes
+# -Look and -Eye only when they are named; the driver's defaults are the look from a boxel
+# and the arm camera.
+if ($What -eq 'boxels') {
     if (-not $Look) { $Look = 'boxel' }
-    if (-not $Eye -and $Look -ne 'off') { $Eye = 'arm' }
-    $paperTable = $Eye -eq 'arm'
+    $Eye = 'arm'
 }
-$sw = if ($Off) { ' --m8 off --m9 off --m10 off --pick-aperture-from-pose off' } else { '' }
+$sw = ''
 if ($Look) { $sw += " --look $Look" }
-# -Eye arm (path 9): every image from the arm camera.  It needs a look (sense is
-# the fixed camera's action); run boxels passes it to the pipeline, run tampura
-# to the bridge's driver.  The driver's own defaults are the look from a boxel
-# and the arm camera, so run tampura needs neither option for them.  Its
-# -Look off -Eye fixed (both: the arm camera has no sense action) is sense and
-# observe with the fixed camera (arm F's switches: interior regions stay on; the
-# earlier defaults of run tampura also need -Args '--interior-regions off').
-# -Off (without M8 to M10) runs only there: the look needs M8, so until the
-# old mode is removed run tampura refuses -Off without -Look off -Eye fixed.
-if ($What -eq 'tampura' -and $Off -and -not ($Look -eq 'off' -and $Eye -eq 'fixed')) {
-    Write-Host "run: -Off needs -Look off -Eye fixed (run tampura starts the look, which needs M8)" -ForegroundColor Yellow
-    exit 2
-}
-$noLook = if ($What -eq 'tampura') { $Look -eq 'off' } else { -not $Look -or $Look -eq 'off' }
-if ($Eye -eq 'arm' -or ($What -eq 'tampura' -and -not $Eye)) {
-    if ($noLook) {
-        $say = if ($What -eq 'tampura') { 'run: -Look off needs -Eye fixed' } else { 'run: -Eye arm needs -Look boxel or -Look centred' }
-        Write-Host "$say (sense is the fixed camera's action)" -ForegroundColor Yellow
-        exit 2
-    }
-    if ($Eye -eq 'arm') { $sw += ' --eye arm' }
-    if ($paperTable) { $sw += ' --interior-regions on --hide-from arm' }
-} elseif ($What -eq 'tampura') {
-    $sw += ' --eye fixed'
-}
+if ($Eye -eq 'arm') { $sw += ' --eye arm' }
+if ($What -eq 'boxels') { $sw += ' --interior-regions on --hide-from arm' }
 # -Tilt (Hani, 1 Dec 2026): the start view's tilt in degrees below the horizon, our table only.
 if ($Tilt) {
     $tiltDeg = 0.0

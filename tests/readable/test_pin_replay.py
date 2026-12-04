@@ -28,8 +28,9 @@ under the pipeline lock and through the health gate (PLAN rule 17):
     READABLE_TAPES=<tapes> READABLE_GOLDEN=<folder> PYTHONHASHSEED=0 \\
         flock /root/sb_pipeline.lock /root/armO-venvA/bin/python -m pytest -q tests/readable/test_pin_replay.py
 
-READABLE_EPISODE_ONLY=p47_replay_rp0,p30_planner_failed limits the fresh
-generation.  The unit tests at the top need neither folder, start no
+READABLE_EPISODE_ONLY=p47_replay_rpP0_look,p30_planner_failed limits the fresh
+generation (an id the group does not hold is refused).  The unit tests
+at the top need neither folder, start no
 physics client and import no pipeline module (they run on Windows too).
 """
 import collections
@@ -67,6 +68,9 @@ import pin_outputs as po  # noqa: E402
 GOLDEN = po.readable_path(po.GOLDEN_VAR)   # absolute, or None when unset (SPEC D11)
 TAPES = os.environ.get('READABLE_TAPES')
 ONLY = [s for s in os.environ.get('READABLE_EPISODE_ONLY', '').split(',') if s]
+if [s for s in ONLY if s not in po.GROUPS['episode']]:
+    raise ValueError(f'READABLE_EPISODE_ONLY names no pin of the group episode: '
+                     f'{[s for s in ONLY if s not in po.GROUPS["episode"]]}')
 PINS = [p for p in po.GROUPS['episode'] if not ONLY or p in ONLY]
 REPLAY_PINS = [p for p in PINS if p.startswith('p47_replay_')]
 SCRIPTED_PINS = [p for p in PINS if p.startswith('p47_scripted_')]
@@ -75,37 +79,32 @@ executor_stubs = _load('readable_executor_stubs', HERE / 'executor_stubs.py')
 planted = _load('readable_planted_changes', REPO / 'tools' / 'readable' / 'planted_changes.py')
 
 # REVIEW_PHASE0 B3: the branch each scripted tape must reach (PLAN 5.2 row
-# 47, 24.3 (b)): ledger step_end statuses and sense reasons it must hold,
-# and the episode's exit reason (None: success).
+# 47, 24.3 (b)): ledger step_end statuses and look results it must hold,
+# and the episode's exit reason (None: success; a tuple: any of them).
+# A scripted no-plan end on the tabletop, where the blocked pick is on, ends
+# the episode with planner_failed, or with pick_blocked when the last start
+# state blocks a pick of the goal object (test_full_pipeline
+# no_plan_ends_episode, after the dead-end reboxelize's tries): either is
+# that end; the branch is the step end before it.
+NO_PLAN_END = ('planner_failed', 'pick_blocked')
 SCRIPTED_EXPECT = {
-    'sense_still_blocked': {'sense': ['sense_still_blocked'], 'ends': ['sense_outcome'],
-                            'exit': 'planner_failed'},
-    'sense_missing_shadow': {'sense': ['sense_missing_shadow'], 'ends': ['sense_outcome'],
-                             'exit': 'planner_failed'},
-    'sense_found_target': {'sense': ['sense_found_target'], 'ends': [], 'exit': 'planner_failed'},
-    'sense_clear_but_empty': {'sense': ['sense_clear_but_empty'], 'ends': ['sense_outcome'],
-                              'exit': 'planner_failed'},
-    'sense_contains_nontarget': {'sense': ['sense_contains_nontarget'], 'ends': ['sense_outcome'],
-                                 'exit': 'planner_failed'},
-    'sense_contains_unlocalizable': {'sense': ['sense_contains_unlocalizable'],
-                                     'ends': ['sense_outcome'], 'exit': 'planner_failed'},
-    'empty_hand_place': {'sense': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'empty_hand_carry': {'sense': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'empty_hand_stack': {'sense': [], 'ends': ['empty_hand'], 'exit': 'planner_failed'},
-    'integrity_replan': {'sense': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed'},
-    'knocked_off_table': {'sense': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table'},
-    'integrity_after_place': {'sense': [], 'ends': ['integrity_replan'], 'exit': 'planner_failed',
+    'empty_hand_place': {'look': [], 'ends': ['empty_hand'], 'exit': NO_PLAN_END},
+    'empty_hand_carry': {'look': [], 'ends': ['empty_hand'], 'exit': NO_PLAN_END},
+    'empty_hand_stack': {'look': [], 'ends': ['empty_hand'], 'exit': NO_PLAN_END},
+    'integrity_replan': {'look': [], 'ends': ['integrity_replan'], 'exit': NO_PLAN_END},
+    'knocked_off_table': {'look': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table'},
+    'integrity_after_place': {'look': [], 'ends': ['integrity_replan'], 'exit': NO_PLAN_END,
                               'site': ('integrity_replan', 'place')},
-    # the stack is stack0's last action: on_relations holds the goal before
-    # the integrity check, so the break ends the loop as a success
-    'integrity_after_stack': {'sense': [], 'ends': ['integrity_replan'], 'exit': None,
+    # the stack is the stack recording's last action: on_relations holds the goal
+    # before the integrity check, so the break ends the loop as a success
+    'integrity_after_stack': {'look': [], 'ends': ['integrity_replan'], 'exit': None,
                               'site': ('integrity_replan', 'stack')},
-    'knocked_after_pick': {'sense': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table',
+    'knocked_after_pick': {'look': [], 'ends': ['integrity_replan'], 'exit': 'knocked_off_table',
                            'site': ('integrity_replan', 'pick')},
-    'pick_giveup': {'sense': ['sense_found_target'], 'ends': ['pick_failure'] * 3,
+    'pick_giveup': {'look': [scripted_tapes.LOOK_OK], 'ends': ['pick_failure'] * 3,
                     'exit': 'pick_giveup'},
-    'home_split': {'sense': [], 'ends': [], 'exit': None},
-    'home_not_reached': {'sense': [], 'ends': ['home_not_reached'], 'exit': 'home_not_reached'},
+    'home_split': {'look': [], 'ends': [], 'exit': None},
+    'home_not_reached': {'look': [], 'ends': ['home_not_reached'], 'exit': 'home_not_reached'},
 }
 
 # PLAN 24.3 (a): differences between a replay's step/step_end rows and the
@@ -114,56 +113,36 @@ SCRIPTED_EXPECT = {
 # phase0/build/episode.md).
 KNOWN_LIVE_DIFFERENCES = {}
 
-# The six recordings of the paper's setup (the look, the robot camera): four
-# on find_dice and two on the tabletop.  Since 26 Nov 2026 a run writes every
-# switch into its records always, at its default too, and these six are NOT
-# recorded again (Hani, 26 Nov 2026, line by line to the three consequences:
-# "so waht fine", "yes", "no, the dont. its fine").  So a replay of one of
-# them may differ from its live recording by the entries named below, which a
-# run now writes into its records and these six lack, and by nothing else:
-# any other difference fails
-# test_paper_recordings_differ_from_live_only_by_accepted_off_entries.
-# The accepted entries, by the record that holds them:
-#   * the run record (run_config), six entries:
-#       gui_page 'off': the page beside the window, a switch that is off;
-#       hide_from 'fixed': the eye point our table scene hides its targets
-#         from (world/hide_from.py) at its default, the fixed camera, under
-#         which every table scene is what it was (tests/test_hide_from.py);
-#         the two tabletop recordings were made on those scenes, before the
-#         switch existed;
-#       hide_from_redraws 0 and hide_from_seen_refused 0: no switches but the
-#         two counts of how often the table scene's draw was repeated,
-#         written whenever the record holds hide_from; the fixed family never
-#         repeats either draw, so both are always 0 there;
-#       interior_regions 'off' and eye_start_joints '': the region under a
-#         cover and the arm's start configuration as typed, written always;
-#         the two tabletop recordings ran with both at these values.
-#     The test accepts each of the six only as an entry that the replay's
-#     timing_summary.json holds and the live one lacks, and checks its value
-#     there against ACCEPTED_OFF_ENTRIES.  A tabletop replay stores them in
-#     timing_summary.json (and its console echoes the run record as it stands
-#     at the start, which no test here compares: a replay's console differs
-#     from the live one for other reasons).  A find_dice replay stores no run
-#     record.
-#     pick_blockers 'off' (PLAN_BLOCKED_PICK.md Part A) is accepted the same way.
-#   * the bridge's switches (bridge_episode.json) and the ledger's domain row:
-#     nothing here.  The six already carry look and eye.  A branch that adds a
-#     switch which is off in the paper's setup (LW1's ``lw1: 'off'``) names it
-#     in these two tables, with the value.
-#   * the bridge's record beside its switches (bridge_episode.json's own
-#     entries): gui_page 'off' and draw '', what the window showed; a replay
-#     has no window.
-PAPER_RECORDINGS = ('r140', 'r141', 'r204', 'r293', 'rp1o3_look', 'stack0_look')
-ACCEPTED_OFF_ENTRIES = {'run_config': {'gui_page': 'off', 'hide_from': 'fixed', 'hide_from_redraws': 0,
-                                       'hide_from_seen_refused': 0, 'interior_regions': 'off',
-                                       'eye_start_joints': '', 'pick_blockers': 'off'},
-                        'bridge_episode.json': {'pick_blockers': 'off'}, 'domain_row': {},
-                        'bridge_record': {'gui_page': 'off', 'draw': ''}}
+# The seven recordings of the paper's setup (the look, the robot camera): four
+# on find_dice and three on the tabletop, made again on Hani's word of 4 Dec
+# 2026 ("7 runs again with today's code"; the tapes of 25 Nov are kept,
+# record_episode.ARM_R_EPISODES_25NOV, and no longer replay).
+# A recording and its replay are made by the same code, so a replay equals
+# its live recording in every compared record: any difference that the
+# tables below do not name fails
+# test_paper_recordings_differ_from_live_only_by_accepted_off_entries, and
+# the tables are empty.
+# The tables are for a later change after which a run writes a switch these
+# seven lack (one that is off in the paper's setup).  It names the entry here
+# with its value, by the record that holds it, and a replay may then differ
+# from its live recording by that entry alone:
+#   * 'run_config': entries of the run record.  The test accepts each only
+#     as an entry that the replay's timing_summary.json holds and the live
+#     one lacks, and checks its value there.  A tabletop replay stores the
+#     run record in timing_summary.json; a find_dice replay stores none.
+#   * 'bridge_episode.json' and 'domain_row': switches of the bridge's
+#     record and of the ledger's domain row.
+#   * 'bridge_record': the bridge record's own top entries beside its
+#     switches.
+# The tables take nothing else: a new field of timing_summary.json outside
+# the run record, of world_counts.json or of a ledger row needs its own lines
+# in the test.
+# A red of that test is read first: the cause is found and written down, the
+# unequal outputs are kept, and neither a second recording nor an entry here
+# is made to turn it green.
+PAPER_RECORDINGS = rec.ARM_R_EPISODES
+ACCEPTED_OFF_ENTRIES = {'run_config': {}, 'bridge_episode.json': {}, 'domain_row': {}, 'bridge_record': {}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
-# Partial success (2026-12-01): every counted collision notes what the hand held ('hand'), which
-# the six live recordings lack; a replay may differ from its live run by these entries alone (in
-# world_counts.json's collisions and the records' collision_events), never by a count or a cause.
-_HAND_ONLY_IN_REPLAY = re.compile(r'^/(collisions|collision_events)\[\d+\]/hand: only in replay$')
 
 needs_golden = pytest.mark.skipif(
     not GOLDEN, reason='READABLE_GOLDEN is not set: no stored golden output exists before tag '
@@ -410,20 +389,18 @@ def test_console_masks_times_only():
 def test_group_episode_registers_pins_30_34_46_47():
     ids = list(po.GROUPS['episode'])
     assert [i for i in ids if i.startswith('p30_')] == ['p30_planner_failed', 'p30_binding_death']
-    assert [i for i in ids if i.startswith('p34_')] == [f'p34_start_rp{s}' for s in range(5)] + [
-        'p34_start_rp0_look']
-    assert [i for i in ids if i.startswith('p46_')] == [f'p46_bridge_start_s{s}' for s in (0, 1, 5, 100)] + [
-        'p46_bridge_start_r140', 'p46_bridge_start_f140']
-    arms = rec.ARM_R_EPISODES + rec.ARM_F_EPISODES
-    assert [i for i in ids if i.startswith('p47_replay_')] == [
-        f'p47_replay_{e}' for e in rec.PIN47_EPISODES + arms]
+    assert [i for i in ids if i.startswith('p34_')] == ['p34_start_rpP0_look']
+    assert [i for i in ids if i.startswith('p46_')] == ['p46_bridge_start_r140']
+    arms = rec.ARM_R_EPISODES
+    assert [i for i in ids if i.startswith('p47_replay_')] == [f'p47_replay_{e}' for e in arms]
     assert [i for i in ids if i.startswith('p47_scripted_')] == [
         f'p47_scripted_{s}' for s in scripted_tapes.SCENARIOS]
     assert sorted(SCRIPTED_EXPECT) == sorted(scripted_tapes.SCENARIOS)
+    for source in (scripted_tapes.BOXELS + scripted_tapes.BRIDGE + scripted_tapes.PICK_GIVEUP_ONLY
+                   + (scripted_tapes.STACK,)):
+        rec.entry(source)                    # a source the recorder cannot record is a mistyped name
     for pid in ids:
-        if pid.startswith('p46_') or pid in ('p47_replay_br0', 'p47_replay_br5',
-                                             'p47_scripted_home_split',
-                                             'p47_scripted_home_not_reached') or (
+        if pid.startswith('p46_') or pid in ('p47_scripted_home_split', 'p47_scripted_home_not_reached') or (
                 pid[len('p47_replay_'):] in arms and not pid.endswith('_look')):
             assert 'needs the bridge venv' in po.GROUPS['episode'][pid].about
 
@@ -433,6 +410,31 @@ def test_group_episode_registers_pins_30_34_46_47():
 # ---------------------------------------------------------------------------
 
 Action = collections.namedtuple('Action', 'name args')
+# The rows of a scripted no-plan end: one, and one per try of the loop's dead-end reboxelize.
+END = 1 + scripted_tapes.dead_end_tries()
+
+
+def test_no_plan_end_covers_the_dead_end_reboxelize(tmp_path):
+    """After a no plan the episode loop may cut the free space again and plan
+    again (test_full_pipeline.dead_end_reboxelize) up to
+    DEAD_END_REBOXELIZE_MAX times, so a scripted end holds a no-plan row for
+    each of those plans, the count read from the pipeline's own constant.
+    Catches a tape that ends before the dead end's plans (ReplayTapeError,
+    child exit 5) when a pick of the goal object is blocked."""
+    tfp = (REPO / 'test_full_pipeline.py').read_text(encoding='utf-8').replace('\r\n', '\n')
+    assert tfp.count('\nDEAD_END_REBOXELIZE_MAX = ') == 1
+    assert END == 1 + int(tfp.split('\nDEAD_END_REBOXELIZE_MAX = ')[1].split('\n')[0])
+    copy = tmp_path / 'tfp.py'
+    copy.write_text('X = 1\nDEAD_END_REBOXELIZE_MAX = 3\n', encoding='utf-8')
+    assert scripted_tapes.dead_end_tries(copy) == 3
+    copy.write_text('X = 1\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='DEAD_END_REBOXELIZE_MAX'):
+        scripted_tapes.dead_end_tries(copy)
+    b = scripted_tapes.Builder(tmp_path / 't', None)
+    b.no_plan('guard')
+    assert [r['no_plan'] for r in b.rows] == [True] * END and [r['k'] for r in b.rows] == list(range(END))
+    assert b.rows[0]['scripted'] == 'guard' and all(r['scripted'].startswith('guard') for r in b.rows)
+    assert all((tmp_path / 't' / f'solution_{k:04d}.pkl').exists() for k in range(END))
 
 
 def test_scripted_solution_cuts_replaces_and_ends():
@@ -470,11 +472,10 @@ def _fake_live(root, name, plans, steps):
                 if st is None:
                     continue
                 ledger.append({'kind': 'step', 'plan': k + 1, 'step': i + 1, 'action': a[0]})
-                if a[0] == 'sense':
-                    ledger.append({'kind': 'sense_result', 'plan': k + 1, 'step': i + 1, 'reason': st})
+                if a[0] == 'look':
+                    ledger.append({'kind': 'look_result', 'plan': k + 1, 'step': i + 1, 'reason': st})
                 ledger.append({'kind': 'step_end', 'plan': k + 1, 'step': i + 1,
-                               'status': 'sense_outcome' if a[0] == 'sense' and st != 'sense_found_target'
-                               else 'ok'})
+                               'status': 'look_outcome' if a[0] == 'look' and st != 'look_ok' else 'ok'})
     (d / 'norm' / 'ledger.json').write_text(json.dumps(ledger), encoding='utf-8')
 
 
@@ -484,44 +485,39 @@ def _rows(tape):
 
 def test_scripted_tape_rules(tmp_path):
     root = tmp_path / 'tapes'
+    # call 0: a look into shadow_of_red that did not find orange (orange is
+    # the goal object); call 1: a pose look of green (?h = ?o, green is not
+    # the goal object), then a look into shadow_of_green that found orange
+    # and went on
     rp = [[('move', 'q0', 'q1', 'red', 'T'), ('pick', 'red', 'red', 'G', 'q1'),
            ('move', 'q1', 'q2', 'free_1', 'T'), ('place', 'red', 'free_1', 'G', 'q2'),
-           ('move', 'q2', 'q3', 'shadow_of_red', 'T'), ('sense', 'orange', 'shadow_of_red', 'q3'),
+           ('move', 'q2', 'q3', 'v3', 'T'), ('look', 'orange', 'shadow_of_red', 'v3', 'q3'),
            ('pick', 'orange', 'shadow_of_red', 'G', 'q3')],
-          [('move', 'q3', 'q4', 'green', 'T'), ('pick', 'green', 'green', 'G', 'q4'),
-           ('move', 'q4', 'q5', 'shadow_of_green', 'T'), ('sense', 'orange', 'shadow_of_green', 'q5'),
-           ('pick', 'orange', 'shadow_of_green', 'G', 'q5')]]
-    _fake_live(root, 'rp0', rp, {(0, i): 'ok' for i in range(5)} | {(0, 5): 'sense_clear_but_empty',
-                                                                   (1, 3): 'sense_found_target'})
-    # still blocked: the first plan's sense alone, then no plan
-    info = scripted_tapes.build('sense_still_blocked', root, tmp_path / 't1')
-    rows = _rows(tmp_path / 't1')
-    assert info['episode'] == 'rp0' and [r.get('actions') for r in rows] == [[5], None]
-    assert rows[1]['no_plan'] and rows[0]['facts'] is None
-    # missing shadow: the same sense, its shadow replaced
-    scripted_tapes.build('sense_missing_shadow', root, tmp_path / 't2')
-    assert _rows(tmp_path / 't2')[0]['replace_args'] == {'0': {'1': scripted_tapes.NO_SHADOW}}
-    # found target: live call 0 as it is, call 1 split before its sense
-    scripted_tapes.build('sense_found_target', root, tmp_path / 't3')
-    rows = _rows(tmp_path / 't3')
-    assert rows[0]['facts'] == ['(f0)'] and rows[0].get('actions') is None   # a live call
-    assert [r.get('actions') for r in rows[1:]] == [[0, 1, 2], [3], None]
-    assert rows[1]['stream_ints_after'] == {'_c': 1} and rows[2]['stream_ints_after'] is None
-    assert (tmp_path / 't3' / 'rng_0001.pkl').exists() and not (tmp_path / 't3' / 'rng_0002.pkl').exists()
-    # clear but empty: the split in call 0
-    scripted_tapes.build('sense_clear_but_empty', root, tmp_path / 't4')
-    assert [r.get('actions') for r in _rows(tmp_path / 't4')] == [[0, 1, 2, 3, 4], [5], None]
-    # contains_nontarget: the found split with the stub on the moved occluder
-    info = scripted_tapes.build('sense_contains_nontarget', root, tmp_path / 't5')
-    assert info['stubs'] == {'stubs': [{'name': 'sense_outcome', 'outcome': 'contains_nontarget',
-                                        'body': 'green'}]}
-    # pick give-up: up to the pick, the pick alone twice, no plan
+          [('look', 'green', 'green', 'v3', 'q3'), ('move', 'q3', 'q4', 'green', 'T'),
+           ('pick', 'green', 'green', 'G', 'q4'), ('move', 'q4', 'q5', 'v5', 'T'),
+           ('look', 'orange', 'shadow_of_green', 'v5', 'q5'), ('pick', 'orange', 'shadow_of_green', 'G', 'q5')]]
+    name = scripted_tapes.BOXELS[0]
+    _fake_live(root, name, rp, {(0, i): 'ok' for i in range(5)} | {(0, 5): 'look_not_found', (1, 0): 'look_ok',
+                                                                  (1, 4): 'look_ok'})
+    # pick give-up: live call 0, call 1 up to the pick after its look into a
+    # hiding region (not the pick after the pose look of green), the pick
+    # alone twice, no plan
     info = scripted_tapes.build('pick_giveup', root, tmp_path / 't6')
-    assert [r.get('actions') for r in _rows(tmp_path / 't6')][1:] == [[0, 1, 2, 3, 4], [4], [4], None]
+    rows = _rows(tmp_path / 't6')
+    assert info['episode'] == name and rows[0]['facts'] == ['(f0)'] and rows[0].get('actions') is None
+    assert [r.get('actions') for r in rows][1:] == [[0, 1, 2, 3, 4, 5], [5], [5]] + [None] * END
+    assert rows[1]['stream_ints_after'] == {'_c': 1} and rows[2]['stream_ints_after'] is None
+    assert (tmp_path / 't6' / 'rng_0001.pkl').exists() and not (tmp_path / 't6' / 'rng_0002.pkl').exists()
     assert info['stubs']['stubs'][0] == {'name': 'pick_fail', 'object': 'orange'}
+    # knocked off the table: live call 0, the object of its first look into a
+    # hiding region knocked off
+    info = scripted_tapes.build('knocked_off_table', root, tmp_path / 't5')
+    assert [r.get('source_call') for r in _rows(tmp_path / 't5')] == [0]
+    assert info['stubs'] == {'stubs': [{'name': 'integrity_event', 'kind': 'knocked_off_table',
+                                        'object': 'orange'}]}
     # integrity after the first place that ended ok, and knocked after a pick
     info = scripted_tapes.build('integrity_after_place', root, tmp_path / 't8')
-    assert [r.get('no_plan') for r in _rows(tmp_path / 't8')] == [None, True]
+    assert [r.get('no_plan') for r in _rows(tmp_path / 't8')] == [None] + [True] * END
     assert info['stubs'] == {'stubs': [{'name': 'integrity_event', 'kind': 'disturbed',
                                         'after': 'plan#1 place('}]}
     info = scripted_tapes.build('knocked_after_pick', root, tmp_path / 't9')
@@ -531,24 +527,62 @@ def test_scripted_tape_rules(tmp_path):
     # a rule with no source in the set errors with its name
     with pytest.raises(scripted_tapes.NoSource, match='q_home'):
         scripted_tapes.build('home_split', root, tmp_path / 't7')
-    with pytest.raises(scripted_tapes.NoSource, match='stack0'):
+    with pytest.raises(scripted_tapes.NoSource, match=scripted_tapes.STACK):
         scripted_tapes.build('integrity_after_stack', root, tmp_path / 't10')
-    _fake_live(root, 'stack0', [[('move', 'q0', 'q1', 'red', 'T'), ('pick', 'red', 'red', 'G', 'q1'),
+    _fake_live(root, scripted_tapes.STACK, [[('move', 'q0', 'q1', 'red', 'T'), ('pick', 'red', 'red', 'G', 'q1'),
                                  ('move', 'q1', 'q2', 'blue', 'T'), ('stack', 'red', 'blue', 'G', 'q2')]],
                {(0, i): 'ok' for i in range(4)})
     info = scripted_tapes.build('integrity_after_stack', root, tmp_path / 't10')
     assert info['stubs']['stubs'][0]['after'] == 'plan#1 stack('
 
 
+def test_pick_giveup_takes_a_pose_look_of_the_goal_object(tmp_path):
+    """A move that sees the goal object registers it, and the plan then fixes
+    its place with a pose look (?h = ?o) instead of a look into a hiding
+    region.  That pose look, LOOK_OK and ended ok, with the pick of the
+    object after it in the same plan, is pick_giveup's source; a pose look
+    of another object is not, nor a pose look that did not end ok, nor one
+    whose plan does not pick the object after it, nor a pose look in an
+    episode that never searched for its object."""
+    root = tmp_path / 'tapes'
+    # call 0: a look into shadow_of_red that did not find orange (so orange
+    # is the goal object); call 1: a pose look of green that found it, a
+    # move, a pose look of orange that did not end ok; call 2: a pose look of
+    # orange that found it, then a move and no pick; call 3: a pose look of
+    # orange that found it and went on, then its pick
+    plans = [[('move', 'q0', 'q1', 'v1', 'T'), ('look', 'orange', 'shadow_of_red', 'v1', 'q1')],
+             [('look', 'green', 'green', 'v1', 'q1'), ('move', 'q1', 'q2', 'orange', 'T'),
+              ('look', 'orange', 'orange', 'v2', 'q2')],
+             [('move', 'q2', 'q3', 'orange', 'T'), ('look', 'orange', 'orange', 'v3', 'q3'),
+              ('move', 'q3', 'q4', 'free_1', 'T')],
+             [('move', 'q4', 'q5', 'orange', 'T'), ('look', 'orange', 'orange', 'v5', 'q5'),
+              ('pick', 'orange', 'orange', 'G', 'q5')]]
+    name = scripted_tapes.BOXELS[0]
+    _fake_live(root, name, plans, {(0, 0): 'ok', (0, 1): 'look_not_found', (1, 0): 'look_ok', (1, 1): 'ok',
+                                   (1, 2): 'look_not_found', (2, 0): 'ok', (2, 1): 'look_ok', (2, 2): 'ok',
+                                   (3, 0): 'ok', (3, 1): 'look_ok', (3, 2): 'ok'})
+    info = scripted_tapes.build('pick_giveup', root, tmp_path / 't')
+    rows = _rows(tmp_path / 't')
+    assert info['episode'] == name
+    assert [r.get('source_call') for r in rows] == [0, 1, 2, 3, 3, 3] + [None] * END
+    assert [r.get('actions') for r in rows] == [None, None, None, [0, 1, 2], [2], [2]] + [None] * END
+    assert info['stubs']['stubs'][0] == {'name': 'pick_fail', 'object': 'orange'}
+    # the same pose look and pick in an episode without a look into a hiding
+    # region: its object is not known to be the goal object
+    _fake_live(tmp_path / 'tapes2', name, plans[3:], {(0, 0): 'ok', (0, 1): 'look_ok', (0, 2): 'ok'})
+    with pytest.raises(scripted_tapes.NoSource, match='or a pose look'):
+        scripted_tapes.build('pick_giveup', tmp_path / 'tapes2', tmp_path / 't2')
+
+
 def test_home_split_rule(tmp_path):
     root = tmp_path / 'tapes'
-    br = [[('move', 'q_home', 'look', 'v', 'T'), ('observe', 'cup', 'look')],
+    br = [[('move', 'q_home', 'look', 'v', 'T'), ('look', 'dice', 'shadow_of_cup', 'v', 'look')],
           [('move', 'look', 'q_kin_dice', 'dice', 'T'), ('pick', 'dice', 'dice', 'G', 'q_kin_dice'),
            ('move', 'q_kin_dice', 'cfg:q_home', 'view__q_home', 'T')]]
-    _fake_live(root, 'br0', br, {})
+    _fake_live(root, scripted_tapes.BRIDGE[0], br, {})
     scripted_tapes.build('home_split', root, tmp_path / 't')
     rows = _rows(tmp_path / 't')
-    assert [r.get('actions') for r in rows] == [None, [0, 1], [2], None]
+    assert [r.get('actions') for r in rows] == [None, [0, 1], [2]] + [None] * END
 
 
 def test_executor_stubs_patch_only_the_named_attributes(tmp_path):
@@ -676,20 +710,15 @@ def _without(switches, accepted):
 @pytest.mark.parametrize('pin_id', [p for p in REPLAY_PINS
                                     if p[len('p47_replay_'):] in PAPER_RECORDINGS])
 def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, pin_id):
-    """The comparison of the six recordings (see PAPER_RECORDINGS above)."""
+    """The comparison of the seven recordings (see PAPER_RECORDINGS above)."""
     status, text = _status(fresh, pin_id)
     assert status == 'ok', f'{pin_id} did not run: {status}\n{text}'
     vs = json.loads((fresh / pin_id / 'vs_live.json').read_text(encoding='utf-8'))
     for name in EQUAL_TO_LIVE:
-        if name == 'world_counts.json' and name in vs and not vs[name]['equal']:
-            # each counted collision notes what the hand held (2026-12-01):
-            # the live episodes (r293, rp1o3_look) were counted before that
-            assert len(vs[name]['paths']) < 30, 'more world_counts.json paths differ than the comparison lists'
-            other = [p for p in vs[name]['paths'] if not _HAND_ONLY_IN_REPLAY.match(p)]
-            assert vs[name]['paths'] and not other, \
-                f'{pin_id}: world_counts.json differs by more than the hands: {other}'
-            continue
         assert name not in vs or vs[name]['equal'], f'{pin_id}: {name} differs from the live episode'
+    for key in ('status', 'rc', 'child_exit', 'exit_reason', 'success', 'solve_calls', 'outcome'):
+        assert vs['result']['replay'][key] == vs['result']['live'][key], \
+            f'{pin_id}: result.json {key} differs from the live episode: {vs["result"]}'
     led = vs['ledger']
     assert led['live_rows'] == led['replay_rows'] and led['kinds_live'] == led['kinds_replay'], led
     assert len(led['first_differences']) < 5, 'more ledger rows differ than the comparison lists'
@@ -701,15 +730,9 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     accepted = {f'/switches/{k}: only in replay' for k in ACCEPTED_OFF_ENTRIES['bridge_episode.json']}
     beside = ACCEPTED_OFF_ENTRIES['bridge_record']
     accepted |= {f'/{k}: only in replay' for k in beside}
-    # partial success (2026-12-01): three record fields the live episodes were
-    # written before; a replay carries them, derived from its own counts
-    partial = {f'/{k}: only in replay' for k in ('partial_success', 'partial_success_why',
-                                                   'partial_only_empty_hand_hit')}
-    accepted |= partial
     assert len(vs.get('bridge_episode.json', {}).get('paths', [])) < 30, \
         'more bridge_episode.json paths differ than the comparison lists'
-    extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', [])
-             if p not in accepted and not _HAND_ONLY_IN_REPLAY.match(p)]
+    extra = [p for p in vs.get('bridge_episode.json', {}).get('paths', []) if p not in accepted]
     assert not extra, f'{pin_id}: bridge_episode.json differs by more than the accepted entries: {extra}'
     if vs.get('bridge_episode.json', {}).get('paths'):
         stored = json.loads((fresh / pin_id / 'bridge_episode.json').read_text(encoding='utf-8'))
@@ -718,9 +741,8 @@ def test_paper_recordings_differ_from_live_only_by_accepted_off_entries(fresh, p
     run = ACCEPTED_OFF_ENTRIES['run_config']
     assert len(vs.get('timing_summary.json', {}).get('paths', [])) < 30, \
         'more timing_summary.json paths differ than the comparison lists'
-    extra =[p for p in vs.get('timing_summary.json', {}).get('paths', [])
-             if p not in {f'/run_config/{k}: only in replay' for k in run} | partial
-             and not _HAND_ONLY_IN_REPLAY.match(p)]
+    extra = [p for p in vs.get('timing_summary.json', {}).get('paths', [])
+             if p not in {f'/run_config/{k}: only in replay' for k in run}]
     assert not extra, f'{pin_id}: timing_summary.json differs by more than the accepted entries: {extra}'
     if vs.get('timing_summary.json', {}).get('paths'):
         stored = json.loads((fresh / pin_id / 'timing_summary.json').read_text(encoding='utf-8'))
@@ -750,16 +772,16 @@ def test_replay_asks_the_solver_as_the_live_episode_did(fresh, pin_id):
 @pytest.mark.parametrize('pin_id', SCRIPTED_PINS)
 def test_scripted_tape_reaches_its_branch(fresh, pin_id):
     """REVIEW_PHASE0 B3: each scripted tape reaches the branch it is for,
-    its live calls are asked as live, and it uses every call it holds."""
+    its live calls are asked as live, and it never asks beyond its last call."""
     status, text = _status(fresh, pin_id)
     assert status == 'ok', f'{pin_id} did not run: {status}\n{text}'
     want = SCRIPTED_EXPECT[pin_id[len('p47_scripted_'):]]
     ledger = json.loads((fresh / pin_id / 'ledger.json').read_text(encoding='utf-8'))
-    senses = [r['reason'] for r in ledger if r.get('kind') == 'sense_result']
+    looks = [r['reason'] for r in ledger if r.get('kind') == 'look_result']
     ends = [r['status'] for r in ledger if r.get('kind') == 'step_end' and r['status'] not in
             ('ok', 'observe_ok')]
-    for s in want['sense']:
-        assert s in senses, f'{pin_id}: no sense with outcome {s} (senses {senses})'
+    for s in want['look']:
+        assert s in looks, f'{pin_id}: no look with result {s} (looks {looks})'
     for e in set(want['ends']):
         assert ends.count(e) >= want['ends'].count(e), f'{pin_id}: step ends {ends}, want {want["ends"]}'
     if 'site' in want:
@@ -769,7 +791,8 @@ def test_scripted_tape_reaches_its_branch(fresh, pin_id):
                  if r.get('kind') == 'step_end' and r['status'] == status]
         assert action in sites, f'{pin_id}: {status} ends after {sites}, want one after a {action}'
     res = json.loads((fresh / pin_id / 'result.json').read_text(encoding='utf-8'))
-    assert res['exit_reason'] == want['exit'], res
+    exits = want['exit'] if isinstance(want['exit'], tuple) else (want['exit'],)
+    assert res['exit_reason'] in exits, res
     assert res['child_exit']['code'] in (0, 1), res              # never the tape error (5)
     for c in json.loads((fresh / pin_id / 'stub_checks.json').read_text(encoding='utf-8')):
         assert c['error'] is None, c
