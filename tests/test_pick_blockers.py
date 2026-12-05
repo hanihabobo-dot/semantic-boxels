@@ -175,13 +175,17 @@ def _driver_main():
 
 def _driver_args(monkeypatch, *argv):
     """The driver's parsed arguments for argv: its main()'s statements from
-    'ap = argparse.ArgumentParser()' through the one statement after
-    'a = ap.parse_args()', run from its source, so without their trees
-    (bridge_policy stands in by DRAW_KINDS, which feeds one help text)."""
+    'ap = argparse.ArgumentParser()' through the pipeline's switch rules
+    right after 'a = ap.parse_args()' (every pipeline_args._check_ call
+    there: the blocked pick and the pick fixes), run from its source, so
+    without their trees (bridge_policy stands in by DRAW_KINDS, which feeds
+    one help text)."""
     main = _driver_main()
     texts = [ast.unparse(s) for s in main.body]
     start = texts.index('ap = argparse.ArgumentParser()')
-    end = texts.index('a = ap.parse_args()') + 1
+    end = texts.index('a = ap.parse_args()')
+    while texts[end + 1].startswith('pipeline_args._check_'):
+        end += 1
     ns = {'argparse': argparse, 'os': os, 'time': time, 'pipeline_args': pipeline_args,
           'bridge_policy': SimpleNamespace(DRAW_KINDS=('boxels', 'cameras'))}
     monkeypatch.setattr(sys, 'argv', [DRIVER.name, '--global-seed', '0', *argv])
