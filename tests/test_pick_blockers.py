@@ -103,17 +103,16 @@ def _bridge_gates():
 
 # ----- 1. the switch -----------------------------------------------------------
 
-def test_the_switch_is_off_by_default_without_the_boxel_look():
-    """The look from a boxel is the default look, so a plain start has the
-    switch on; the reference look (centred) has it off."""
-    assert pipeline_args.parse_pipeline_args(['--no-gui']).pick_blockers == 'on'
+def test_the_switch_is_off_by_default_with_every_look():
+    """Hani, 6 Dec 2026: "blocked pick off on main".  A plain start (the
+    boxel look) and the reference look (centred) both have it off."""
+    assert pipeline_args.parse_pipeline_args(['--no-gui']).pick_blockers == 'off'
     assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', 'centred']).pick_blockers == 'off'
 
 
 @pytest.mark.parametrize('look', ['boxel', 'on'])
-def test_the_switch_is_on_by_default_with_the_boxel_look(look):
-    """Hani, 30 Nov 2026: on by default."""
-    assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', look]).pick_blockers == 'on'
+def test_the_switch_is_off_by_default_with_the_boxel_look(look):
+    assert pipeline_args.parse_pipeline_args(['--no-gui', '--look', look]).pick_blockers == 'off'
     assert pipeline_args.parse_pipeline_args(
         ['--no-gui', '--look', look, '--pick-blockers', 'off']).pick_blockers == 'off'
 
@@ -158,10 +157,10 @@ DRIVER = ROOT / 'tampura_bridge' / 'run_bridge_on_finddice.py'
 # The driver's argv of the cases in tracks/fdblock/FACTS.md, after --global-seed 0,
 # with the value its switch resolves to (the default look is boxel).
 DRIVER_CASES = [
-    ((), 'on'),                                                        # C1
+    ((), 'off'),                                                       # C1
     (('--pick-blockers', 'off'), 'off'),                               # C2
     (('--look', 'centred'), 'off'),                                    # C4
-    (('--look', 'on'), 'on'),                                          # C6
+    (('--look', 'on'), 'off'),                                         # C6
     (('--pick-blockers', 'on'), 'on'),                                 # C7
     (('--look', 'centred', '--pick-blockers', 'off'), 'off'),
 ]
@@ -219,8 +218,9 @@ def _policy_domain(switches):
 
 
 def test_the_driver_takes_the_switch_unset_and_resolves_it_with_the_tables_rule():
-    """Hani, 4 Dec 2026: on for find_dice too, by the rule of our own table
-    (pipeline_args._check_pick_blockers), applied right after the driver's
+    """Hani, 4 Dec 2026: find_dice takes the rule of our own table
+    (pipeline_args._check_pick_blockers; off unless asked since 6 Dec 2026),
+    applied right after the driver's
     parser and before any scene is loaded; the switch is recorded as parsed."""
     tree = ast.parse(DRIVER.read_text(encoding='utf-8'))
     (flag,) = [c for c in ast.walk(tree) if isinstance(c, ast.Call)
@@ -284,13 +284,13 @@ def test_empty_switches_load_the_m8_domain_as_before():
     """EpisodeConfig without switches (tampura_bridge/tests/test_draw_*.py)."""
     domain = _policy_domain({})
     assert domain == m8_domain.domain_file(True)
-    # The pipeline's default look is the boxel look since the purge, so empty
-    # switches parse to the blocked pick on.
-    assert pipeline_args.parse_pipeline_args(_pipeline_argv({})).pick_blockers == 'on'
+    # Empty switches parse to the blocked pick off, its default with every
+    # look since 6 Dec 2026.
+    assert pipeline_args.parse_pipeline_args(_pipeline_argv({})).pick_blockers == 'off'
 
 
 def test_m8_off_with_the_boxel_look_is_refused_as_before(monkeypatch):
-    switches = _driver_switches(monkeypatch, '--m8', 'off')
+    switches = _driver_switches(monkeypatch, '--m8', 'off', '--pick-blockers', 'on')
     assert switches['pick_blockers'] == 'on'
     with pytest.raises(ValueError, match='needs --m8 on'):
         _policy_domain(switches)

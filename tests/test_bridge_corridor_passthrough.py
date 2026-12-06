@@ -35,7 +35,7 @@ SWITCH_VALUES = {
     'search_effort_weight': '1', 'search_initial_complexity': '3',
     'slip_fixes': 'force_hold,grasp_wrist_home,pose_radius_keep,solver_iters',
     'save_screenshots': 'off', 'interior_regions': 'on', 'm7': 'on',
-    'look': 'boxel', 'eye': 'arm', 'pick_blockers': 'on',
+    'look': 'boxel', 'eye': 'arm', 'pick_blockers': 'off',
     'grasp_width_outline': 'top', 'grasp_fit_first': 'off',
     'grasp_aim_fitted': 'on', 'fitted_size_uncapped': 'off',
 }
