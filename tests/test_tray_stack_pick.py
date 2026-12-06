@@ -1,5 +1,5 @@
-"""The tray tower's two cubes (6 Dec 2026): one cube placed behind a block and
-one other cube, base and top at random, and the pre-flight that needs them."""
+"""The tray tower's two cubes (6 Dec 2026): the base a cube the first image
+shows, the top any other cube; the pre-flight; the tray's place."""
 import random
 from types import SimpleNamespace
 
@@ -25,21 +25,19 @@ def test_roles_follow_the_scene_config():
     assert tfp.tray_stack_roles(cfg, ['a', 'c']) == (['c'], ['a'])
 
 
-def test_the_pair_holds_a_hidden_cube_and_base_and_top_vary():
-    seen_base_hidden = seen_base_open = seen_other_hidden = False
+def test_the_base_is_seen_and_the_top_is_any_other_cube():
+    tops = set()
     for s in range(200):
-        base, top = tfp.tray_stack_pick(['o1', 'o2'], ['h1', 'h2'], random.Random(s))
-        assert base != top
-        assert {base, top} & {'h1', 'h2'}
-        seen_base_hidden |= base in ('h1', 'h2') and top in ('o1', 'o2')
-        seen_base_open |= base in ('o1', 'o2')
-        seen_other_hidden |= {base, top} <= {'h1', 'h2'}
-    assert seen_base_hidden and seen_base_open and seen_other_hidden
+        base, top = tfp.tray_stack_pick(['s1', 's2'], ['s1', 's2', 'h1', 'h2'],
+                                        random.Random(s))
+        assert base in ('s1', 's2') and top != base
+        tops.add(top)
+    assert tops == {'s1', 's2', 'h1', 'h2'}
 
 
 def test_the_pick_replays_with_the_seed():
-    a = tfp.tray_stack_pick(['o1'], ['h1', 'h2'], random.Random(7))
-    assert a == tfp.tray_stack_pick(['o1'], ['h1', 'h2'], random.Random(7))
+    a = tfp.tray_stack_pick(['s1'], ['s1', 'h1', 'h2'], random.Random(7))
+    assert a == tfp.tray_stack_pick(['s1'], ['s1', 'h1', 'h2'], random.Random(7))
 
 
 def test_preflight_needs_a_hidden_cube_and_two_cubes():

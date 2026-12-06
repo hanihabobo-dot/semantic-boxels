@@ -630,26 +630,22 @@ def tray_stack_roles(scene_config, names=None):
             [t for t in role_names[:n_hidden] if t in keep])
 
 
-def tray_stack_pick(open_role, hidden_role, rng):
+def tray_stack_pick(seen, cubes, rng):
     """The two cubes of the find-and-tray-stack tower, (base, top) (Hani,
-    6 Dec 2026): one cube the scene placed behind a block, and one other
-    cube of the scene drawn at random, so whether it stands in the open or
-    behind a block is random; which of the two is the base and which the
-    top is random too.  The goal is always the same: the base on the tray,
-    the top on the base."""
-    hidden = rng.choice(list(hidden_role))
-    other = rng.choice([t for t in list(open_role) + list(hidden_role)
-                        if t != hidden])
-    pair = [hidden, other]
-    rng.shuffle(pair)
-    return pair[0], pair[1]
+    6 Dec 2026): the base is drawn from the cubes the first observation
+    registered (``seen``), the top from every other cube of the scene
+    (``cubes``), seen at the start or not.  The goal is always the same: the
+    base on the tray, the top on the base."""
+    base = rng.choice(list(seen))
+    top = rng.choice([c for c in cubes if c != base])
+    return base, top
 
 
 def tray_stack_preflight(scene_config):
     """The check before a find-and-tray-stack run, after the scene was built:
     None when the scene places at least one cube behind a block and at least
-    two cubes in all (tray_stack_pick), else why not.  What the first image
-    shows of them does not matter: a cube without a box is searched for."""
+    two cubes in all, else why not.  The cubes of the tower are drawn after
+    the first observation (tray_stack_pick)."""
     open_role, hidden_role = tray_stack_roles(scene_config)
     if not hidden_role:
         return (f"find-and-tray-stack pre-flight: the scene places no cube "
@@ -937,8 +933,8 @@ def choose_target_and_goal(st, env):
         # audit #55 — 2-cube tower on tray (smallest goal that exercises
         # sense → pick → stack end-to-end).  The goal is always the base
         # on the tray and the top on the base; the two cubes are drawn per
-        # instance (tray_stack_pick: one placed behind a block, the other
-        # any other cube, base and top at random); same physical size.
+        # instance (tray_stack_pick: the base a cube the first image
+        # shows, the top any other cube); same physical size.
         # What the first image shows of them is perception's: a cube with
         # an OBJECT boxel has a known place, one without is searched for.
         # The tray stands in the first image (BoxelTestEnv._TRAY_XY).
@@ -961,13 +957,22 @@ def choose_target_and_goal(st, env):
                 f"block and 2 cubes in all.  Got {len(open_role)} in the "
                 f"open / {len(hidden_role)} behind blocks."
             )
-        chosen_base, chosen_top = tray_stack_pick(open_role, hidden_role, random)
+        # The base is a cube the first observation registered; the top is
+        # any other cube, seen or not (tray_stack_pick).
+        seen = [t for t in all_targets
+                if st.setup.registry.get_boxel(t) is not None]
+        if not seen:
+            env.close()
+            raise RuntimeError(
+                "find-and-tray-stack: the first observation registered none "
+                f"of the cubes {sorted(all_targets)}; the base must be one it shows."
+            )
+        chosen_base, chosen_top = tray_stack_pick(seen, list(all_targets), random)
         st.setup.stack_target_objects = [chosen_base, chosen_top]
         print(f"  2-cube tray tower: {chosen_base} (on tray) + "
               f"{chosen_top} (on {chosen_base})")
-        # A base the first observation registered has a known place
-        # (obj_at_boxel); a cube it did not register stays unknown until
-        # an image shows it.
+        # The base has a known place (obj_at_boxel); a top the first
+        # observation did not register stays unknown until an image shows it.
         for boxel in st.setup.registry.boxels.values():
             if boxel.object_name == chosen_base:
                 st.setup.visible_target_locations[chosen_base] = boxel.id
@@ -3553,10 +3558,9 @@ if __name__ == "__main__":
     # scene failures (see the PAPER_AUDIT.txt seed-retry-removal note).
     try:
         probe_env = BoxelTestEnv(gui=False, scene_config=scene_cfg)
-        # find-and-tray-stack draws its two cubes from the scene's roles
-        # (tray_stack_pick: one placed behind a block and one other cube),
-        # so a scene without them gives the goal builder nothing to work
-        # with.  This is goal FORMATION, not a winnability judgement; it is
+        # find-and-tray-stack needs a scene with a cube placed behind a
+        # block and two cubes in all (tray_stack_preflight); without them
+        # the task has nothing to work with.  This is goal FORMATION, not a winnability judgement; it is
         # refused here instead of letting main() abort later with no
         # timing_summary (exit_reason "no_summary").
         if args.goal == 'find-and-tray-stack':
