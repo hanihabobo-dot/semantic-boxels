@@ -68,10 +68,10 @@ def _modes(tfp, monkeypatch, argv):
 
 
 def test_arm_R_flags_give_lw1_off_and_arm_R_file(tfp, monkeypatch):
-    # Main 1cdbad8: the blocked pick is on by default with the boxel look, so
-    # arm R's file is the pick-blocker domain; with the switch off it is the
-    # boxel look's file, as on the base of the build.  --lw1 off changes neither.
-    for pick, want in (([], look_domain.PICKBLOCK_FILE),
+    # Main 866313d: the blocked pick is off by default, so arm R's file is the
+    # boxel look's file; with the switch on it is the pick-blocker domain.
+    # --lw1 off changes neither.
+    for pick, want in (([], look_domain.GENERATED_FILE),
                        (['--pick-blockers', 'on'], look_domain.PICKBLOCK_FILE),
                        (['--pick-blockers', 'off'], look_domain.GENERATED_FILE)):
         for argv in (['--look', 'boxel', '--eye', 'arm'],
@@ -97,21 +97,22 @@ def test_a_form_gives_its_own_file(tfp, monkeypatch, form):
 
 
 @pytest.mark.parametrize('form', lw1_domain.LW1_FORMS)
-@pytest.mark.parametrize('pick', [[], ['--pick-blockers', 'on']])
-def test_a_form_with_the_blocked_pick_on_is_refused_by_the_parser(form, pick, capsys):
-    """The port onto main 1cdbad8: the LW1 texts carry no pick-blocker delta
-    and the switch is on by default with the boxel look, so a form is refused
-    unless the switch is off (an open choice, PORT_LW1.md), before any scene
-    is loaded.  Arm R (--lw1 off) parses with the switch on as before."""
+def test_a_form_with_the_blocked_pick_on_is_refused_by_the_parser(form, capsys):
+    """The LW1 texts carry no pick-blocker delta, so a form with the switch
+    on is refused before any scene is loaded.  Since main 866313d the switch
+    is off by default, so a form alone parses; arm R (--lw1 off) parses with
+    the switch on as before."""
     from pipeline_args import parse_pipeline_args
     base = ['--no-gui', '--goal', 'holding', '--look', 'boxel', '--eye', 'arm']
+    on = ['--pick-blockers', 'on']
     with pytest.raises(SystemExit) as e:
-        parse_pipeline_args(base + ['--lw1', form] + pick)
+        parse_pipeline_args(base + ['--lw1', form] + on)
     assert e.value.code == 2
     assert f'--lw1 {form} with --pick-blockers on is refused' in capsys.readouterr().err
+    assert parse_pipeline_args(base + ['--lw1', form]).pick_blockers == 'off'
     assert parse_pipeline_args(base + ['--lw1', form, '--pick-blockers', 'off']).pick_blockers == 'off'
-    assert parse_pipeline_args(base + ['--lw1', 'off'] + pick).pick_blockers == 'on'
-    assert parse_pipeline_args(base + pick).pick_blockers == 'on'
+    assert parse_pipeline_args(base + ['--lw1', 'off'] + on).pick_blockers == 'on'
+    assert parse_pipeline_args(base + on).pick_blockers == 'on'
 
 
 @pytest.mark.parametrize('form', lw1_domain.LW1_FORMS)
