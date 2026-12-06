@@ -145,13 +145,10 @@ def parse_pipeline_args(argv=None):
     parser.add_argument(
         '--allow-unwinnable',
         action='store_true',
-        help='Inspection mode: downgrade the pre-flight CLASSIFICATION '
-             'rejection (the find-and-tray-stack role split: at least one '
-             'visible and one hidden target) to a loud warning and run the '
-             'episode anyway, '
-             'e.g. to confirm in the GUI that a rejected seed is truly '
-             'unwinnable.  Scene-construction failures still abort — '
-             'there is no scene to show.  Never use in eval sweeps.',
+        help='No effect; kept so that command lines that pass it still '
+             'parse.  The pre-flight refuses only a scene it cannot build '
+             'and a find-and-tray-stack scene that places no cube behind '
+             'a block or fewer than two cubes; neither can run.',
     )
     # Flags of the planner model and the motion checks.
     parser.add_argument(

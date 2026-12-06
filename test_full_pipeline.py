@@ -614,6 +614,52 @@ def build_tray_stack_goal(targets, tray_name, rng=None):
     return ('and',) + tuple([base_clause] + pairs)
 
 
+def tray_stack_roles(scene_config, names=None):
+    """(placed in the open, placed behind a block) of the find-and-tray-stack
+    task: the scene config's targets by their roles (world_scenes.SceneConfig:
+    the first n_hidden_targets targets are placed behind blocks, the rest in
+    the open), each named spec.name or target_<i+1> as the scene builder
+    names it, in the config's order, kept when ``names`` holds it (every one
+    when ``names`` is None)."""
+    targets = list(getattr(scene_config, 'targets', None) or [])
+    role_names = [spec.name if spec.name is not None else f"target_{i + 1}"
+                  for i, spec in enumerate(targets)]
+    n_hidden = int(getattr(scene_config, 'n_hidden_targets', 0) or 0)
+    keep = set(role_names) if names is None else set(names)
+    return ([t for t in role_names[n_hidden:] if t in keep],
+            [t for t in role_names[:n_hidden] if t in keep])
+
+
+def tray_stack_pick(open_role, hidden_role, rng):
+    """The two cubes of the find-and-tray-stack tower, (base, top) (Hani,
+    6 Dec 2026): one cube the scene placed behind a block, and one other
+    cube of the scene drawn at random, so whether it stands in the open or
+    behind a block is random; which of the two is the base and which the
+    top is random too.  The goal is always the same: the base on the tray,
+    the top on the base."""
+    hidden = rng.choice(list(hidden_role))
+    other = rng.choice([t for t in list(open_role) + list(hidden_role)
+                        if t != hidden])
+    pair = [hidden, other]
+    rng.shuffle(pair)
+    return pair[0], pair[1]
+
+
+def tray_stack_preflight(scene_config):
+    """The check before a find-and-tray-stack run, after the scene was built:
+    None when the scene places at least one cube behind a block and at least
+    two cubes in all (tray_stack_pick), else why not.  What the first image
+    shows of them does not matter: a cube without a box is searched for."""
+    open_role, hidden_role = tray_stack_roles(scene_config)
+    if not hidden_role:
+        return (f"find-and-tray-stack pre-flight: the scene places no cube "
+                f"behind a block; it places {len(open_role)} in the open")
+    if len(open_role) + len(hidden_role) < 2:
+        return (f"find-and-tray-stack pre-flight: the scene places "
+                f"{len(open_role) + len(hidden_role)} cube(s); the tower needs 2")
+    return None
+
+
 def announce_run(st):
     print("=" * 60)
     print("FULL PIPELINE: PDDLStream + Replanning")
@@ -889,10 +935,13 @@ def choose_target_and_goal(st, env):
         print(f"  Stackable cubes: {st.setup.stack_target_objects}")
     elif st.opts.goal_kind == 'find-and-tray-stack':
         # audit #55 — 2-cube tower on tray (smallest goal that exercises
-        # sense → pick → stack end-to-end).  One VISIBLE cube placed on
-        # the tray, then one HIDDEN cube sensed and stacked on top of
-        # the visible one.  Both cubes drawn from all_targets — same
-        # physical size; visible/hidden is the only role distinction.
+        # sense → pick → stack end-to-end).  The goal is always the base
+        # on the tray and the top on the base; the two cubes are drawn per
+        # instance (tray_stack_pick: one placed behind a block, the other
+        # any other cube, base and top at random); same physical size.
+        # What the first image shows of them is perception's: a cube with
+        # an OBJECT boxel has a known place, one without is searched for.
+        # The tray stands in the first image (BoxelTestEnv._TRAY_XY).
         # Replaces #49's multi-cube goal.
         tray_obj = next((name for name, info in env.objects.items()
                          if info.is_tray), None)
@@ -903,34 +952,29 @@ def choose_target_and_goal(st, env):
                 "The CLI auto-enables it; if you constructed the SceneConfig "
                 "manually, set enable_tray=True."
             )
-        # audit #67 — classify by camera-ray occlusion (matches Phase 1
-        # and the holding-goal path above), not AABB containment.
-        visible_targets = [t for t in all_targets
-                           if t not in st.setup.hidden_targets_set]
-        hidden_targets = [t for t in all_targets
-                          if t in st.setup.hidden_targets_set]
-        if not visible_targets or not hidden_targets:
+        open_role, hidden_role = tray_stack_roles(
+            getattr(env, 'scene_config', None), all_targets)
+        if not hidden_role or len(open_role) + len(hidden_role) < 2:
             env.close()
             raise RuntimeError(
-                f"find-and-tray-stack needs at least 1 visible AND 1 "
-                f"hidden target.  Got {len(visible_targets)} visible / "
-                f"{len(hidden_targets)} hidden.  Adjust --seed or "
-                f"--n-hidden so both roles are populated."
+                f"find-and-tray-stack needs at least 1 cube placed behind a "
+                f"block and 2 cubes in all.  Got {len(open_role)} in the "
+                f"open / {len(hidden_role)} behind blocks."
             )
-        chosen_visible = random.choice(visible_targets)
-        chosen_hidden = random.choice(hidden_targets)
-        st.setup.stack_target_objects = [chosen_visible, chosen_hidden]
-        print(f"  2-cube tray tower: {chosen_visible} (on tray) + "
-              f"{chosen_hidden} (on {chosen_visible})")
-        # Visible cube → emit obj_at_boxel; hidden cube stays unknown
-        # until the sense action uncovers it.
+        chosen_base, chosen_top = tray_stack_pick(open_role, hidden_role, random)
+        st.setup.stack_target_objects = [chosen_base, chosen_top]
+        print(f"  2-cube tray tower: {chosen_base} (on tray) + "
+              f"{chosen_top} (on {chosen_base})")
+        # A base the first observation registered has a known place
+        # (obj_at_boxel); a cube it did not register stays unknown until
+        # an image shows it.
         for boxel in st.setup.registry.boxels.values():
-            if boxel.object_name == chosen_visible:
-                st.setup.visible_target_locations[chosen_visible] = boxel.id
+            if boxel.object_name == chosen_base:
+                st.setup.visible_target_locations[chosen_base] = boxel.id
                 break
-        st.setup.goal = ('and', ('on', chosen_visible, tray_obj),
-                       ('on', chosen_hidden, chosen_visible))
-        st.setup.target_name = chosen_hidden  # belief / sense logging
+        st.setup.goal = ('and', ('on', chosen_base, tray_obj),
+                         ('on', chosen_top, chosen_base))
+        st.setup.target_name = chosen_top  # belief / sense logging
         print(f"  Find-and-tray-stack goal: {st.setup.goal}")
         print(f"  Tray: {tray_obj}")
     else:
@@ -3509,37 +3553,17 @@ if __name__ == "__main__":
     # scene failures (see the PAPER_AUDIT.txt seed-retry-removal note).
     try:
         probe_env = BoxelTestEnv(gui=False, scene_config=scene_cfg)
-        # find-and-tray-stack needs >=1 VISIBLE and >=1 HIDDEN target to
-        # BUILD ITS GOAL (a visible cube on the tray, the hidden one on
-        # top), so a scene perceived with only one role gives the goal
-        # builder nothing to work with.  This is goal FORMATION, not a
-        # winnability judgement — the F5 winnability guardrail that used
-        # to live below is gone (2026-08-23).  Probe it here with settle
-        # + oracle perception exactly as main() does, instead of letting
-        # main() abort later with no timing_summary (exit_reason
-        # "no_summary").
+        # find-and-tray-stack draws its two cubes from the scene's roles
+        # (tray_stack_pick: one placed behind a block and one other cube),
+        # so a scene without them gives the goal builder nothing to work
+        # with.  This is goal FORMATION, not a winnability judgement; it is
+        # refused here instead of letting main() abort later with no
+        # timing_summary (exit_reason "no_summary").
         if args.goal == 'find-and-tray-stack':
-            for _ in range(50):
-                probe_env.step_simulation()
-            probe_env.update_object_positions()
-            probe_visible, _ = probe_env.oracle_detect_objects()
-            probe_targets = [
-                n for n, info in probe_env.objects.items()
-                if not info.is_occluder and not info.is_tray
-                and n not in ("plane", "table", "robot")
-            ]
-            n_vis = sum(1 for t in probe_targets if t in probe_visible)
-            n_hid = len(probe_targets) - n_vis
-            if n_vis < 1 or n_hid < 1:
-                msg = (f"find-and-tray-stack pre-flight: {n_vis} "
-                       f"visible / {n_hid} hidden (need >=1 of each)")
-                if getattr(args, 'allow_unwinnable', False):
-                    print(f"[pre-flight] WARNING (--allow-unwinnable): "
-                          f"{msg} — running anyway for inspection",
-                          file=sys.stderr)
-                else:
-                    probe_env.close()
-                    raise RuntimeError(msg)
+            msg = tray_stack_preflight(scene_cfg)
+            if msg is not None:
+                probe_env.close()
+                raise RuntimeError(msg)
         # F5 SENSABLE-GUARANTEE GUARDRAIL REMOVED 2026-08-23 (user
         # directive: "everything is winnable").  It used to reject any
         # scene whose oracle-hidden target sat outside every

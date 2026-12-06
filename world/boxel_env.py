@@ -820,7 +820,10 @@ class BoxelTestEnv(WorldPlacement):
     # enable_tray is opted in (random-placement scenes auto-reserve
     # via _create_targets).
     # Correction: the tray stands at _TRAY_XY below today, not at (0.10, 0.40).
-    _TRAY_XY = (-0.130, 0.380)
+    # It stands wholly in the arm camera's first image (Hani, 6 Dec 2026),
+    # so the first observation registers it like every body it shows, and
+    # within the arm's reach (0.60 m from _ROBOT_BASE_XY).
+    _TRAY_XY = (0.200, 0.060)
     _TRAY_SCALE = 0.4
     _TRAY_NAME = "tray"
 
