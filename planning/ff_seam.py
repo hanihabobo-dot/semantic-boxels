@@ -742,8 +742,9 @@ def _pick_support(k, printed, action, rules, state, derived, made_true, lifted_o
 TASK_SEARCH_VALUES = ('off', 'ff', 'ff-30s', 'fd-unit', 'ff+fd')
 
 # FF v2.3 as LW1 runs it, our build (design header; deviation B2): read only,
-# the binary path C's arms run too.
-FF_BINARY = '/root/lw1-work/ff/FF-v2.3/ff'
+# the binary path C's arms run too.  SB_FF_BINARY names another copy of the
+# same build (the cluster's); the hash check below holds for it too.
+FF_BINARY = os.environ.get('SB_FF_BINARY') or '/root/lw1-work/ff/FF-v2.3/ff'
 
 # That build's SHA-256 (brief section 2).  The seam does not call a binary at
 # the build's path whose hash differs (review A, R4); a stand-in program that
