@@ -134,8 +134,9 @@ def create_parser():
     # ---- ours (the glue); none of them is a TAMPURA setting ----
     parser.add_argument("--sb-seed", type=int,
                         help="the seed of `run boxels -Seed N`'s scene")
-    parser.add_argument("--sb-occluders", type=int, default=2,
-                        help="`run boxels -Occluders`")
+    parser.add_argument("--sb-occluders", default="1-4",
+                        help="`run boxels -Occluders`: a count N or a range LO-HI, drawn "
+                             "per seed as our driver draws it (world_scenes.occluder_count)")
     parser.add_argument("--sb-target",
                         help="the goal object (SB's draw for this seed); default: "
                              "the scene's only hidden target")

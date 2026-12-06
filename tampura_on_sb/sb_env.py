@@ -268,7 +268,7 @@ class SbFindDiceEnv(FindDiceEnv):
         cfg = self.config
         if self.sb_scene is None:
             self.sb_scene = sb_scene.load_sb_scene(
-                seed=int(cfg['sb_seed']), n_occluders=int(cfg.get('sb_occluders', 2)),
+                seed=int(cfg['sb_seed']), n_occluders=str(cfg.get('sb_occluders', '1-4')),
                 target=cfg.get('sb_target'),
                 hide_from=self.sb_setup['sb_hide_from'])
         sc = self.sb_scene
@@ -374,6 +374,9 @@ class SbFindDiceEnv(FindDiceEnv):
         grid = b.visibility_grid
         self.sb_info = {
             'camera': camera_mode,
+            # the blocks this seed has, and --sb-occluders as asked (a count or a range)
+            'n_occluders': int(scene.n_occluders),
+            'n_occluders_range': str(self.config.get('sb_occluders', '1-4')),
             'target': scene.target, 'target_source': scene.target_source,
             'target_body': int(self.target_body),
             'hidden_by_oracle': list(scene.hidden),

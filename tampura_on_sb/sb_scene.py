@@ -118,7 +118,7 @@ def footprint_near_edge_x(obj: SbObject) -> float:
     return shifted(obj.position)[0] - reach_x
 
 
-def load_sb_scene(seed: int, n_occluders: int = 2,
+def load_sb_scene(seed: int, n_occluders=2,
                   target: Optional[str] = None,
                   hide_from: str = 'fixed') -> SbScene:
     """The scene `run boxels -Seed seed -Occluders n_occluders` builds, as it
@@ -132,7 +132,10 @@ def load_sb_scene(seed: int, n_occluders: int = 2,
     from sensing import arm_eye
     from world import boxel_env
     from world import hide_from as hide_rule
-    from world.world_scenes import random_pairs_scene
+    from world.world_scenes import occluder_count, random_pairs_scene
+    # n_occluders is a count or a range "LO-HI" (--n-occluders): the count
+    # our driver draws for this seed, so both arms see the same blocks.
+    n_occluders = occluder_count(n_occluders, seed)
     # Our scene code may draw from the global RNGs; TAMPURA's stream must not
     # depend on it, so both states are restored afterwards.
     rng_state = (random.getstate(), np.random.get_state())

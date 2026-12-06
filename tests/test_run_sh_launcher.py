@@ -132,7 +132,7 @@ def test_boxels_names_the_papers_setup_and_tampura_only_what_is_asked():
     """run boxels with no --look or --eye names the paper's setup, and --eye arm
     adds nothing; run tampura names a look or a camera only when asked."""
     bare, _ = dry('boxels', '--seed', '3', '--headless')
-    assert bare[0].endswith("--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm'")
+    assert bare[0].endswith("--n-occluders 1-4 --look boxel --eye arm --interior-regions on --hide-from arm'")
     arm, _ = dry('boxels', '--seed', '3', '--headless', '--eye', 'arm')
     assert arm[0] == bare[0]
     plain, _ = dry('tampura', '--seed', '5')
@@ -143,7 +143,7 @@ def test_boxels_names_the_papers_setup_and_tampura_only_what_is_asked():
 
 def test_unknown_flags_and_args_reach_the_pipeline():
     lines, _ = dry('boxels', '--n-extra-distractors', '1', '--args', '--foo bar')
-    assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm --n-extra-distractors 1 --foo bar'")
+    assert lines[0].endswith("--n-occluders 1-4 --look boxel --eye arm --interior-regions on --hide-from arm --n-extra-distractors 1 --foo bar'")
 
 
 def test_the_page_beside_the_window_is_run_ps1s_and_its_flag_goes_through():
@@ -153,9 +153,9 @@ def test_the_page_beside_the_window_is_run_ps1s_and_its_flag_goes_through():
     The pipeline's own flag goes through as any flag run.sh does not know."""
     lines, _ = dry('boxels', '--seed', '3')
     assert '--gui-page' not in lines[0] and 'SB_GUI_PAGE_TOKEN' not in lines[0]
-    assert lines[0].endswith("--scene random-pairs --seed 3 --goal holding --n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm'")
+    assert lines[0].endswith("--scene random-pairs --seed 3 --goal holding --n-occluders 1-4 --look boxel --eye arm --interior-regions on --hide-from arm'")
     lines, _ = dry('boxels', '--seed', '3', '--gui-page', 'on')
-    assert lines[0].endswith("--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm --gui-page on'")
+    assert lines[0].endswith("--n-occluders 1-4 --look boxel --eye arm --interior-regions on --hide-from arm --gui-page on'")
     head = RUN_SH.read_text().split('\n\n')[0]
     assert "One thing is run.ps1's alone" in head and '--gui-page on' in head
     # the page is run.ps1's for tampura as for boxels, and the header says so
@@ -202,7 +202,7 @@ def test_audio_switches():
     (('boxels', '--eye', 'fixed'), "--eye takes arm, not 'fixed'"),
     (('tampura', '--draw', 'boxles'), "not 'boxles'"),
     (('tampura', '--gen', '--seed', '5'), 'no generated scene for seed 5'),
-    (('boxels', '--size', 'big'), '--size and --occluders take a whole number'),
+    (('boxels', '--size', 'big'), '--size takes a whole number, --occluders a whole number or a range LO-HI'),
 ])
 def test_wrong_input_exits_2_without_a_command(words, said):
     proc = run(*words, '--dry-run')

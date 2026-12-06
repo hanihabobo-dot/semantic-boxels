@@ -354,7 +354,7 @@ def test_a_held_page_run_is_asked_for_the_size_of_the_screen_measured(out, name)
     assert WINDOW.findall(cmd) == [SIZES[name]], cmd
     own = _own(cmd)
     assert own.startswith(f'export SB_GUI_WINDOW={SIZES[name]}; export SB_GUI_PAGE_TOKEN='), own
-    assert own.endswith('--n-occluders 2 --gui-page on --look boxel --eye arm --interior-regions on --hide-from arm')
+    assert own.endswith('--n-occluders 1-4 --gui-page on --look boxel --eye arm --interior-regions on --hide-from arm')
     assert 'exit=0' in out[name] and not _said(out[name])
 
 
@@ -374,7 +374,7 @@ def test_the_size_is_all_the_split_adds_to_the_command(out):
     assert len(both) == 2 and [WINDOW.findall(c) for c in both] == [['1268x975'], ['1268x975']]
     (flags,) = _commands(out['flags'])
     assert WINDOW.findall(flags) == ['1268x975']
-    assert _own(flags).endswith('--n-occluders 2 --gui-page on --look boxel --eye arm --interior-regions on --hide-from arm --n-extra-distractors 1')
+    assert _own(flags).endswith('--n-occluders 1-4 --gui-page on --look boxel --eye arm --interior-regions on --hide-from arm --n-extra-distractors 1')
 
 
 @needs_pwsh

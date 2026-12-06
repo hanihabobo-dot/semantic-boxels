@@ -409,3 +409,52 @@ def random_pairs_scene(n_occluders: int = 3,
     # raise — the pre-flight fails loud (seed retry removed 2026-08-23).
     cfg.constrain_to_reach = True
     return cfg
+
+
+# ---------------------------------------------------------------------------
+# The block count of random-pairs (Hani 2026-12-06: random in a range)
+# ---------------------------------------------------------------------------
+# The count of blocks (occluders) a random-pairs instance has is drawn per
+# instance from a range, both ends included.  ``--n-occluders`` takes a count
+# ("2", every instance the same, as before) or a range ("1-4").  The draw has
+# its own random stream, apart from the scene's (``RandomState(seed)`` in
+# random_pairs_scene and scalability_scene, ``seed + 1000`` for the targets),
+# so an instance that draws n builds exactly the scene ``--n-occluders n``
+# builds for it.
+
+# The range a random-pairs instance draws from when no count is given.
+OCCLUDER_RANGE_DEFAULT = "1-4"
+
+# Offset of the draw's stream from the instance number.
+_OCCLUDER_COUNT_STREAM = 7919
+
+
+def parse_occluder_range(text) -> tuple:
+    """``(lo, hi)`` of ``--n-occluders``: "N" gives ``(N, N)``, "LO-HI"
+    ``(LO, HI)``.  Raises ValueError on anything else or on LO > HI."""
+    s = str(text).strip()
+    parts = s.split('-')
+    try:
+        if len(parts) == 1:
+            lo = hi = int(parts[0])
+        elif len(parts) == 2:
+            lo, hi = int(parts[0]), int(parts[1])
+        else:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"--n-occluders is a count N or a range LO-HI, not {text!r}")
+    if lo < 0 or lo > hi:
+        raise ValueError(f"--n-occluders range {text!r}: need 0 <= LO <= HI")
+    return lo, hi
+
+
+def occluder_count(text, seed: int) -> int:
+    """The block count instance ``seed`` has under ``--n-occluders text``:
+    the count itself, or a uniform draw from the range, both ends included,
+    from the draw's own stream.  The same seed and range always give the
+    same count."""
+    lo, hi = parse_occluder_range(text)
+    if lo == hi:
+        return lo
+    rng = np.random.RandomState((int(seed) + _OCCLUDER_COUNT_STREAM) % (2 ** 32))
+    return int(rng.randint(lo, hi + 1))

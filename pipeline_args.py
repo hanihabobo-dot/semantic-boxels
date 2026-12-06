@@ -99,9 +99,12 @@ def parse_pipeline_args(argv=None):
                              'random-pairs (audit #68 — fixed --n-occluders, '
                              'hidden count drawn uniformly from [1, --n-occluders] '
                              'per seed).')
-    parser.add_argument('--n-occluders', type=int, default=3,
-                        help='Number of occluders (scalability + random-pairs '
-                             'scenes). Default 3.')
+    parser.add_argument('--n-occluders', type=str, default=None,
+                        help='Number of occluders: a count N, or for '
+                             'random-pairs a range LO-HI drawn per instance, '
+                             'both ends included (world_scenes.occluder_count). '
+                             'Default: random-pairs 1-4 (Hani 2026-12-06), '
+                             'scalability 3.')
     parser.add_argument('--n-targets', type=int, default=4,
                         help='Number of targets (scalability scene only)')
     parser.add_argument('--n-hidden', type=int, default=0,
@@ -530,13 +533,47 @@ def parse_pipeline_args(argv=None):
     args = parser.parse_args(argv)
 
     _promote_default_scene_for_counts(args)
+    _resolve_occluder_range(args, parser)
     _check_n_hidden(args, parser)
     _apply_random_pairs_rules(args, parser, argv)
+    _draw_occluder_count(args)
     _default_scene_for_stack_goal(args)
     _check_pick_blockers(args, parser)
     _check_grasp_fixes(args, parser)
 
     return args
+
+
+def _resolve_occluder_range(args, parser):
+    # --n-occluders is a count or a range (world_scenes.occluder_count).
+    # args.n_occluders_range keeps the text as asked (the default written
+    # out); args.n_occluders is the range's low end until
+    # _draw_occluder_count sets the instance's count, so the >= 1 checks
+    # below test every count the range can draw.  Only random-pairs draws
+    # from a range; scalability refuses one (it takes a count, default 3 as
+    # before); the scenes that build no random blocks (default, mixed,
+    # stack) never read the count, so a launcher's range passes there.
+    from world.world_scenes import OCCLUDER_RANGE_DEFAULT, parse_occluder_range
+    text = args.n_occluders
+    if text is None:
+        text = OCCLUDER_RANGE_DEFAULT if args.scene == 'random-pairs' else '3'
+    try:
+        lo, hi = parse_occluder_range(text)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if lo != hi and args.scene == 'scalability':
+        parser.error(f"--n-occluders {text}: a range is for --scene random-pairs "
+                     f"only, not --scene scalability; give a count.")
+    args.n_occluders_range = str(text).strip()
+    args.n_occluders = lo
+
+
+def _draw_occluder_count(args):
+    # The instance's block count, after _apply_random_pairs_rules has fixed
+    # the seed: drawn from the range on its own stream, or the count itself.
+    from world.world_scenes import occluder_count
+    if args.scene == 'random-pairs':
+        args.n_occluders = occluder_count(args.n_occluders_range, args.seed)
 
 
 def _promote_default_scene_for_counts(args):
@@ -609,7 +646,7 @@ def _apply_random_pairs_rules(args, parser, argv):
         if args.n_occluders < 1:
             parser.error(
                 f"--scene random-pairs requires --n-occluders >= 1 "
-                f"(got {args.n_occluders})."
+                f"(got {args.n_occluders_range})."
             )
         if '--seed' not in _argv_for_check:
             args.seed = random.randint(0, 2**31 - 1)
