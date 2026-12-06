@@ -3,8 +3,15 @@ one other cube, base and top at random, and the pre-flight that needs them."""
 import random
 from types import SimpleNamespace
 
+import numpy as np
+import pybullet as p
+import pytest
+
 import test_full_pipeline as tfp
+from sensing import arm_eye
+from world import hide_from
 from world.boxel_env import BoxelTestEnv
+from world.world_scenes import random_pairs_scene
 
 
 def _cfg(names, n_hidden):
@@ -46,3 +53,33 @@ def test_the_tray_stands_within_reach():
     bx, by = BoxelTestEnv._ROBOT_BASE_XY
     tx, ty = BoxelTestEnv._TRAY_XY
     assert ((tx - bx) ** 2 + (ty - by) ** 2) ** 0.5 < BoxelTestEnv._PANDA_REACH_RADIUS
+
+
+def _tray_env(seed):
+    cfg = random_pairs_scene(n_occluders=2, extra_distractors=1, seed=seed)
+    cfg.enable_tray = True
+    cfg.hide_from = 'arm'
+    return cfg, BoxelTestEnv(gui=False, scene_config=cfg)
+
+
+@pytest.mark.parametrize('seed', range(12))
+def test_the_tray_is_in_the_first_image_and_no_body_stands_on_it(seed):
+    # the start camera by forward kinematics at the scene's start joints
+    # (the arm family's, --eye arm's default), not one run's camera
+    cfg, env = _tray_env(seed)
+    try:
+        pose = hide_from.arm_start_pose(env.plan_robot_id, env.plan_client_id,
+                                        hide_from.start_joints(cfg))
+        tlo, thi = (np.asarray(v) for v in p.getAABB(env.objects['tray'].object_id,
+                                                     physicsClientId=env.client_id))
+        assert arm_eye.box_in_frame(pose, tlo, thi)
+        for name, info in env.objects.items():
+            if name in ('plane', 'table', 'robot', 'tray'):
+                continue
+            lo, hi = (np.asarray(v) for v in p.getAABB(info.object_id,
+                                                       physicsClientId=env.client_id))
+            apart = (hi[0] <= tlo[0] or lo[0] >= thi[0]
+                     or hi[1] <= tlo[1] or lo[1] >= thi[1])
+            assert apart, f"{name} stands on the tray's footprint (seed {seed})"
+    finally:
+        env.close()

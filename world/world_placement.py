@@ -14,6 +14,11 @@ from typing import List, Tuple, Optional
 from world.world_scenes import ObjectSpec
 from world import hide_from
 
+# A body's distance from the tray's footprint, beyond the tray's half side:
+# the largest half width of a scene's cubes and blocks (about 0.035 m) and
+# a buffer (WorldPlacement._clear_of_tray).
+TRAY_CLEARANCE = 0.05
+
 
 class WorldPlacement:
     """Mixin of ``BoxelTestEnv``: the placement methods, no state of its own.
@@ -26,6 +31,20 @@ class WorldPlacement:
     ``objects`` and ``table_surface_height``.  The class has no
     ``__init__``.
     """
+
+    def _clear_of_tray(self, x: float, y: float) -> bool:
+        """True when a body centred at (x, y) stands clear of the tray's
+        footprint: outside the tray's square (BoxelTestEnv._TRAY_HALF_SIDE
+        from its centre) grown by TRAY_CLEARANCE, a cube's or block's half
+        width and a buffer.  The tray is reserved as the box it is; the
+        point spacing of the reserved places is shorter than its half
+        diagonal, so a body could stand on its wall or in it.  True when
+        the scene has no tray."""
+        txy = getattr(self, '_tray_xy', None)
+        if txy is None:
+            return True
+        reach = float(self._TRAY_HALF_SIDE) + TRAY_CLEARANCE
+        return abs(x - txy[0]) >= reach or abs(y - txy[1]) >= reach
 
     def _random_xy_positions(self, n: int, rng: np.random.RandomState,
                              margin: float = 0.15,
@@ -92,6 +111,8 @@ class WorldPlacement:
                 continue
             if any(np.hypot(x - px, y - py) < margin
                    for px, py in reserved):
+                continue
+            if not self._clear_of_tray(x, y):
                 continue
             if all(np.hypot(x - px, y - py) >= margin
                    for px, py in positions):
@@ -333,6 +354,8 @@ class WorldPlacement:
                 # and already-accepted hidden targets.
                 if any(np.hypot(tx - rx, ty - ry) < hidden_margin
                        for rx, ry in non_occluder_reserved):
+                    continue
+                if not self._clear_of_tray(tx, ty):
                     continue
                 if any(np.hypot(tx - px, ty - py) < hidden_margin
                        for px, py in positions):

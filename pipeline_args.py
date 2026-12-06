@@ -647,19 +647,16 @@ def _apply_random_pairs_rules(args, parser, argv):
         else:
             args.seed_auto = False
 
-        # find-and-tray-stack needs at least 1 VISIBLE target (to place
-        # on the tray first) AND at least 1 HIDDEN target (to sense and
-        # stack on top).  random-pairs hides every non-distractor target
-        # by construction, so a default --n-extra-distractors=0 yields
-        # 0 visible / N hidden and the goal-check in test_full_pipeline
-        # main() bombs out AFTER the GUI window already opened.  Auto-
-        # bump to 1 here so the pre-flight sees a goal-compatible scene
-        # and the user only ever sees one GUI window pop up.
+        # The find-and-tray-stack scene places one cube in the open beside
+        # the hidden ones (its scene as it always was); random-pairs hides
+        # every non-distractor target, so the default
+        # --n-extra-distractors=0 is bumped to 1.  The goal draws its two
+        # cubes from all of them (test_full_pipeline.tray_stack_pick).
         if args.goal == 'find-and-tray-stack' and args.n_extra_distractors < 1:
             print(f"[random-pairs+find-and-tray-stack] auto-bumping "
                   f"--n-extra-distractors from {args.n_extra_distractors} "
-                  f"to 1: the goal needs at least one visible target on "
-                  f"top of the K hidden ones.", file=sys.stderr)
+                  f"to 1: the tray task's scene places one cube in the "
+                  f"open beside the hidden ones.", file=sys.stderr)
             args.n_extra_distractors = 1
 
 

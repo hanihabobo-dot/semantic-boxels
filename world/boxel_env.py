@@ -814,17 +814,18 @@ class BoxelTestEnv(WorldPlacement):
     # Uses the built-in pybullet_data tray/traybox.urdf (textured mesh
     # visual, box-primitive collision, mass=0).  At globalScaling=0.4
     # the footprint is ~0.24 x 0.24 m with angled walls ~0.03 m high.
-    # Position (0.10, 0.40) sits in the back-left corner of the table,
-    # closest to the Panda base; for default_scene the (0.10, 0.40)
-    # yellow target slot conflicts with this and needs to be moved when
-    # enable_tray is opted in (random-placement scenes auto-reserve
-    # via _create_targets).
-    # Correction: the tray stands at _TRAY_XY below today, not at (0.10, 0.40).
+    # Random-placement scenes keep every body clear of its footprint
+    # (world_placement._clear_of_tray); a scene with fixed places, such as
+    # default_scene, gets no such check (with the tray on, the
+    # find-and-tray-stack pre-flight refuses default_scene: it places no
+    # cube behind a block).
     # It stands wholly in the arm camera's first image (Hani, 6 Dec 2026),
     # so the first observation registers it like every body it shows, and
     # within the arm's reach (0.60 m from _ROBOT_BASE_XY).
     _TRAY_XY = (0.200, 0.060)
     _TRAY_SCALE = 0.4
+    # Half the side of traybox.urdf's footprint at _TRAY_SCALE (0.242 m).
+    _TRAY_HALF_SIDE = 0.121
     _TRAY_NAME = "tray"
 
     def _create_tray(self):
