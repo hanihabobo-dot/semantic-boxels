@@ -234,7 +234,8 @@ def test_new_tabletop_entries_are_run_boxels_headless_of_today():
         e = rec.entry(name)
         mine = [x for pair in zip(flags, values) for x in pair]
         assert e['argv'] == ([rec.HEADLESS_WORD] + mine + ['--look', 'boxel', '--eye', 'arm', '--interior-regions',
-                             'on', '--hide-from', 'arm', '--log-level', 'normal', '--no-telemetry'])
+                             'on', '--hide-from', 'arm', '--log-level', 'normal', '--no-telemetry',
+                             '--pick-blockers', 'on'])
         assert (e['config'], e['kind'], e['tabletop_of'], e['new']) == ('R', 'boxels', name[:-5], True)
         assert '--interior-regions off' not in ' '.join(e['argv'])
         twin = rec.entry(name + rec.TWIN_SUFFIX)['argv']
@@ -265,7 +266,8 @@ def test_the_seven_made_again_have_a_p_after_the_letters():
     new name is the old one with a P after its letters.  A find_dice name
     has r<seed>'s argv word for word; a tabletop name is run boxels
     -Headless of today for the old one's scene, seed, goal and occluder
-    count, without the words the old tape was recorded with.  Catches a new
+    count, without the words the old tape was recorded with and with the
+    blocked pick on, as the new tape was recorded.  Catches a new
     name that starts another scene than its old one."""
     assert rec.ARM_R_EPISODES == ('rP140', 'rP141', 'rP204', 'rP293', 'rpP0_look', 'rpP1o3_look', 'stackP0_look')
     assert rec.ARM_R_EPISODES_25NOV == ('r140', 'r141', 'r204', 'r293', 'rp0_look', 'rp1o3_look', 'stack0_look')
@@ -284,7 +286,7 @@ def test_the_seven_made_again_have_a_p_after_the_letters():
             assert value(e['argv'], flag) == value(o['argv'], flag), (new, flag)
         if value(o['argv'], '--scene') == 'random-pairs':    # the stack scene is built without the count
             assert value(e['argv'], '--n-occluders') == value(o['argv'], '--n-occluders'), new
-        assert value(e['argv'], '--interior-regions') == 'on' and '--pick-blockers' not in e['argv'], new
+        assert value(e['argv'], '--interior-regions') == 'on' and value(e['argv'], '--pick-blockers') == 'on', new
         assert not [w for w in e['argv'] if w.startswith('--eye-start-joints')], new
     assert value(rec.entry('rpP1o3_look')['argv'], '--n-occluders') == '3'
 

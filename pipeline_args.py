@@ -343,16 +343,16 @@ def parse_pipeline_args(argv=None):
     # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md: before every plan the
     # planner tests the hand's way down to each pick in the plan twin, and a
     # body in that way blocks the pick until a plan moves it
-    # (planning/pick_blockers.py, planning/pick_domain.py).  On by default
-    # with --look boxel (Hani, 30 Nov 2026), off with every other look:
-    # _check_pick_blockers sets it.
+    # (planning/pick_blockers.py, planning/pick_domain.py).  Off by default
+    # (Hani, 6 Dec 2026); on only with --look boxel: _check_pick_blockers
+    # sets and checks it.
     parser.add_argument(
         '--pick-blockers', choices=['off', 'on'], default=None,
         help="Part A of the blocked-pick plan: on tests, before every plan, "
              "whether the hand's way down to a pick meets another body, and "
              "such a body blocks that pick until a plan moves it (the domain "
              "pddl/domain_pddlstream_look_pickblock.pddl; needs --look boxel); "
-             "off: as before.  Default: on with --look boxel, else off.")
+             "off: as before.  Default: off.")
     # BF#65 option 1 (2026-11-12; the audit's D6, model tweak M2): a hiding
     # region under an object whose class declares a cavity that holds the
     # target class (interior_regions.py), unknown until the object is moved
@@ -677,10 +677,10 @@ def _default_scene_for_stack_goal(args):
 def _check_pick_blockers(args, parser):
     # Part A of PLAN_BLOCKED_PICK.md: the pick-blocker domain is the boxel
     # look's domain plus its delta (look_domain.PICKBLOCK_FILE), so the
-    # switch needs that look.  Unset, it is on with that look and off
-    # with every other.
+    # switch needs that look.  Unset, it is off (Hani, 6 Dec 2026: "blocked
+    # pick off on main"; tracks/fdblock/run2/RESULT.md).
     if args.pick_blockers is None:
-        args.pick_blockers = 'on' if args.look in ('on', 'boxel') else 'off'
+        args.pick_blockers = 'off'
     if args.pick_blockers == 'on' and args.look not in ('on', 'boxel'):
         parser.error(f"--pick-blockers on needs --look boxel (got --look "
                      f"{args.look}): the pick-blocker domain is built on the "

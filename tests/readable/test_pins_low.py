@@ -244,10 +244,10 @@ def test_driver_config_runs_the_switch_rules_right_after_parse_args(tmp_path, mo
     """Pin 22 records what the bridge driver computes: driver_config runs its main() through
     parse_args() and the statements right after it that run a switch rule of pipeline_args
     (pipeline_args._check_<name>(a, ap)).  A driver whose --pick-blockers is unset by default
-    and resolved by that rule gets 'on' with the boxel look and 'off' with another look.  A rule
-    call anywhere else (after another statement, or with other arguments) is refused, since it
-    would not run here.  Catches a slice that stops at parse_args() and records None where the
-    driver sets 'on'."""
+    and resolved by that rule gets 'off' (its default with every look since 6 Dec 2026), and the
+    value given when one is given.  A rule call anywhere else (after another statement, or with
+    other arguments) is refused, since it would not run here.  Catches a slice that stops at
+    parse_args() and records None where the driver sets 'off'."""
     rule = '    pipeline_args._check_pick_blockers(a, ap)\n'
     (tmp_path / 'tampura_bridge').mkdir()
     (tmp_path / 'tampura_bridge' / 'policy.py').write_text(_FAKE_POLICY, encoding='utf-8')
@@ -260,9 +260,9 @@ def test_driver_config_runs_the_switch_rules_right_after_parse_args(tmp_path, mo
         cfg, policy_argv, after = po.driver_config(argv)
         assert policy_argv == ['--look', cfg.switches['look']] and after == []
         return cfg.switches
-    assert switches('', rule, []) == {'look': 'boxel', 'pick_blockers': 'on'}
+    assert switches('', rule, []) == {'look': 'boxel', 'pick_blockers': 'off'}
     assert switches('', rule, ['--look', 'fixed']) == {'look': 'fixed', 'pick_blockers': 'off'}
-    assert switches('', rule, ['--pick-blockers', 'off']) == {'look': 'boxel', 'pick_blockers': 'off'}
+    assert switches('', rule, ['--pick-blockers', 'on']) == {'look': 'boxel', 'pick_blockers': 'on'}
     assert switches('', '', [])['pick_blockers'] is None       # no rule: what parse_args() gives
     with pytest.raises(LookupError, match='a rule elsewhere'):
         switches('    x = 1\n', rule, [])

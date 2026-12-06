@@ -278,8 +278,10 @@ of `r<seed>`.
 `rpP0_look`, `rpP1o3_look`, `stackP0_look`: the tabletop as `run boxels
 -Headless` starts it today (random-pairs seed 0 with the launcher's 2
 occluders, seed 1 with 3 occluders, the stack scene seed 0; `--look boxel
---eye arm --interior-regions on --hide-from arm`). Any entry with `_m7off`
-is its `--m7 off` twin.
+--eye arm --interior-regions on --hide-from arm`), then `--pick-blockers on`
+after the recorder's own words (`TABLETOP_NEW_AS_RECORDED`: these tapes ran
+with the blocked pick on, the default until 6 Dec 2026). Any entry with
+`_m7off` is its `--m7 off` twin.
 
 The seven tapes of 25 Nov 2026 (`ARM_R_EPISODES_25NOV`: `r140`, `r141`,
 `r204`, `r293`, `rp0_look`, `rp1o3_look`, `stack0_look`) are kept and

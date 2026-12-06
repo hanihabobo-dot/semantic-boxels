@@ -146,7 +146,7 @@ TABLETOP = {
 # name the value they were recorded with, after the recorder's other
 # additions, so the pipeline parses the same values as at the recording and
 # the tapes stay valid.  Two later defaults the same way: the blocked pick
-# (on with the boxel look since 30 Nov; the tapes ran without it) and our
+# (the tapes ran without it; on with the boxel look from 30 Nov to 6 Dec) and our
 # table's start (30 degrees below the horizon since 1 Dec; the tapes started
 # at TAMPURA's home, sensing/arm_eye.py TAMPURA_HOME_JOINTS, in the text
 # start_tilt.joints_text gives).
@@ -154,8 +154,9 @@ TAMPURA_HOME_TEXT = ('-0.0806406098426434,-1.6722951504174777,0.0706907684269539
                      '0.08184716251979611,1.7516337599063168,0.7849295270972781')
 TABLETOP_AS_RECORDED = ['--interior-regions', 'off', '--pick-blockers', 'off',
                         '--eye-start-joints=' + TAMPURA_HOME_TEXT]    # one word: the text starts with -
-# The NEW tabletop recordings, made under today's defaults (Hani, 30 Nov:
-# "make a new recording").  A base is a kind with the seed, stackP<seed> or
+# The NEW tabletop recordings, made under the defaults of 4 Dec 2026 (Hani,
+# 30 Nov: "make a new recording"); the names are frozen at those defaults,
+# so a recording under them runs with TABLETOP_NEW_AS_RECORDED too.  A base is a kind with the seed, stackP<seed> or
 # rpP<seed>; its entry is the base with _look.  The argv is what `run boxels
 # -Headless` builds for the seed (run.ps1: the scene's flags, then -Look boxel
 # and -Eye arm, then the paper's setup it always adds), then the recorder's
@@ -169,6 +170,11 @@ TABLETOP_NEW = {
     'rpP': ['--scene', 'random-pairs', '--goal', 'holding', '--n-occluders', '2'],
 }
 RUN_BOXELS_SETUP = ['--interior-regions', 'on', '--hide-from', 'arm']    # run.ps1 adds it to every run boxels
+# The new tabletop tapes ran with the blocked pick on, the default from 30 Nov
+# to 6 Dec 2026.  The entries name it after the recorder's own additions, as
+# the old ones name theirs (TABLETOP_AS_RECORDED), so the driver parses the
+# values they were recorded with since the default is off.
+TABLETOP_NEW_AS_RECORDED = ['--pick-blockers', 'on']
 _NEW_TABLETOP = re.compile(r'(?P<kind>stackP|rpP)(?P<seed>0|[1-9][0-9]*)(?:o(?P<occ>[1-9][0-9]*))?$')
 # The episodes of pin 47: arm R, the look with the robot camera, on generated
 # scenes and on the tabletop.  These are the seven runs made again on Hani's
@@ -416,7 +422,7 @@ def entry(name):
                                  f'its name is {new["kind"]}{new["seed"]}{LOOK_SUFFIX}')
             scene[-1] = new['occ']
         argv = ([HEADLESS_WORD] + scene[:2] + ['--seed', new['seed']] + scene[2:] + LOOK_ARGV
-                + RUN_BOXELS_SETUP + [DEPARTURE_FLAG, 'normal', '--no-telemetry'])
+                + RUN_BOXELS_SETUP + [DEPARTURE_FLAG, 'normal', '--no-telemetry'] + TABLETOP_NEW_AS_RECORDED)
         # The launcher's words for this base (run.ps1: -Scene, -Goal and
         # -Occluders are named only where they differ from its own).
         words = {'stackP': ' -Scene stack -Goal stack -Occluders 0',
@@ -509,7 +515,8 @@ def entry_notes(name):
         lines = [f'episode {name}: configuration R on the tabletop, {spec["kind"]}, argv {spec["argv"]}',
                  f'a new tabletop recording under today\'s defaults: {spec["tabletop_of"]} as {spec["launcher"]} '
                  f'builds it ({" ".join(LOOK_ARGV + RUN_BOXELS_SETUP)} are run.ps1\'s, {HEADLESS_WORD} is '
-                 f'-Headless\'s); the recorder adds {DEPARTURE_FLAG} normal --no-telemetry']
+                 f'-Headless\'s); the recorder adds {DEPARTURE_FLAG} normal --no-telemetry, then '
+                 f'{" ".join(TABLETOP_NEW_AS_RECORDED)}, the value the tape was recorded with']
     elif 'tabletop_of' in spec:
         argv = spec['argv']
         i = argv.index(DEPARTURE_FLAG)

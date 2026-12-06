@@ -192,9 +192,8 @@ def main():
     ap.add_argument('--eye', choices=('arm',), default='arm')
     # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md, by the rule of our own
     # table (pipeline_args._check_pick_blockers, applied right after
-    # parse_args): unset, on with --look on|boxel and off with every other
-    # look; on without the boxel look is refused (Hani, 30 Nov 2026 for our
-    # table, 4 Dec 2026 for find_dice); passed through and recorded always.
+    # parse_args): unset, off (Hani, 6 Dec 2026); on without the boxel look
+    # is refused; passed through and recorded always.
     ap.add_argument('--pick-blockers', choices=('off', 'on'), default=None)
     # The pick fixes A to D of the box audit (pipeline_args, pose_belief.
     # PICK_FIXES), by the rule of our own table (pipeline_args.

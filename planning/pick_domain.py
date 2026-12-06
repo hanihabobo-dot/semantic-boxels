@@ -1,8 +1,8 @@
 """
 pick_domain.py: the pick-blocker delta of the boxel look's domain (Part A of
-tracks/shadows/PLAN_BLOCKED_PICK.md, the switch --pick-blockers: on by
-default with --look boxel on our own table since 30 Nov 2026, off on the
-find_dice bridge).
+tracks/shadows/PLAN_BLOCKED_PICK.md, the switch --pick-blockers: off by
+default on our own table and on the find_dice bridge, on only when asked
+and only with --look boxel).
 
 With --pick-blockers off nothing here is read: a run loads the domain it
 loaded before.  With it on (only with --look boxel) the planner reads
