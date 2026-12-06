@@ -131,6 +131,28 @@ def search_options_from(effort_weight: str, initial_complexity: int) -> Dict[str
     return opts
 
 
+def _bind_task_search(value, run_dir=None):
+    """Plan B (tracks/lw1boxels/planB, the build brief's step 2): with
+    --task-search on, the two names of PDDLStream's optimistic search that go
+    to Fast Downward, the translation (plan_streams.py:318) and the search
+    (:324), are bound to planning/ff_seam.py's stand-ins, once per process; a
+    later plan() for the same value goes on, another value or a foreign object
+    stops the run with a cause.  'off' binds nothing and imports nothing.
+    These lines touch pddlstream, so they are here (static gate G11(i))."""
+    if value == 'off':
+        return
+    from pddlstream.algorithms.scheduling import plan_streams
+    from pddlstream.algorithms.instantiate_task import sas_from_instantiated
+    from pddlstream.algorithms.search import solve_from_task
+    from pddlstream.utils import INF
+    from planning import ff_seam
+    pair = ff_seam.stand_ins_to_bind(value, getattr(plan_streams, 'sas_from_instantiated', None),
+                                     getattr(plan_streams, 'solve_from_task', None),
+                                     sas_from_instantiated, solve_from_task, INF, run_dir)
+    if pair is not None:
+        plan_streams.sas_from_instantiated, plan_streams.solve_from_task = pair
+
+
 def read_pddl_file(filename: str) -> str:
     """Read PDDL file content."""
     pddl_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'pddl')
@@ -753,6 +775,8 @@ class PDDLStreamPlanner:
         self._facts_stacking(init, on_relations, stackable_objects, held_obj)
 
         self._check_home_pseudo_boxel(init)
+        if getattr(self, 'lw1_knowledge', None) is not None:     # Plan A (--lw1): planning/lw1_init.py
+            init = self.lw1_knowledge.translate(self, init)
 
         if look_on:
             # The look domain declares what it uses and nothing else; an
@@ -1507,6 +1531,9 @@ class PDDLStreamPlanner:
         # value from the previous replan can never leak into this
         # call's no-plan classification.
         self.last_no_plan_binding_death = None
+
+        # Plan B: --task-search binds the FF seam before the solve ('off' binds nothing).
+        _bind_task_search(getattr(self, 'task_search', 'off'), getattr(self, 'task_search_dir', None))
 
         # Call PDDLStream solver — through a stdout tee (see _StdoutTee:
         # the solver prints skeleton/summary lines it does not return).

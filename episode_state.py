@@ -91,7 +91,7 @@ class EpisodeOptions:
 class SetupState:
     """What the set-up stages build; the loop reads and changes it in place."""
     __slots__ = ('domain_file', 'home_joints', 'target_name', 'look_mode',
-                 'look_on', 'eye', 'eye_start', 'sense_over_region',
+                 'look_on', 'lw1_form', 'eye', 'eye_start', 'sense_over_region',
                  'search_effort_weight', 'search_initial_complexity',
                  'search_options', 'eye_camera_pose', 'robot_id', 'all_boxels',
                  'registry', 'shadows', 'occluders', 'viz',
@@ -122,6 +122,11 @@ class SetupState:
     # read by: modes_from_args, build_planner, arm_observe_views,
     #   report_episode
     look_on: object
+    # Plan A (--lw1): 'off' (arm R), 'literals' or 'fluents'.
+    # bound by: modes_from_args
+    # read by: modes_from_args, check_domain_matches_switches, build_planner,
+    #   arm_observe_views, plan_or_stop, dispatch_step
+    lw1_form: object
     # bound by: modes_from_args
     # read by: modes_from_args, build_world, first_observation,
     #   map_blockers_and_bodies, build_planner, do_place, do_stack

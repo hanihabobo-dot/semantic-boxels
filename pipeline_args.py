@@ -19,14 +19,15 @@ meanings are in the help text):
                             --grasp-width-outline  --grasp-fit-first
                             --grasp-aim-fitted  --fitted-size-uncapped
                             --sense-over-region
-    look, eye, interior     --look  --eye  --eye-start-joints
-      regions, M7           --pick-blockers  --interior-regions  --m7
+    look, LW1's model, eye, --look  --lw1  --eye  --eye-start-joints
+      interior regions, M7  --pick-blockers  --interior-regions  --m7
     optimistic search       --search-effort-weight  --search-initial-complexity
     die-slip fixes,         --slip-fixes  --grip-squeeze-mm  --save-screenshots
       squeeze, screenshots
     the page beside our     --gui-page
       own window
     FastDownward's search   --planner
+    Plan B's search         --task-search
     free space              --baseline  --uniform-cell-size  --min-boxel-size
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
                             --telemetry-period  --telemetry-heartbeat
@@ -42,6 +43,7 @@ The rules applied to the parsed arguments, one function each, in call order:
   _check_grasp_fixes                 pick fixes A and C unset: top (A2) and on with
                                      --m9 on, else off; A and C need --m9 on, B
                                      --m8 and --m9
+  _check_lw1                         --lw1 literals|fluents needs --pick-blockers off
 """
 
 import argparse
@@ -289,6 +291,24 @@ def parse_pipeline_args(argv=None):
              "generated domain pddl/domain_pddlstream_look.pddl; the default; "
              "`on` is the same) or centred (the object-centred look, "
              "pddl/domain_pddlstream_look_centred.pddl).")
+    # Plan A of the arm "Boxels + LW1's planning model" (tracks/lw1boxels,
+    # Hani R10, R28): the boxel look planned with LW1's planning model
+    # (Bonet and Geffner, AAAI 2014), written by hand as PDDL; no LW1 code
+    # runs.  off, the default, is arm R: its domain file, its init and its
+    # executor are what they were.  literals: real knowledge literals K_at and
+    # Kn_at, the arm's default form (Hani R46, R48).  fluents: the same model
+    # with arm R's two fluents (Hani R47).  A form with --pick-blockers on
+    # (the default with the boxel look) is refused by _check_lw1: the two LW1
+    # texts carry no pick-blocker delta.
+    parser.add_argument(
+        '--lw1', choices=['off', 'literals', 'fluents'], default='off',
+        help="Plan A: plan the boxel look with LW1's planning model, written "
+             "by hand as PDDL (look_none, and LW1's two rules as plan steps "
+             "that are not executed): literals (real knowledge literals, "
+             "pddl/domain_pddlstream_look_lw1_literals.pddl) or fluents (arm "
+             "R's two fluents, pddl/domain_pddlstream_look_lw1_fluents.pddl); "
+             "needs --look boxel and --pick-blockers off.  off (the default) "
+             "is arm R, unchanged.")
     # Path 9, the arm camera only (tracks/look/ARM_ONLY_DESIGN.md): every
     # image comes from the arm camera, the first one at the start
     # configuration, which is q_home.  It is the only camera; the option
@@ -427,6 +447,16 @@ def parse_pipeline_args(argv=None):
              '900 s cap, so it is opt-in. ff-astar is plain A*(ff) without '
              'preferred operators; dijkstra is blind, cost-optimal, slow.',
     )
+    # Plan B (tracks/lw1boxels/planB): what runs the optimistic search
+    # (planning/ff_seam.py); the bridge passes it only when it is not off.
+    parser.add_argument(
+        '--task-search', choices=['off', 'ff', 'ff-30s', 'fd-unit', 'ff+fd'],
+        default='off',
+        help="Plan B: off (the default) is Fast Downward as before, nothing "
+             "bound; ff is FF v2.3 called as LW1 calls it, without a time "
+             "limit; ff-30s the same with 30 s of CPU per search; fd-unit "
+             "(Fast Downward, cost 1 in the search) and ff+fd (both engines "
+             "on every search call, FF's plan returned) are diagnostics.")
     # Flags of free space.
     parser.add_argument(
         '--baseline',
@@ -535,6 +565,7 @@ def parse_pipeline_args(argv=None):
     _default_scene_for_stack_goal(args)
     _check_pick_blockers(args, parser)
     _check_grasp_fixes(args, parser)
+    _check_lw1(args, parser)
 
     return args
 
@@ -654,6 +685,26 @@ def _check_pick_blockers(args, parser):
         parser.error(f"--pick-blockers on needs --look boxel (got --look "
                      f"{args.look}): the pick-blocker domain is built on the "
                      f"boxel look's domain.")
+
+
+def _check_lw1(args, parser):
+    # Plan A on main 1cdbad8 (the port of 6 Dec 2026).  The two texts of LW1's
+    # planning model (planning/lw1_domain.py) are pinned to what the planner
+    # was run with: the boxel look's text without the pick-blocker delta.
+    # Since 30 Nov 2026 the boxel look runs with that delta by default
+    # (_check_pick_blockers), and no LW1 text with it exists: whether the LW1
+    # forms get the delta (new texts) or run with the switch off is an open
+    # choice (the port's report, archive/tampura_bridge_plan_2026-12-06_numbers/
+    # PORT_LW1.md), not settled here.  So a form with the switch on is
+    # refused, before any scene is loaded; --lw1 off (arm R) never comes here.
+    # Runs after _check_pick_blockers, which resolves an unset switch.
+    lw1 = getattr(args, 'lw1', 'off')
+    if lw1 != 'off' and getattr(args, 'pick_blockers', 'off') == 'on':
+        parser.error(f"--lw1 {lw1} with --pick-blockers on is refused: LW1's "
+                     f"planning model is written on the boxel look's domain "
+                     f"without the pick-blocker delta, and no LW1 text with "
+                     f"that delta exists (an open choice).  Give --pick-blockers "
+                     f"off with --lw1 {lw1}.")
 
 
 def _check_grasp_fixes(args, parser):

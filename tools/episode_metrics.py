@@ -117,6 +117,8 @@ def metrics(run_dir):
         s, e = steps[key], ends.get(key)
         dt = (e['t'] - s['t']) if e else 0.0
         act = s.get('action')
+        if act in ('deduce_at_by_elimination', 'deduce_not_elsewhere'):
+            continue        # Plan A (R37): planned, not executed, not an action (tools/lw1_metrics.py)
         counts[act] += 1
         times[act] += dt
         exec_s += dt
@@ -172,6 +174,8 @@ def metrics(run_dir):
                 row['ended_by'] = r.get('ended_by')
         m['m7_suspend_s'] = ts.get('m7_suspend_s')
         m['m7_suspensions'] = susp
+    if any(r.get('kind') in ('lw1_init', 'lw1_deduction') for r in rows):   # Plan A (--lw1)
+        m.update(_lw1_tool().metrics(rows, steps))
     if 'success' in ts:
         m['outcome'] = ('success' if ts.get('success') else
                         f"failure ({ts.get('exit_reason')})")
@@ -180,6 +184,17 @@ def metrics(run_dir):
     else:
         m['outcome'] = None
     return m
+
+
+def _lw1_tool():
+    """tools/lw1_metrics.py, loaded by its path (this file runs as a script and is
+    loaded by path by other tools)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'lw1_metrics', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lw1_metrics.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _fmt(v):
@@ -207,9 +222,14 @@ def main(argv=None):
     ap.add_argument('--json', help='write every run\'s metrics to this file')
     a = ap.parse_args(argv)
     ms = [metrics(_find_run_dir(r)) for r in a.runs]
-    keys = list(ms[0].keys())
+    # Every run's keys, first seen first: a run of an LW1 form (Plan A) beside
+    # a run of arm R prints one column per run, in either order, the Plan A
+    # rows with '-' for arm R.  The closure's list per plan call is printed
+    # under the table, not as a cell.
+    below = 'closure per plan call'
+    keys = list(OrderedDict.fromkeys(k for m in ms for k in m if k != below))
     width = max(len(k) for k in keys)
-    cols = [max([12] + [len(_fmt(m[k])) for k in keys]) for m in ms]
+    cols = [max([12] + [len(_fmt(m.get(k))) for k in keys]) for m in ms]
     head ='metric'.ljust(width) + ''.join(f"  {m['run'][-19:]:>{c}}" for m, c in zip(ms, cols))
     if len(ms) > 1:
         head += '  ' + 'last vs first'
@@ -221,6 +241,8 @@ def main(argv=None):
         if len(ms) > 1:
             line += '  ' + _delta(ms[0].get(k), ms[-1].get(k))
         print(line)
+    if any(m.get(below) for m in ms):
+        print('\n'.join(_lw1_tool().closure_lines(ms)))
     if a.json:
         with open(a.json, 'w', encoding='utf-8') as f:
             json.dump([dict(m) for m in ms], f, indent=1)

@@ -33,6 +33,7 @@ import numpy as np
 import pybullet as p
 
 from planning import look_domain
+from planning import lw1_domain          # Plan A: the LW1 forms of the boxel look
 from planning import m8_domain
 from acting import robot_utils
 from acting import slip_fixes
@@ -232,7 +233,15 @@ def make_execute_fn(their_env, cfg: EpisodeConfig):
             # B4 / M8: the domain the planner loads (the generated one
             # with M8 on; Part A's pick-blocker domain with --pick-blockers
             # on), the same path for main() and G10's runtime pin.
-            if look_domain.mode_of(cfg.switches.get('look', 'off')) != 'off':
+            if lw1_domain.lw1_form_of(cfg.switches.get('lw1', 'off')) != 'off':
+                # Plan A (--lw1): the generated file of that form of LW1's
+                # planning model on the boxel look; never arm R's file.  (A
+                # form runs with --pick-blockers off only: the driver's
+                # pipeline_args._check_lw1 refuses it with the switch on.)
+                domain_file = lw1_domain.lw1_domain_file(
+                    cfg.switches.get('lw1'), cfg.switches.get('look', 'off'),
+                    cfg.switches.get('m8', 'on') == 'on')
+            elif look_domain.mode_of(cfg.switches.get('look', 'off')) != 'off':
                 domain_file = look_domain.domain_file(
                     cfg.switches.get('look'),
                     cfg.switches.get('m8', 'on') == 'on',         # path 9

@@ -417,9 +417,13 @@ def ledger_stats(rows):
             start = None
     first_plan = next((r.get('t') for r in rows if r.get('kind') == 'plan_call'), None)
     bt = next((r for r in rows if r.get('kind') == 'bridge_timing'), {})
+    # Plan A (R37, design 7.5 c): the two deduction steps of an LW1 form are
+    # planned, not executed, and no actions; arm R dispatches neither name.
+    lw1_deduce = ('deduce_at_by_elimination', 'deduce_not_elsewhere')
     return {
-        'n_dispatched': len(steps),
-        'n_macro_actions': sum(1 for s in steps if s.get('action') != 'move'),
+        'n_dispatched': sum(1 for s in steps if s.get('action') not in lw1_deduce),
+        'n_macro_actions': sum(1 for s in steps
+                               if s.get('action') not in ('move',) + lw1_deduce),
         'actions': [(s.get('plan'), s.get('step'), s.get('action'),
                      ends.get((s.get('plan'), s.get('step')))) for s in steps],
         'setup_share_s': (round(first_plan - start, 3)

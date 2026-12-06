@@ -66,7 +66,12 @@ def build_planner(st, env, slip_fixes, args):
                                **({'pick_blockers': 'on'} if st.setup.pick_blockers else {}),
                                # The pick fixes A to D: likewise only when on.
                                **{f'pick_fix_{k}': 'on'
-                                  for k, v in pose_belief.PICK_FIXES.items() if v}))
+                                  for k, v in pose_belief.PICK_FIXES.items() if v},
+                               # Plans B and A, after main's entries (a row of arm R is
+                               # main's row with these two entries at its end).
+                               task_search=getattr(args, 'task_search', 'off'),   # Plan B; 'off' is written too
+                               # Plan A: the form of LW1's planning model; 'off' (arm R) is written too.
+                               lw1=st.setup.lw1_form))
     # #P4 B3(d): the scene's reach envelope (None: streams' constants),
     # and D7 (i) to (iii): the home joints, and with a declared goal
     # configuration its init facts and the goal conjunct.
@@ -86,6 +91,10 @@ def build_planner(st, env, slip_fixes, args):
     # until the A/B settles the default (see run_logger --sense-gate).
     st.setup.planner.sense_gate = getattr(args, 'sense_gate', 'off')
     st.setup.planner.corridor_test = getattr(args, 'corridor_test', 'cell+object')
+    # Plan B (tracks/lw1boxels/planB): the optimistic search's engine, and the run's folder for its files.
+    if getattr(args, 'task_search', 'off') != 'off':
+        st.setup.planner.task_search = getattr(args, 'task_search', 'off')
+        st.setup.planner.task_search_dir = str(st.opts.run_logger.run_dir) if st.opts.run_logger else None
     _ssr = getattr(args, 'search_sample_ratio', None)
     if _ssr is not None:
         st.setup.planner.search_sample_ratio = _ssr

@@ -557,6 +557,20 @@ def _look_domain():
     return mod
 
 
+def _lw1_domain():
+    """Plan A: the generator of the LW1 forms (planning/lw1_domain.py), or
+    None in a checkout without it."""
+    path = os.path.join(REPO, 'planning', 'lw1_domain.py')
+    if not os.path.isfile(path):
+        return None
+    if REPO not in sys.path:        # lw1_domain imports planning.look_domain
+        sys.path.insert(0, REPO)
+    spec = importlib.util.spec_from_file_location('lw1_domain', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def run_domain(report):
     d, s = _pddl_sha('domain_pddlstream.pddl'), _pddl_sha('stream.pddl')
     report.add('G10', 'INFO', f"domain_pddlstream.pddl {d[:16]}  "
@@ -604,6 +618,26 @@ def run_domain(report):
                        if have_p == want_p else
                        f'{rel(path)} is missing or not the regenerated boxel look '
                        f'domain plus the pick-blocker delta')
+        # Plan A (the arm "Boxels + LW1's planning model"): one generated
+        # file per form of LW1's model, each the boxel look's text (without
+        # the pick-blocker delta) plus that form's delta, regenerated.  Arm
+        # R's rows above are not touched; these rows come last.
+        lw1 = _lw1_domain()
+        for form, path in (lw1.LW1_FILES.items() if lw1 else ()):
+            try:
+                want_l = lw1.generate_lw1(look.read(look.LIVE_FILE), form)
+            except Exception as e:      # a moved anchor: this form's row fails, the rows above stand
+                report.add('G10', 'FAIL', f'{rel(path)}: the LW1 {form} delta cannot be '
+                                          f'regenerated ({type(e).__name__}: {e})')
+                continue
+            have_l = look.read(path) if os.path.isfile(path) else None
+            report.add('G10', 'PASS' if have_l == want_l else 'FAIL',
+                       f'{rel(path)} {look.sha(want_l)[:16]} = '
+                       f'regenerated (live + M8 delta + boxel look delta + LW1 '
+                       f'{form} delta); a --lw1 {form} run must load this one'
+                       if have_l == want_l else
+                       f'{rel(path)} is missing or not the regenerated boxel '
+                       f'look domain plus the LW1 {form} delta')
 
 
 def ledger_domain(report, rows):
@@ -617,6 +651,23 @@ def ledger_domain(report, rows):
     bad = []
     for r in doms:
         on = bool((r.get('switches') or {}).get('M8'))
+        _lw1v = (r.get('switches') or {}).get('lw1', 'off')
+        if _lw1v not in (None, False, 'off'):           # Plan A: LW1's planning model
+            # The VALUE is tested, not the key: a row of arm R carries no key
+            # or `lw1: 'off'` and is judged below exactly as before.  A row
+            # that names a form must have loaded that form's regenerated file;
+            # a value that is no form fails.
+            look, lw1 = _look_domain(), _lw1_domain()
+            try:
+                form = lw1.lw1_form_of(_lw1v)
+            except (ValueError, AttributeError):        # no such form, or no generator
+                bad.append(f"lw1 {_lw1v!r}: no form of LW1's planning model")
+                continue
+            want = look.sha(lw1.generate_lw1(live, form))
+            if r.get('sha') != want:
+                bad.append(f"lw1 {form}: loaded {r.get('file')} "
+                           f"{str(r.get('sha'))[:16]} != {want[:16]}")
+            continue
         # path 9.  A run writes the look switch always, 'off' too; a row from
         # before that rule has no key.  Both are a run without a look, so the
         # value is tested, not the key's presence.
@@ -1076,7 +1127,7 @@ def run_ledger(report, run_dir, m7='on'):
                f'{len(sense_steps)} senses, each classified on its planned region')
     # G15 for the look (path 9): every look step has its look_reveals row
     # (what the plan named) and its look_result row (what the render did).
-    look_steps = [s for s in steps if s['action'] == 'look']
+    look_steps = [s for s in steps if s['action'] in ('look', 'look_none')]   # look_none: Plan A
     if look_steps:
         have_r = {(r.get('plan'), r.get('step')) for r in rows
                   if r['kind'] == 'look_result'}

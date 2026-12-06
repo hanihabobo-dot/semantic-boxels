@@ -120,12 +120,17 @@ KNOWN_LIVE_DIFFERENCES = {}
 # A recording and its replay are made by the same code, so a replay equals
 # its live recording in every compared record: any difference that the
 # tables below do not name fails
-# test_paper_recordings_differ_from_live_only_by_accepted_off_entries, and
-# the tables are empty.
+# test_paper_recordings_differ_from_live_only_by_accepted_off_entries.
 # The tables are for a later change after which a run writes a switch these
 # seven lack (one that is off in the paper's setup).  It names the entry here
 # with its value, by the record that holds it, and a replay may then differ
-# from its live recording by that entry alone:
+# from its live recording by that entry alone.  Two such switches are named
+# (the port of track/lw1main-ff onto main 1cdbad8, 6 Dec 2026; the seven were
+# recorded before it and ran our own arm with Fast Downward):
+#       lw1 'off': LW1's planning model (Plan A, --lw1);
+#       task_search 'off': FF in place of Fast Downward (Plan B, --task-search).
+# A run writes both always, 'off' too, into its run record, the bridge's
+# switches and the ledger's domain row.  The tables by record:
 #   * 'run_config': entries of the run record.  The test accepts each only
 #     as an entry that the replay's timing_summary.json holds and the live
 #     one lacks, and checks its value there.  A tabletop replay stores the
@@ -141,7 +146,10 @@ KNOWN_LIVE_DIFFERENCES = {}
 # unequal outputs are kept, and neither a second recording nor an entry here
 # is made to turn it green.
 PAPER_RECORDINGS = rec.ARM_R_EPISODES
-ACCEPTED_OFF_ENTRIES = {'run_config': {}, 'bridge_episode.json': {}, 'domain_row': {}, 'bridge_record': {}}
+ACCEPTED_OFF_ENTRIES = {'run_config': {'lw1': 'off', 'task_search': 'off'},
+                        'bridge_episode.json': {'lw1': 'off', 'task_search': 'off'},
+                        'domain_row': {'lw1': 'off', 'task_search': 'off'},
+                        'bridge_record': {}}
 EQUAL_TO_LIVE = ('facts', 'eye.json', 'world_counts.json', 'boxel_data.json', 'problem_initial.pddl')
 
 needs_golden = pytest.mark.skipif(

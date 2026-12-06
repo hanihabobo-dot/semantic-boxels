@@ -179,6 +179,13 @@ def main():
     # (centred: the reference look); passed through and recorded always.  A
     # run without the look cannot be started.
     ap.add_argument('--look', choices=('on', 'boxel', 'centred'), default='boxel')
+    # Plan A (the arm "Boxels + LW1's planning model"): the boxel look planned
+    # with LW1's planning model, written by hand as PDDL (pipeline_args'
+    # --lw1, same choices and default); passed through and recorded always,
+    # 'off' (our own arm R) as well.  A form with --pick-blockers on is
+    # refused by the pipeline's own rule (pipeline_args._check_lw1, applied
+    # right after parse_args, after the two rules that resolve the switch).
+    ap.add_argument('--lw1', choices=('off', 'literals', 'fluents'), default='off')
     # Path 9, the arm camera only (arm_eye): every image from the arm camera,
     # the only camera; the option stays so that a command that names it
     # still parses.  Passed through and recorded always.
@@ -232,6 +239,12 @@ def main():
     # 'object' is the arm of an A/B, never set by the bridge itself.
     ap.add_argument('--corridor-test', choices=('cell+object', 'object'),
                     default='cell+object')
+    # Plan B (tracks/lw1boxels/planB): what runs the optimistic search
+    # (pipeline_args.py --task-search, same choices and default); passed
+    # through only when not off, so an off run's switches (and its record)
+    # are those of before.
+    ap.add_argument('--task-search', choices=('off', 'ff', 'ff-30s', 'fd-unit', 'ff+fd'),
+                    default='off')
     # BF#68 (run tampura -Draw): what the GUI shows besides the scene, a comma
     # list of policy.DRAW_KINDS.  Nothing here reaches the executing world or
     # the result of a camera render (cameras only reads it); it is ignored
@@ -257,6 +270,10 @@ def main():
     # fixes' needs checked, by the pipeline's own rule before any scene is
     # loaded: the bridge and our table cannot differ.
     pipeline_args._check_grasp_fixes(a, ap)
+    # Plan A: --lw1 literals|fluents with --pick-blockers on refused by the
+    # pipeline's own rule before any scene is loaded (the LW1 texts carry no
+    # pick-blocker delta); --lw1 off passes untouched.
+    pipeline_args._check_lw1(a, ap)
     draw = [d.strip() for d in a.draw.split(',') if d.strip()]
     unknown = [d for d in draw if d not in bridge_policy.DRAW_KINDS]
     if unknown:
@@ -378,6 +395,8 @@ def main():
                   'fitted_size_uncapped': a.fitted_size_uncapped,
                   'look': a.look})
     cfg.switches['eye'] = a.eye                           # path 9, the arm camera only
+    cfg.switches['lw1'] = a.lw1                           # Plan A, LW1's planning model; 'off' is written too
+    cfg.switches['task_search'] = a.task_search           # Plan B, FF in the optimistic search; 'off' is written too
     cfg.driver = {'events': events, 'seed': config['global_seed'],
                   'rng_untouched': rng_untouched,
                   'pythonhashseed': os.environ.get('PYTHONHASHSEED')}

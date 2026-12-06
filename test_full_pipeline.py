@@ -121,6 +121,9 @@ from world import world_counts       # TB-22: the run's drop and collision recor
 from planning import m8_domain
 from sensing import observe_views
 from planning import look_domain
+from planning import lw1_domain       # Plan A: the LW1 forms of the boxel look (--lw1)
+from planning import lw1_init         # Plan A: the init translation and closure (--lw1)
+from acting import lw1_steps          # Plan A: look_none's rule and the deduction steps (--lw1)
 from sensing import look_views
 from sensing.look_action import handle_look_action
 from sensing import arm_eye
@@ -632,6 +635,17 @@ def modes_from_args(st):
     st.setup.look_on = st.setup.look_mode != 'off'
     if st.setup.look_on and not pose_belief.SWITCHES['M8']:
         raise ValueError(f"--look {st.setup.look_mode} needs --m8 on")
+    # Plan A (--lw1): the form of LW1's planning model the boxel look is
+    # planned with (lw1_domain.LW1_FORMS).  off, the default, is arm R: no
+    # line below then differs from what it was.
+    st.setup.lw1_form = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # off, literals, fluents
+    if st.setup.lw1_form != 'off' and st.setup.look_mode != 'boxel':
+        raise ValueError(f"--lw1 {st.setup.lw1_form} needs --look boxel")
+    # Plan A, a build that is not finished (build brief 7.2, 7.10): an
+    # episode with a form on would run with parts missing, so it is refused.
+    if st.setup.lw1_form in lw1_domain.LW1_REFUSED:
+        raise ValueError(f"--lw1 {st.setup.lw1_form} is refused: "
+                         f"{lw1_domain.LW1_REFUSED[st.setup.lw1_form]}")
     # Path 9, the arm camera only (arm_eye): --eye arm needs a look, and its
     # start configuration is q_home: --eye-start-joints, else the caller's
     # home joints (find_dice: DEFAULT_ARM_POS), else our table's level start
@@ -656,6 +670,13 @@ def modes_from_args(st):
     # Part A of PLAN_BLOCKED_PICK.md: --pick-blockers on loads the boxel look's
     # domain with the pick-blocker delta (look_domain.PICKBLOCK_FILE).
     st.setup.pick_blockers = getattr(args, 'pick_blockers', 'off') == 'on'
+    if st.setup.domain_file is None and st.setup.lw1_form != 'off':
+        # Plan A: the form's own generated file, never arm R's.  The LW1 texts
+        # carry no pick-blocker delta, so a form runs with --pick-blockers off
+        # only: the parser refuses it with the switch on (pipeline_args.
+        # _check_lw1), and check_domain_matches_switches below would too.
+        st.setup.domain_file = lw1_domain.lw1_domain_file(
+            st.setup.lw1_form, st.setup.look_mode, True)
     if st.setup.domain_file is None and st.setup.look_on:
         st.setup.domain_file = look_domain.domain_file(st.setup.look_mode, True,
                                                        st.setup.pick_blockers)
@@ -683,15 +704,26 @@ def check_domain_matches_switches(st):
             (_dom == m8_domain.GENERATED_FILE) != pose_belief.SWITCHES['M8']:
         raise ValueError(f"domain {os.path.basename(_dom)} does not match "
                          f"M8 {'on' if pose_belief.SWITCHES['M8'] else 'off'}")
+    # Plan A: an LW1 file is the boxel look's file of one form of LW1's
+    # planning model; the file and --lw1 must name the same form (arm R: off
+    # on both sides).
+    _dom_lw1 = {os.path.abspath(f): m
+                for m, f in lw1_domain.LW1_FILES.items()}.get(_dom, 'off')
+    if _dom_lw1 != st.setup.lw1_form:
+        raise ValueError(f"domain {os.path.basename(_dom)} does not match "
+                         f"--lw1 {st.setup.lw1_form}")
     _dom_look = {os.path.abspath(f): m
                  for m, f in look_domain.GENERATED_FILES.items()}.get(_dom, 'off')
     # Part A: the pick-blocker domain is a boxel look domain, and it is loaded
-    # with --pick-blockers on and only then.
+    # with --pick-blockers on and only then.  (An LW1 file is not that
+    # domain, so an LW1 form with the switch on is refused here as well.)
     _dom_pick = _dom == os.path.abspath(look_domain.PICKBLOCK_FILE)
     _dom_look = 'boxel' if _dom_pick else _dom_look
     if _dom_pick != st.setup.pick_blockers:
         raise ValueError(f"domain {os.path.basename(_dom)} does not match "
                          f"--pick-blockers {'on' if st.setup.pick_blockers else 'off'}")
+    if _dom_lw1 != 'off':
+        _dom_look = 'boxel'              # an LW1 form is a form of the boxel look
     if _dom_look != st.setup.look_mode:
         raise ValueError(f"domain {os.path.basename(_dom)} does not match "
                          f"--look {st.setup.look_mode}")
@@ -1315,6 +1347,8 @@ def plan_or_stop(st, env, execution):
     # never observed empty, and the run outcome discloses them.
     known_empty = (st.setup.belief.get_known_empty_shadows()
                    + st.setup.belief.get_parked_shadows())
+    if getattr(st.setup, 'lw1_form', 'off') != 'off':      # Plan A: the form and each region's source for both plan calls
+        st.setup.planner.lw1_knowledge = lw1_init.Lw1Knowledge(st.setup.lw1_form, st.setup.belief, st.counts.plan_count)
 
     # Giveup parole (2026-08-21): see the pick_giveup_marked_at
     # comment above.  Runs before planner.plan() so the paroled
@@ -1729,7 +1763,7 @@ def dispatch_step(st, env, i, action):
     # #P4 B3(d), D7 (vi): any action but a sense or an observe
     # (M8 C2: one render, no motion) may move the arm, so the
     # at-home state holds only until the next one.
-    if action_name not in ('sense', 'observe', 'look'):
+    if action_name not in ('sense', 'observe', 'look', 'look_none') + lw1_steps.DEDUCE:
         st.arm.at_home_ok = False
     # #P1 F17: segment the telemetry stream by dispatched action,
     # so every frame, event and summary is attributable to the
@@ -1757,6 +1791,13 @@ def dispatch_step(st, env, i, action):
     elif action_name == 'look':
         if do_look(st, env, params):
             return True
+
+    elif action_name == 'look_none':      # Plan A (--lw1): look's handler, look_none's rule
+        if lw1_steps.do_look_none(st, env, i, params, do_look):
+            return True
+
+    elif action_name in lw1_steps.DEDUCE:   # Plan A (R37): planned, not executed
+        lw1_steps.deduction_step(st.counts.plan_count, i + 1, action_name, params)
 
     elif action_name == 'pick':
         if do_pick(st, env, params):
@@ -2098,6 +2139,7 @@ def do_look(st, env, params):
             st.setup.planner.streams.GRASP_SQUARE_TOL),
         count_target=st.setup.pick_blockers,     # PLAN_BLOCKED_PICK.md Part A: Q5 counts the target
         target_name=st.setup.target_name, mode=st.setup.look_mode)
+    look_result = lw1_steps.judge(look_result, st.setup.registry)   # Plan A: unchanged unless look_none
     ledger_event('look_reveals', config=look_q.name, named=_named)
     ledger_event('look_result', reason=look_result.reason,
                  continue_=look_result.continue_, obj=obj_str,
@@ -3449,6 +3491,8 @@ if __name__ == "__main__":
     # --eye-start-tilt, only when given (the joints above are its joints).
     if getattr(args, 'eye_start_tilt', None) is not None:
         run_config["eye_start_tilt"] = args.eye_start_tilt
+    run_config["lw1"] = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # Plan A; 'off' is written too
+    run_config["task_search"] = getattr(args, 'task_search', 'off')   # Plan B; 'off' is written too
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.

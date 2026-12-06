@@ -28,9 +28,9 @@ TFP = REPO / 'test_full_pipeline.py'
 # main() was cut into functions the two lines stand in dispatch_step (1656
 # to 1657), and the empty-hand lines below in do_place (2328 to 2333), both
 # at the function's own depth and with the names of the episode state st.
-_HOME_OLD = ("    if action_name not in ('sense', 'observe', 'look'):\n"
+_HOME_OLD = ("    if action_name not in ('sense', 'observe', 'look', 'look_none') + lw1_steps.DEDUCE:\n"
              "        st.arm.at_home_ok = False\n")
-_HOME_NEW = ("    if action_name not in ('sense', 'observe', 'look'):\n"
+_HOME_NEW = ("    if action_name not in ('sense', 'observe', 'look', 'look_none') + lw1_steps.DEDUCE:\n"
              "        pass\n")
 
 _EH_HEAD = ('        print(f"    empty hand at place entry for {obj_str}; "\n'

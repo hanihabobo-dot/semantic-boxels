@@ -38,6 +38,7 @@ SWITCH_VALUES = {
     'look': 'boxel', 'eye': 'arm', 'pick_blockers': 'on',
     'grasp_width_outline': 'top', 'grasp_fit_first': 'off',
     'grasp_aim_fitted': 'on', 'fitted_size_uncapped': 'off',
+    'lw1': 'off', 'task_search': 'off',
 }
 
 
@@ -109,8 +110,9 @@ def test_the_driver_puts_it_among_the_switches():
     assert isinstance(value.value, ast.Name) and value.value.id == 'a'
     # Every switch has a value in this file's table, so the argv below is the
     # one a default episode gets.
-    # ('eye' is set by the statement after the literal, test_eye_wiring.)
-    assert sorted(keys + ['eye']) == sorted(SWITCH_VALUES)
+    # ('eye', 'lw1' and 'task_search' are set by the statements after the
+    # literal, test_eye_wiring, test_lw1_wiring and test_ff_seam_binding.)
+    assert sorted(keys + ['eye', 'lw1', 'task_search']) == sorted(SWITCH_VALUES)
 
 
 def test_policy_turns_every_switch_into_a_pipeline_flag():
