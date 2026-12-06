@@ -16,7 +16,8 @@ Four things are pinned here.
 2. ARM R IS UNTOUCHED.  Its generated file has the hash it had on the base
    commit, the names look_domain exports for it are what they were, and
    look_domain.domain_file is arm R's function of the base commit (no --lw1
-   parameter: the LW1 forms have their own lw1_domain.lw1_domain_file).
+   parameter: the LW1 forms have their own lw1_domain.lw1_domain_file; on
+   main 1cdbad8 it has arm R's own third parameter, pick_blockers).
 3. The new files are current, tight (every declared predicate used, every used
    one declared) and carry comments that are true for them.
 4. THE GUARD (brief 7.11): the effects Fast Downward's invariant finder renames
@@ -180,8 +181,10 @@ def test_arm_R_names_and_choices_are_what_they_were():
 def test_arm_R_domain_file_is_the_base_commit_function():
     """Review of steps 1 and 2, remark R1, and brief 7.2: look_domain.domain_file
     has its base signature again and knows nothing of LW1; look_domain names
-    nothing of the LW1 forms (they are in lw1_domain)."""
-    assert list(inspect.signature(look_domain.domain_file).parameters) == ['look', 'm8_on']
+    nothing of the LW1 forms (they are in lw1_domain).  On main 1cdbad8 (the
+    port of 6 Dec 2026) arm R's own function has a third parameter, the
+    blocked pick's switch (PLAN_BLOCKED_PICK.md Part A); still none of LW1."""
+    assert list(inspect.signature(look_domain.domain_file).parameters) == ['look', 'm8_on', 'pick_blockers']
     assert look_domain.domain_file('boxel', True) == look_domain.GENERATED_FILE
     assert look_domain.domain_file('centred', True) == look_domain.CENTRED_FILE
     assert look_domain.domain_file('off', True) == m8_domain.domain_file(True)

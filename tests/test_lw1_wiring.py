@@ -4,6 +4,10 @@ build brief 7.2 and 7.12 "every switch in every record").  No episode.
 
 1. modes_from_args: arm R's flags give lw1 'off' and arm R's file; each form
    gives its own file (the refusal of brief 7.2 point 1 came out with step 4).
+   On main 1cdbad8 (the port of 6 Dec 2026) arm R's file with the boxel look
+   is the pick-blocker domain, the switch being on by default; a form is
+   refused with that switch on (pipeline_args._check_lw1, and main()'s own
+   check of the loaded domain) and gives its own file with it off.
 2. The records name lw1 always, 'off' too (main's rule): the ledger's
    'domain' row, the bridge's switches and run_config write the key under no
    condition (read from the syntax tree, in the manner of
@@ -64,11 +68,18 @@ def _modes(tfp, monkeypatch, argv):
 
 
 def test_arm_R_flags_give_lw1_off_and_arm_R_file(tfp, monkeypatch):
-    for argv in (['--look', 'boxel', '--eye', 'arm'],
-                 ['--look', 'boxel', '--eye', 'arm', '--lw1', 'off']):
-        s = _modes(tfp, monkeypatch, argv)
-        assert s.lw1_form == 'off'
-        assert s.domain_file == look_domain.GENERATED_FILE
+    # Main 1cdbad8: the blocked pick is on by default with the boxel look, so
+    # arm R's file is the pick-blocker domain; with the switch off it is the
+    # boxel look's file, as on the base of the build.  --lw1 off changes neither.
+    for pick, want in (([], look_domain.PICKBLOCK_FILE),
+                       (['--pick-blockers', 'on'], look_domain.PICKBLOCK_FILE),
+                       (['--pick-blockers', 'off'], look_domain.GENERATED_FILE)):
+        for argv in (['--look', 'boxel', '--eye', 'arm'],
+                     ['--look', 'boxel', '--eye', 'arm', '--lw1', 'off']):
+            s = _modes(tfp, monkeypatch, argv + pick)
+            assert s.lw1_form == 'off'
+            assert s.domain_file == want
+            tfp.check_domain_matches_switches(SimpleNamespace(setup=s))
 
 
 def test_no_form_is_refused_after_step_4():
@@ -77,14 +88,66 @@ def test_no_form_is_refused_after_step_4():
 
 @pytest.mark.parametrize('form', lw1_domain.LW1_FORMS)
 def test_a_form_gives_its_own_file(tfp, monkeypatch, form):
-    s = _modes(tfp, monkeypatch, ['--look', 'boxel', '--eye', 'arm', '--lw1', form])
+    s = _modes(tfp, monkeypatch, ['--look', 'boxel', '--eye', 'arm', '--lw1', form,
+                                  '--pick-blockers', 'off'])
     assert s.lw1_form == form
     assert s.domain_file == lw1_domain.LW1_FILES[form]
+    assert s.pick_blockers is False
+    tfp.check_domain_matches_switches(SimpleNamespace(setup=s))
+
+
+@pytest.mark.parametrize('form', lw1_domain.LW1_FORMS)
+@pytest.mark.parametrize('pick', [[], ['--pick-blockers', 'on']])
+def test_a_form_with_the_blocked_pick_on_is_refused_by_the_parser(form, pick, capsys):
+    """The port onto main 1cdbad8: the LW1 texts carry no pick-blocker delta
+    and the switch is on by default with the boxel look, so a form is refused
+    unless the switch is off (an open choice, PORT_LW1.md), before any scene
+    is loaded.  Arm R (--lw1 off) parses with the switch on as before."""
+    from pipeline_args import parse_pipeline_args
+    base = ['--no-gui', '--goal', 'holding', '--look', 'boxel', '--eye', 'arm']
+    with pytest.raises(SystemExit) as e:
+        parse_pipeline_args(base + ['--lw1', form] + pick)
+    assert e.value.code == 2
+    assert f'--lw1 {form} with --pick-blockers on is refused' in capsys.readouterr().err
+    assert parse_pipeline_args(base + ['--lw1', form, '--pick-blockers', 'off']).pick_blockers == 'off'
+    assert parse_pipeline_args(base + ['--lw1', 'off'] + pick).pick_blockers == 'on'
+    assert parse_pipeline_args(base + pick).pick_blockers == 'on'
+
+
+@pytest.mark.parametrize('form', lw1_domain.LW1_FORMS)
+def test_a_form_with_the_blocked_pick_on_does_not_pass_mains_domain_check(tfp, monkeypatch, form):
+    """The backstop behind the parser's rule: arguments that reach
+    modes_from_args with a form and the switch on (not through the parser)
+    load the form's file, which main()'s check of the loaded domain refuses."""
+    from pipeline_args import parse_pipeline_args
+    args = parse_pipeline_args(['--no-gui', '--goal', 'holding', '--look', 'boxel', '--eye', 'arm',
+                                '--lw1', form, '--pick-blockers', 'off'])
+    args.pick_blockers = 'on'
+    monkeypatch.setattr(tfp, 'args', args, raising=False)
+    st = SimpleNamespace(setup=SimpleNamespace(domain_file=None, home_joints=None))
+    tfp.modes_from_args(st)
+    assert st.setup.domain_file == lw1_domain.LW1_FILES[form] and st.setup.pick_blockers is True
+    with pytest.raises(ValueError, match='does not match --pick-blockers on'):
+        tfp.check_domain_matches_switches(st)
+
+
+def test_the_driver_runs_the_lw1_rule_right_after_the_two_that_resolve_the_switch():
+    """The find_dice driver applies pipeline_args._check_lw1 with the rules
+    right after its parser (before any scene is loaded), after
+    _check_pick_blockers, which resolves an unset switch."""
+    (main,) = [n for n in _tree('tampura_bridge', 'run_bridge_on_finddice.py').body
+               if isinstance(n, ast.FunctionDef) and n.name == 'main']
+    texts = [ast.unparse(s) for s in main.body]
+    after = texts[texts.index('a = ap.parse_args()') + 1:]
+    rules = after[:[t.startswith('pipeline_args._check_') for t in after].index(False)]
+    assert 'pipeline_args._check_lw1(a, ap)' in rules
+    assert rules.index('pipeline_args._check_pick_blockers(a, ap)') < rules.index('pipeline_args._check_lw1(a, ap)')
 
 
 def test_a_form_without_the_boxel_look_is_refused_first(tfp, monkeypatch):
+    # (The default look is the boxel look on main 1cdbad8, so the other look is named.)
     with pytest.raises(ValueError, match='needs --look boxel'):
-        _modes(tfp, monkeypatch, ['--lw1', 'literals'])
+        _modes(tfp, monkeypatch, ['--look', 'centred', '--lw1', 'literals'])
 
 
 # ----- 2. the records: lw1 is written always, 'off' too (main's rule) ----------
@@ -188,10 +251,11 @@ def _g10_static(monkeypatch, moved_anchor):
 def test_g10_static_makes_a_fail_row_of_a_raise_of_the_lw1_generator(monkeypatch):
     whole = _g10_static(monkeypatch, moved_anchor=False)
     n_forms = len(lw1_domain.LW1_FORMS)
-    assert [s for _g, s, _m in whole] == ['INFO'] + ['PASS'] * (3 + n_forms)
+    assert [s for _g, s, _m in whole] == ['INFO'] + ['PASS'] * (4 + n_forms)
     moved = _g10_static(monkeypatch, moved_anchor=True)     # no raise out of the gate
-    # arm R's rows (the info row, M8, the boxel look, the centred look) are
-    # the rows of the untouched gate, word for word
+    # arm R's rows (the info row, M8, the boxel look, the centred look and, on
+    # main 1cdbad8, the pick-blocker domain) are the rows of the untouched
+    # gate, word for word; the LW1 rows come last
     assert moved[:-n_forms] == whole[:-n_forms]
     for form, (gate, status, msg) in zip(lw1_domain.LW1_FILES, moved[-n_forms:]):
         assert (gate, status) == ('G10', 'FAIL')

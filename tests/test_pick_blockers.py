@@ -47,6 +47,7 @@ from acting import robot_utils  # noqa: E402
 from acting import slip_fixes  # noqa: E402
 from console import run_logger  # noqa: E402
 from planning import look_domain  # noqa: E402
+from planning import lw1_domain  # noqa: E402  (the loaded-domain check reads the LW1 form too)
 from planning import m8_domain  # noqa: E402
 from planning import pick_blockers  # noqa: E402
 from planning import pick_domain  # noqa: E402
@@ -272,12 +273,14 @@ def test_policy_and_main_agree_on_the_domain_for_every_driver_case(monkeypatch, 
     args = pipeline_args.parse_pipeline_args(_pipeline_argv(switches))
     assert args.pick_blockers == want
     monkeypatch.setitem(pose_belief.SWITCHES, 'M8', args.m8 == 'on')
+    # (lw1_domain and lw1_form: the check also reads the form of LW1's planning
+    # model since the port of 6 Dec 2026; 'off' is our own arm, every case here.)
     check = _compiled('test_full_pipeline.py', 'check_domain_matches_switches',
                       {'os': os, 'm8_domain': m8_domain, 'look_domain': look_domain,
-                       'pose_belief': pose_belief})
+                       'lw1_domain': lw1_domain, 'pose_belief': pose_belief})
     check(SimpleNamespace(setup=SimpleNamespace(
         domain_file=domain, look_mode=look_domain.mode_of(args.look),
-        pick_blockers=args.pick_blockers == 'on')))
+        pick_blockers=args.pick_blockers == 'on', lw1_form='off')))
 
 
 def test_empty_switches_load_the_m8_domain_as_before():
@@ -364,9 +367,9 @@ def test_the_loaded_domain_must_match_the_switch(monkeypatch, domain, look, pick
     monkeypatch.setitem(pose_belief.SWITCHES, 'M8', True)
     check = _compiled('test_full_pipeline.py', 'check_domain_matches_switches',
                       {'os': os, 'm8_domain': m8_domain, 'look_domain': look_domain,
-                       'pose_belief': pose_belief})
+                       'lw1_domain': lw1_domain, 'pose_belief': pose_belief})
     st = SimpleNamespace(setup=SimpleNamespace(domain_file=domain, look_mode=look,
-                                               pick_blockers=pick))
+                                               pick_blockers=pick, lw1_form='off'))
     if ok:
         check(st)
     else:

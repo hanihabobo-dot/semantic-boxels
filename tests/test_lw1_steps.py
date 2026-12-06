@@ -64,7 +64,8 @@ def _st(plan, init, registry):
                             robot_id=0, support_body_ids=(), shadows=[], occluders=[],
                             shadow_occluder_map={}, boxel_centers={}, boxel_to_pybullet={},
                             object_body_ids={}, target_name='die', look_mode='boxel',
-                            body_id_to_name={}, on_relations={}, lw1_form='literals')
+                            body_id_to_name={}, on_relations={}, lw1_form='literals',
+                            pick_blockers=False)     # main 1cdbad8: a form runs with the switch off
     return SimpleNamespace(
         setup=setup, round=SimpleNamespace(plan=plan),
         counts=SimpleNamespace(plan_count=3, look_count=0, observe_strikes={}),
@@ -335,7 +336,8 @@ def _real_look_none(tfp, world, run_dir, blue_xy):
         shadow_occluder_map={'shadow_a': ['occluder']},
         boxel_centers={b.id: b.center for b in reg.boxels.values()}, boxel_to_pybullet={},
         object_body_ids={}, target_name='blue', look_mode='boxel', body_id_to_name={},
-        on_relations={}, lw1_form='literals')
+        on_relations={}, lw1_form='literals',
+        pick_blockers=False)     # main 1cdbad8: a form runs with the switch off
     st = SimpleNamespace(
         setup=setup, round=SimpleNamespace(plan=plan),
         counts=SimpleNamespace(plan_count=3, look_count=0, observe_strikes={}),
