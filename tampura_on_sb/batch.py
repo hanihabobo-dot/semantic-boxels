@@ -170,6 +170,25 @@ GRID_FLAGS = ('--baseline', '--uniform-cell-size', '--min-boxel-size')
 # (pipeline_args.parse_pipeline_args): exit 0 when the driver takes it, else argparse's exit 2.
 PARSE_CHECK = ('import sys; sys.path.insert(0, sys.argv[1]); import pipeline_args; '
                'pipeline_args.parse_pipeline_args(sys.argv[2:])')
+# The block count a seed draws under --occluders, by the snapshot's own rule
+# (world_scenes.occluder_count): both arms build it, and a row whose run
+# wrote no record still carries it.
+OCCLUDER_COUNT = ('import sys; sys.path.insert(0, sys.argv[1]); '
+                  'from world.world_scenes import occluder_count; '
+                  'print(occluder_count(sys.argv[2], int(sys.argv[3])))')
+
+
+def occluders_drawn(a, seed):
+    """The block count of `seed` under `--occluders` (None when it cannot be read)."""
+    if not a.sb_snapshot:
+        return None
+    try:
+        out = subprocess.run([PY_O, '-I', '-B', '-c', OCCLUDER_COUNT, a.sb_snapshot,
+                              str(a.occluders), str(seed)],
+                             capture_output=True, text=True, timeout=120)
+        return int(out.stdout.strip()) if out.returncode == 0 else None
+    except Exception:      # a record field only: never stops the batch (the run's own record has the count)
+        return None
 # What the pipeline writes relative to its working directory (the checkout
 # it runs in; all four are gitignored there), moved into the run directory.
 SB_OUTPUTS = ('logs', 'temp', 'boxel_data.json', 'statistics')
@@ -676,7 +695,7 @@ def episode_s(a, seed, stamp, arm='S', s_target=None):
         a, seed, d, a.cap, mem=mem, label='seed %d arm %s' % (seed, arm), arm=arm)
     row = {'arm': arm, 'seed': seed, 'attempt': 0, 'run_dir': d, 'rc': rc,
            'wall_s': round(wall, 3), 'lock_wait_s': round(waited, 1), 'timed_out': timed_out,
-           'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders},
+           'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders, 'occluders_drawn': occluders_drawn(a, seed)},
            'harvest': harvest}
     text = ''
     runs = sorted(glob.glob(os.path.join(d, 'logs', 'run_*')))
@@ -823,6 +842,7 @@ def episode_t(a, seed, stamp, target, target_source):
         row['status'] = 'cap'
         row['success'] = False
         row['record_written_before_cap'] = record_done
+    row['occluders_drawn'] = occluders_drawn(a, seed)
     sc = row.get('scene') or {}
     if not row['target']:       # none was handed over: the glue's own default chose (its record says which)
         row['target'] = sc.get('target')
@@ -948,7 +968,10 @@ def main():
                     help='the PDDLStream checkout our arm plans with, WSL path (default: PDDLSTREAM_PATH, '
                          'else the sibling pddlstream_lib of --sb-snapshot); written into every row')
     ap.add_argument('--code', default='', help='the commit(s) the two checkouts hold, written into every row')
-    ap.add_argument('--occluders', type=int, default=2)
+    ap.add_argument('--occluders', default='1-4',
+                    help='blocks per instance: a count N or a range LO-HI drawn per instance '
+                         '(world_scenes.occluder_count; Hani 2026-12-06: 1-4); both arms get '
+                         'the same count for the same seed')
     ap.add_argument('--cap', type=int, default=1800,
                     help='wall cap per episode, s (C2: 1800 on the laptop, Hani\'s pick D11 a); an '
                          'episode over it is ended and is a failure of its arm')

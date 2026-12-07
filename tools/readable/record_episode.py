@@ -162,7 +162,7 @@ TABLETOP_AS_RECORDED = ['--interior-regions', 'off', '--pick-blockers', 'off',
 # and -Eye arm, then the paper's setup it always adds), then the recorder's
 # own additions.  No TABLETOP_AS_RECORDED: the names cannot be mistaken for
 # the three old tapes, which keep their own table.  rpP<seed>o<n> is the
-# seed with n occluders (`run boxels -Seed N -Occluders n -Headless`); the
+# seed with n occluders (`run boxels -Seed N -Occluders n -Headless`; without o, 2); the
 # launcher's own count has no o form (one argv, one name), and the stack
 # scene, which is built without the count, has none either.
 TABLETOP_NEW = {
@@ -418,15 +418,17 @@ def entry(name):
                 raise EntryError(f'no episode {name!r}: the stack scene is built without the occluder count; '
                                  f'its name is {new["kind"]}{new["seed"]}{LOOK_SUFFIX}')
             if new['occ'] == scene[-1]:
-                raise EntryError(f'no episode {name!r}: {scene[-1]} occluders is what run boxels passes itself; '
+                raise EntryError(f'no episode {name!r}: {scene[-1]} occluders is the count of this base; '
                                  f'its name is {new["kind"]}{new["seed"]}{LOOK_SUFFIX}')
             scene[-1] = new['occ']
         argv = ([HEADLESS_WORD] + scene[:2] + ['--seed', new['seed']] + scene[2:] + LOOK_ARGV
                 + RUN_BOXELS_SETUP + [DEPARTURE_FLAG, 'normal', '--no-telemetry'] + TABLETOP_NEW_AS_RECORDED)
-        # The launcher's words for this base (run.ps1: -Scene, -Goal and
-        # -Occluders are named only where they differ from its own).
+        # The launcher's words for this base (run.ps1: -Scene and -Goal are
+        # named only where they differ from its own; -Occluders always, since
+        # run.ps1's own random-pairs count is the range 1-4 since 2026-12-06
+        # and these episodes were recorded with a fixed count).
         words = {'stackP': ' -Scene stack -Goal stack -Occluders 0',
-                 'rpP': f' -Occluders {new["occ"]}' if new['occ'] is not None else ''}[new['kind']]
+                 'rpP': f' -Occluders {scene[-1]}'}[new['kind']]
         spec = {'kind': 'boxels', 'argv': argv, 'config': 'R', 'tabletop_of': tabletop, 'new': True,
                 'launcher': f'run boxels -Seed {new["seed"]}{words} -Headless'}
     else:

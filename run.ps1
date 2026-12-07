@@ -68,7 +68,7 @@ param(
     [switch]$Gen,
     [string]$Scene = 'random-pairs',
     [string]$Goal = 'holding',
-    [int]$Occluders = 2,
+    [string]$Occluders = '',      # blocks: a count or LO-HI; empty: random-pairs draws per instance from 1-4 (Hani 2026-12-06), other scenes 2
     [ValidateSet('', 'boxel', 'centred', 'on')][string]$Look = '',
     [ValidateSet('', 'arm')][string]$Eye = '',
     [double]$Squeeze = 0,
@@ -300,7 +300,11 @@ function New-Run([int]$seedNo) {
         $cmd = "cd $S && PYTHONHASHSEED=0 $PY $mine$extra"
     } else {
         $nogui = if ($Headless) { ' --no-gui' } else { '' }
-        $mine = "test_full_pipeline.py$nogui --scene $Scene --seed $seedNo --goal $Goal --n-occluders $Occluders"
+        # Blocks: a count or a range LO-HI; without -Occluders random-pairs draws per
+        # instance from 1-4 (Hani 2026-12-06) and every other scene keeps 2 as before.
+        $occ = if ($Occluders) { $Occluders } elseif ($Scene -eq 'random-pairs') { '1-4' } else { '2' }
+        if ($occ -notmatch '^\d+(-\d+)?$') { Write-Host "run: -Occluders takes a whole number or a range LO-HI, not '$occ'"; exit 2 }
+        $mine = "test_full_pipeline.py$nogui --scene $Scene --seed $seedNo --goal $Goal --n-occluders $occ"
         # The page beside our own window (gui_page.py; Hani, 2026-11-22): a window run asks
         # for it unless -NoPage.  $page is a word of this run alone: the page's server gives
         # it back, so that the page opened below is this run's and no other's.

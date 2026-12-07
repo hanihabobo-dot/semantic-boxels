@@ -112,8 +112,8 @@ def test_run_ps1_passes_exactly_the_cells_flags(arm):
         printed = proc.stdout.strip()
         assert '\n' not in printed and 'wsl' not in printed.split('&&')[0].split()[0:1]
         got = pv.flags_of([TB] + printed.split(TB, 1)[1].split())
-        if '--n-occluders' not in dict(want):       # run.ps1 always passes its own (default 2); the stack scene ignores it
-            want = want + [('--n-occluders', '2')]
+        if '--n-occluders' not in dict(want):       # run.ps1 always passes its own: random-pairs 1-4, else 2 (stack ignores it)
+            want = want + [('--n-occluders', '1-4' if dict(want).get('--scene', 'random-pairs') == 'random-pairs' else '2')]
         assert sorted(got, key=lambda t: t[0]) == sorted(want, key=lambda t: t[0]), printed
         assert '--no-gui' not in printed and '--log-level' not in printed
 

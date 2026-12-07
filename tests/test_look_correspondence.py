@@ -419,4 +419,4 @@ def test_the_look_switch_names_one_look(value):
     on = _dry(ROOT / 'run.ps1', f'boxels -Seed 3 -Headless -Look {value}')
     assert on.count('--look') == 1
     assert on.replace(f' --look {value}', ' --look boxel', 1) == bare
-    assert f"--n-occluders 2 --look {value} --eye arm" in on
+    assert f"--n-occluders 1-4 --look {value} --eye arm" in on

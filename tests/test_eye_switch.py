@@ -229,7 +229,7 @@ def test_run_boxels_names_the_papers_setup_without_an_option():
     bare = _dry(ROOT / 'run.ps1', 'boxels -Seed 3 -Headless')
     arm = _dry(ROOT / 'run.ps1', 'boxels -Seed 3 -Headless -Eye arm')
     assert arm == bare and bare.count('--eye') == 1
-    assert "--n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm'" in bare
+    assert "--n-occluders 1-4 --look boxel --eye arm --interior-regions on --hide-from arm'" in bare
 
 
 @needs_pwsh

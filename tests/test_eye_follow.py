@@ -731,9 +731,13 @@ def test_the_audit_runs_the_scene_run_boxels_builds():
     audit = _audit()
     text = (ROOT / 'run.ps1').read_text(encoding='utf-8')
     default = {name: re.search(rf"\[(?:string|int)\]\${name} = '?([\w-]+)'?", text).group(1)
-               for name in ('Scene', 'Goal', 'Occluders')}
+               for name in ('Scene', 'Goal')}
+    # -Occluders is empty by default: random-pairs then draws from 1-4 (Hani 2026-12-06)
+    assert re.search(r"\[string\]\$Occluders = ''", text)
+    assert "elseif ($Scene -eq 'random-pairs') { '1-4' }" in text
+    assert default['Scene'] == 'random-pairs'
     assert audit.RUN_BOXELS == ['--scene', default['Scene'], '--goal', default['Goal'],
-                                '--n-occluders', default['Occluders']]
+                                '--n-occluders', '1-4']
     assert audit.ARM_ONLY == ['--no-gui', '--look', 'boxel', '--eye', 'arm']
 
 

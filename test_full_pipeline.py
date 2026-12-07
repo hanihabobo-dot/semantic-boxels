@@ -3485,6 +3485,9 @@ if __name__ == "__main__":
     run_config = {
         "scene":        args.scene,
         "n_occluders":  effective_n_occluders,
+        # --n-occluders as asked: a count, or the range the count above was
+        # drawn from (world_scenes.occluder_count); written always.
+        "n_occluders_range": getattr(args, 'n_occluders_range', str(args.n_occluders)),
         "n_targets":    effective_n_targets,
         "n_hidden":     effective_n_hidden,
         "n_extra_distractors": args.n_extra_distractors,

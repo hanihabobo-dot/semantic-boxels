@@ -105,7 +105,7 @@ case "$what" in
 esac
 
 seed_words=() draw_words=() extra=()
-headless=0 size=5 gen=0 scene=random-pairs goal=holding occluders=2
+headless=0 size=5 gen=0 scene=random-pairs goal=holding occluders=''
 look='' eye='' squeeze='' screenshots=0 music=0 sfx=0 voice=0 dry=0
 taking=''        # the list a bare word joins: seed or draw (as -Seed 118 102 does in run.ps1)
 # Seeds typed as bare words ahead of any pipeline flag (./run.sh tampura 118 102) are given
@@ -163,7 +163,9 @@ if [ ${#seeds[@]} -eq 0 ] || [ $bad = 1 ]; then
     exit 2
 fi
 for i in "${!seeds[@]}"; do seeds[i]=$((10#${seeds[i]})); done
-[[ "$size" =~ ^[0-9]+$ && "$occluders" =~ ^[0-9]+$ ]] || { say 'run: --size and --occluders take a whole number'; exit 2; }
+# Blocks: without --occluders random-pairs draws per instance from 1-4 (Hani 2026-12-06), other scenes 2.
+[ -n "$occluders" ] || { [ "$scene" = random-pairs ] && occluders=1-4 || occluders=2; }
+[[ "$size" =~ ^[0-9]+$ && "$occluders" =~ ^[0-9]+(-[0-9]+)?$ ]] || { say 'run: --size takes a whole number, --occluders a whole number or a range LO-HI'; exit 2; }
 if [ "$what" = tampura ] && [ $gen = 1 ]; then
     missing=()
     for one in "${seeds[@]}"; do

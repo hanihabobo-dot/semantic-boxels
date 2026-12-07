@@ -65,7 +65,7 @@ run kill                     # end every one of them
 run help                     # the usage header of run.ps1
 ```
 
-`boxels` runs `test_full_pipeline.py --scene random-pairs --seed <seed> --goal holding --n-occluders 2 --look boxel --eye arm --interior-regions on --hide-from arm` (the look from a boxel, the arm camera, and a scene whose targets are hidden from the arm camera's first view); no seed runs that the command does not name: without `-Seed` one is drawn at random and printed, and `-Seed` with that number runs it again. `-Scene`, `-Seed`, `-Goal` and `-Occluders` change those values, and a run's files land in `logs/run_<timestamp>/`. `run tampura` runs the bridge driver (below), with its files under `archive/tampura_bridge_plan_2026-10-25/bf/gui_runs/`. With several seeds the runs go one after another and end with one line per seed (its outcome, wall time and, for `run tampura`, its folder); closing a GUI window goes on with the next seed, Ctrl-C stops the list, and so does another pipeline run still going when the next seed is due.
+`boxels` runs `test_full_pipeline.py --scene random-pairs --seed <seed> --goal holding --n-occluders 1-4 --look boxel --eye arm --interior-regions on --hide-from arm` (the look from a boxel, the arm camera, and a scene whose targets are hidden from the arm camera's first view); no seed runs that the command does not name: without `-Seed` one is drawn at random and printed, and `-Seed` with that number runs it again. `-Scene`, `-Seed`, `-Goal` and `-Occluders` change those values, and a run's files land in `logs/run_<timestamp>/`. `run tampura` runs the bridge driver (below), with its files under `archive/tampura_bridge_plan_2026-10-25/bf/gui_runs/`. With several seeds the runs go one after another and end with one line per seed (its outcome, wall time and, for `run tampura`, its folder); closing a GUI window goes on with the next seed, Ctrl-C stops the list, and so does another pipeline run still going when the next seed is due.
 
 | Switch | Effect |
 |--------|--------|
@@ -112,9 +112,9 @@ The eye PNGs (`eye_<k>_camera.png`, and `eye_<k>_gui.png` under the GUI) are wri
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--scene default\|mixed\|scalability\|stack\|random-pairs` | `default` | Scene preset: the hand-placed scene (3 occluders, 4 targets, all boxes); diverse shapes; random placement with the counts below; N identical cubes without occluders; a fixed occluder count with a hidden-target count drawn per seed from 1 to `--n-occluders` |
+| `--scene default\|mixed\|scalability\|stack\|random-pairs` | `default` | Scene preset: the hand-placed scene (3 occluders, 4 targets, all boxes); diverse shapes; random placement with the counts below; N identical cubes without occluders; an occluder count drawn per seed from `--n-occluders` (a count or a range) with a hidden-target count drawn per seed from 1 to that count |
 | `--goal holding\|stack\|find-and-tray-stack` | `holding` | Hold the target, hidden or visible; build a tower of `--stack-height` cubes; a two-cube tower on a tray (a visible cube on the tray, a hidden cube found by sensing on top of it) |
-| `--n-occluders N` | `3` | Occluders (scalability and random-pairs scenes) |
+| `--n-occluders N\|LO-HI` | random-pairs `1-4`, else `3` | Occluders: a count, or for random-pairs a range drawn per seed, both ends included (scalability takes a count) |
 | `--n-targets N` | `4` | Targets (scalability scene) |
 | `--n-hidden N` | `0` | Targets that must be hidden from the camera at spawn (scalability scene with `--goal holding` or `find-and-tray-stack`; needs `--n-occluders >= 1`; capped at `--n-targets`; 0 leaves it to the RNG) |
 | `--n-extra-distractors N` | `0` | Visible distractor targets added to the hidden ones (random-pairs scene; `find-and-tray-stack` raises 0 to 1) |

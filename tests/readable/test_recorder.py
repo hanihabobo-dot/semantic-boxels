@@ -229,7 +229,7 @@ def test_new_tabletop_entries_are_run_boxels_headless_of_today():
     want = {'stackP7_look': ['stack', '7', 'stack', '0'], 'rpP0_look': ['random-pairs', '0', 'holding', '2'],
             'rpP1o3_look': ['random-pairs', '1', 'holding', '3']}
     launcher = {'stackP7_look': 'run boxels -Seed 7 -Scene stack -Goal stack -Occluders 0 -Headless',
-                'rpP0_look': 'run boxels -Seed 0 -Headless', 'rpP1o3_look': 'run boxels -Seed 1 -Occluders 3 -Headless'}
+                'rpP0_look': 'run boxels -Seed 0 -Occluders 2 -Headless', 'rpP1o3_look': 'run boxels -Seed 1 -Occluders 3 -Headless'}
     for name, values in want.items():
         e = rec.entry(name)
         mine = [x for pair in zip(flags, values) for x in pair]
@@ -303,7 +303,7 @@ def test_made_again_names_resolve_their_twins_and_refuse_the_other_forms():
         i = on['argv'].index('--log-level')
         assert off['argv'] == on['argv'][:i] + ['--m7', 'off'] + on['argv'][i:]
         assert (off['m7'], off['twin_of'], on['m7']) == ('off', name, 'default')
-    with pytest.raises(rec.EntryError, match='is what run boxels passes itself'):
+    with pytest.raises(rec.EntryError, match="is the count of this base"):
         rec.entry('rpP0o2_look')
     with pytest.raises(rec.EntryError, match='built without the occluder count'):
         rec.entry('stackP0o3_look')

@@ -51,7 +51,7 @@ CAMERA_TOL = gate_hooks.GateConfig.camera_tol
 ARM_ONLY = ['--no-gui', '--look', 'boxel', '--eye', 'arm']
 # The scene run.ps1's `run boxels` builds: its -Scene, -Goal and -Occluders
 # defaults (the seed is --seed, run.ps1's -Seed).
-RUN_BOXELS = ['--scene', 'random-pairs', '--goal', 'holding', '--n-occluders', '2']
+RUN_BOXELS = ['--scene', 'random-pairs', '--goal', 'holding', '--n-occluders', '1-4']
 # The frames named for each render, the caller of getCameraImage first.
 STACK_DEPTH = 6
 
