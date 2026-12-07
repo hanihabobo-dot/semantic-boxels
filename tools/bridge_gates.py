@@ -44,6 +44,14 @@ PINNED_COMMITS = {'tampura': 'cdddf14', 'tampura_environments': '4167c35'}
 # replaced the six star imports with guarded ones.  G13 accepts exactly this
 # file with exactly this content and fails on any other modification.
 DECLARED_THEIR_CHANGES = {
+    # Hani 2026-12-07 22:57: TAMPURA's zero-count crash fix (two lines, even split when a
+    # belief set's counts sum to 0: ab_probs and normalize, as normalize's docstring says).
+    'tampura': {
+        'tampura/structs.py':
+            '10e092ad6ac06f8a0d82628e198fc35828a2c55deb0cbb61d26222a2dd69e39b',
+        'tampura/solvers/policy_search.py':
+            '7ff49c852fdffe060218d269f373051599927391c8b64c6868ce9a2b0377d00a',
+    },
     'tampura_environments': {
         'tampura_environments/__init__.py':
             '9a64bea00c9ef6dcea6a8ee5b26a1f071a4366f053895509ddc32e45fe7b8ec4',
