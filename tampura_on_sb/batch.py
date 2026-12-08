@@ -464,6 +464,22 @@ def run_under_lock(a, cmd, cwd, env, console, cap, stop_at=None, pre=None, post=
     return rc, wall, killed_rc == -1, waited, load
 
 
+def object_spacing(a, seed):
+    """The spacing of this seed's scene in m, or None for the scene's own 0.15.
+    'gradient' (Hani 8 Dec 2026): 0.15 up to 5 blocks, 1 cm less for every
+    block more, never below 0.09 (a block is at most 6 cm wide: blocks never
+    touch).  A number: that spacing for every seed."""
+    s = getattr(a, 'object_spacing', None)   # a namespace without the flag: the scene's own
+    if not s:
+        return None
+    if s == 'gradient':
+        n = occluders_drawn(a, seed)
+        if n is None:
+            raise SystemExit('--object-spacing gradient: the block count of seed %d is unknown' % seed)
+        return round(max(0.09, 0.15 - 0.01 * max(0, n - 5)), 3)
+    return float(s)
+
+
 def sb_command(a, seed, arm='S'):
     """Our arm's command: what `run boxels -Seed N -Headless` prints, with the
     snapshot's path (and arm O's interpreter), at nice 10; arm U adds the uniform
@@ -472,6 +488,8 @@ def sb_command(a, seed, arm='S'):
     env['PYTHONHASHSEED'] = '0'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     env['PYTHONUNBUFFERED'] = '1'      # the console shows `Target:` the moment it is printed
+    if object_spacing(a, seed):        # Hani 8 Dec: crowded scenes, every arm the same spacing
+        env['SB_OBJECT_SPACING'] = str(object_spacing(a, seed))
     lib = pddlstream_lib(a)
     if lib:
         env['PDDLSTREAM_PATH'] = lib    # a snapshot has no ../pddlstream_lib of its own
@@ -696,7 +714,8 @@ def episode_s(a, seed, stamp, arm='S', s_target=None):
         a, seed, d, a.cap, mem=mem, label='seed %d arm %s' % (seed, arm), arm=arm)
     row = {'arm': arm, 'seed': seed, 'attempt': 0, 'run_dir': d, 'rc': rc,
            'wall_s': round(wall, 3), 'lock_wait_s': round(waited, 1), 'timed_out': timed_out,
-           'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders, 'occluders_drawn': occluders_drawn(a, seed)},
+           'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders, 'occluders_drawn': occluders_drawn(a, seed),
+                     'object_spacing_m': object_spacing(a, seed) or 0.15},
            'harvest': harvest}
     text = ''
     runs = sorted(glob.glob(os.path.join(d, 'logs', 'run_*')))
@@ -781,6 +800,8 @@ def t_command(a, d, seed, target):
     env['VIRTUAL_ENV'] = TW + '/.venv'
     env['PYTHONPATH'] = a.glue
     env['PYTHONHASHSEED'] = '0'
+    if object_spacing(a, seed):        # Hani 8 Dec: the same spacing as our arms (sb_env builds our scene)
+        env['SB_OBJECT_SPACING'] = str(object_spacing(a, seed))
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     env.pop('PYTHONHOME', None)
     cmd = NICE + [PY_T, '-u', os.path.join(a.glue, 'tampura_on_sb', 'run_planner.py'),
@@ -973,6 +994,11 @@ def main():
                     help='blocks per instance: a count N or a range LO-HI drawn per instance '
                          '(world_scenes.occluder_count; Hani 2026-12-06: 1-4); both arms get '
                          'the same count for the same seed')
+    ap.add_argument('--object-spacing', default=None,
+                    help='centre-to-centre spacing of spawned objects: a number in m, or '
+                         '"gradient" = 0.15 up to 5 blocks, 1 cm less per block more, at least '
+                         '0.09 (default: the scene\'s 0.15); every arm gets the same '
+                         '(Hani 8 Dec 2026: crowded scenes)')
     ap.add_argument('--cap', type=int, default=1800,
                     help='wall cap per episode, s (C2: 1800 on the laptop, Hani\'s pick D11 a); an '
                          'episode over it is ended and is a failure of its arm')

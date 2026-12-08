@@ -7,12 +7,20 @@
 sight).  ``BoxelTestEnv`` in ``boxel_env`` inherits the class.
 """
 
+import os
+
 import numpy as np
 import pybullet as p
 from typing import List, Tuple, Optional
 
 from world.world_scenes import ObjectSpec
 from world import hide_from
+
+# Hani 8 Dec 2026, crowded scenes: the centre-to-centre spacing of spawned
+# objects (_random_xy_positions' margin, 0.15 m since 21 Aug 2026).  The
+# environment variable SB_OBJECT_SPACING (metres) sets it for every arm,
+# TAMPURA's too (its scene is built by this code); unset, it is 0.15.
+OBJECT_SPACING_M = float(os.environ.get('SB_OBJECT_SPACING') or 0.15)
 
 # A body's distance from the tray's footprint, beyond the tray's half side:
 # the largest half width of a scene's cubes and blocks (about 0.035 m) and
@@ -47,7 +55,7 @@ class WorldPlacement:
         return abs(x - txy[0]) >= reach or abs(y - txy[1]) >= reach
 
     def _random_xy_positions(self, n: int, rng: np.random.RandomState,
-                             margin: float = 0.15,
+                             margin: float = OBJECT_SPACING_M,
                              edge_margin: float = 0.10,
                              constrain_to_reach: bool = False,
                              reach_radius: Optional[float] = None,
