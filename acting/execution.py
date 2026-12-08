@@ -2618,6 +2618,9 @@ def register_new_detections(*, env, registry, belief, viz, detections,
                 shadows.append(s_id)
                 shadow_occluder_map[s_id] = [name]
                 boxel_centers[s_id] = sp.center
+                if uniform_grid.keeps_whole(sp):
+                    # --grid-scope all: a cell added again starts unknown (cc review 8 Dec, #2).
+                    belief.remove_shadow(s_id)
                 belief.add_shadow(s_id)
                 n_shadows += 1
             # BF#65 option 1 (no-op with --interior-regions off): a newly
@@ -3625,6 +3628,9 @@ def _register_discovered_bodies(
                 # fragment exists, or get_unknown_shadows() never
                 # lists it and the loop can exit "all searched"
                 # with it unsensed.
+                if uniform_grid.keeps_whole(sp):
+                    # --grid-scope all: a cell added again starts unknown (cc review 8 Dec, #2).
+                    belief.remove_shadow(s_id)
                 belief.add_shadow(s_id)
 
         # M7 (TB-46 review b3): one row per body found here, for G5
