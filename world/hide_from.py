@@ -22,6 +22,7 @@ import numpy as np
 import pybullet as p
 
 from acting import robot_utils
+from world.world_scenes import SCENE_SCALE   # Hani 8 Dec: crowded scenes
 
 HIDE_FROM_CHOICES = ('fixed', 'arm')
 
@@ -110,7 +111,7 @@ def redraws_blocks(scene_config) -> bool:
 
 
 def redraw_blocks(env, rng, n_hidden: int, occluder_info, reserved_xys,
-                  hidden_margin: float = 0.10):
+                  hidden_margin: float = 0.10 * SCENE_SCALE):   # Hani 8 Dec: crowded scenes
     """Draw the blocks' places again until the scene's hidden targets can be
     hidden behind them: ``(hidden_xys, occluder_info, reserved_xys)`` of the
     first layout that works, with the blocks standing there in both clients;

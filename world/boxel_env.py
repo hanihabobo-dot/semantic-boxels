@@ -32,7 +32,7 @@ from console.visualization import (BoxelVisualizer,
 from world.world_scenes import (ObjectShape, OBJECT_COLORS, ObjectSpec, SceneConfig,
                           default_scene, mixed_shapes_scene, stack_scene,
                           scalability_scene, random_pairs_scene)
-from world.world_placement import WorldPlacement
+from world.world_placement import WorldPlacement, HIDDEN_SPACING_M
 from world import hide_from
 
 # BF#59 solver_iters: the switch of the executing world's solver iterations
@@ -939,7 +939,7 @@ class BoxelTestEnv(WorldPlacement):
                     target_specs=cfg.targets[:n_hidden],
                     occluder_info=occluder_info,
                     rng=rng,
-                    hidden_margin=0.10,
+                    hidden_margin=HIDDEN_SPACING_M,   # 0.10 x SB_SCENE_SCALE (Hani 8 Dec)
                     reserved_xys=reserved_xys,
                     constrain_to_reach=cfg.constrain_to_reach,
                 )

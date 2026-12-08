@@ -11,10 +11,21 @@ from there.  This module imports no pybullet: it describes a scene, the
 environment spawns it.
 """
 
+import os
+
 import numpy as np
 from typing import List, Dict, Optional
 from dataclasses import dataclass, field
 from enum import Enum
+
+# Hani 8 Dec 2026, crowded scenes: past the block count the table can place,
+# the count stays and the scene gets smaller, everything by the same factor.
+# The environment variable SB_SCENE_SCALE (unset = 1) multiplies the size of
+# every block and target here (scalability_scene) and the spacing between
+# objects and between hidden targets (world_placement).  Every arm gets it,
+# TAMPURA's too (its scene is built by this code).  Table, robot and the
+# window's edges stay as they are.
+SCENE_SCALE = float(os.environ.get('SB_SCENE_SCALE') or 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -303,18 +314,19 @@ def scalability_scene(n_occluders: int = 3, n_targets: int = 4,
     # positive and multiple hidden targets can sit behind the same
     # occluder; the raycast verifier backstops the guarantee either
     # way (pre-flight fails loud; seed retry removed 2026-08-23).
+    s = SCENE_SCALE                 # Hani 8 Dec: crowded scenes (1 = as before)
     occluders = []
     for _ in range(n_occluders):
-        xy_half = rng.uniform(0.025, 0.030)
-        z_half = rng.uniform(0.050, 0.075)
+        xy_half = rng.uniform(0.025, 0.030) * s
+        z_half = rng.uniform(0.050, 0.075) * s
         occluders.append(
             ObjectSpec(ObjectShape.BOX, [xy_half, xy_half, z_half],
                        mass=0.5)
         )
-    target_half_max = 0.020  # C-09: target_extent declares twice this
+    target_half_max = 0.020 * s  # C-09: target_extent declares twice this
     targets = [
         ObjectSpec(ObjectShape.BOX,
-                   [rng.uniform(0.015, target_half_max)] * 3,
+                   [rng.uniform(0.015 * s, target_half_max)] * 3,
                    mass=0.1)
         for _ in range(n_targets)
     ]

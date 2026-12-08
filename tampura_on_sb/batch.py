@@ -490,6 +490,8 @@ def sb_command(a, seed, arm='S'):
     env['PYTHONUNBUFFERED'] = '1'      # the console shows `Target:` the moment it is printed
     if object_spacing(a, seed):        # Hani 8 Dec: crowded scenes, every arm the same spacing
         env['SB_OBJECT_SPACING'] = str(object_spacing(a, seed))
+    if getattr(a, 'scene_scale', None):                # Hani 8 Dec: smaller blocks, every arm the same factor
+        env['SB_SCENE_SCALE'] = str(getattr(a, 'scene_scale', None))
     lib = pddlstream_lib(a)
     if lib:
         env['PDDLSTREAM_PATH'] = lib    # a snapshot has no ../pddlstream_lib of its own
@@ -715,7 +717,8 @@ def episode_s(a, seed, stamp, arm='S', s_target=None):
     row = {'arm': arm, 'seed': seed, 'attempt': 0, 'run_dir': d, 'rc': rc,
            'wall_s': round(wall, 3), 'lock_wait_s': round(waited, 1), 'timed_out': timed_out,
            'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders, 'occluders_drawn': occluders_drawn(a, seed),
-                     'object_spacing_m': object_spacing(a, seed) or 0.15},
+                     'object_spacing_m': round((object_spacing(a, seed) or 0.15) * (getattr(a, 'scene_scale', None) or 1.0), 4),
+                     'scene_scale': getattr(a, 'scene_scale', None) or 1.0},
            'harvest': harvest}
     text = ''
     runs = sorted(glob.glob(os.path.join(d, 'logs', 'run_*')))
@@ -802,6 +805,8 @@ def t_command(a, d, seed, target):
     env['PYTHONHASHSEED'] = '0'
     if object_spacing(a, seed):        # Hani 8 Dec: the same spacing as our arms (sb_env builds our scene)
         env['SB_OBJECT_SPACING'] = str(object_spacing(a, seed))
+    if getattr(a, 'scene_scale', None):                # Hani 8 Dec: the same factor as our arms
+        env['SB_SCENE_SCALE'] = str(getattr(a, 'scene_scale', None))
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     env.pop('PYTHONHOME', None)
     cmd = NICE + [PY_T, '-u', os.path.join(a.glue, 'tampura_on_sb', 'run_planner.py'),
@@ -999,6 +1004,10 @@ def main():
                          '"gradient" = 0.15 up to 5 blocks, 1 cm less per block more, at least '
                          '0.09 (default: the scene\'s 0.15); every arm gets the same '
                          '(Hani 8 Dec 2026: crowded scenes)')
+    ap.add_argument('--scene-scale', type=float, default=None,
+                    help='factor on the size of every block and target and on the spacing '
+                         'between objects (default 1); every arm gets the same (Hani 8 Dec '
+                         '2026: past the block count that places, keep it, make all smaller)')
     ap.add_argument('--cap', type=int, default=1800,
                     help='wall cap per episode, s (C2: 1800 on the laptop, Hani\'s pick D11 a); an '
                          'episode over it is ended and is a failure of its arm')

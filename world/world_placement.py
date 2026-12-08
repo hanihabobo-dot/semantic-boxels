@@ -13,14 +13,17 @@ import numpy as np
 import pybullet as p
 from typing import List, Tuple, Optional
 
-from world.world_scenes import ObjectSpec
+from world.world_scenes import ObjectSpec, SCENE_SCALE
 from world import hide_from
 
 # Hani 8 Dec 2026, crowded scenes: the centre-to-centre spacing of spawned
 # objects (_random_xy_positions' margin, 0.15 m since 21 Aug 2026).  The
 # environment variable SB_OBJECT_SPACING (metres) sets it for every arm,
 # TAMPURA's too (its scene is built by this code); unset, it is 0.15.
-OBJECT_SPACING_M = float(os.environ.get('SB_OBJECT_SPACING') or 0.15)
+OBJECT_SPACING_M = float(os.environ.get('SB_OBJECT_SPACING') or 0.15) * SCENE_SCALE
+# The least distance between two hidden targets (0.10 m), times the same
+# factor (world_scenes.SCENE_SCALE, Hani 8 Dec: everything scales).
+HIDDEN_SPACING_M = 0.10 * SCENE_SCALE
 
 # A body's distance from the tray's footprint, beyond the tray's half side:
 # the largest half width of a scene's cubes and blocks (about 0.035 m) and
@@ -171,7 +174,7 @@ class WorldPlacement:
         target_specs: List[ObjectSpec],
         occluder_info: List[Tuple[Tuple[float, float], float]],
         rng: np.random.RandomState,
-        hidden_margin: float = 0.10,
+        hidden_margin: float = HIDDEN_SPACING_M,
         reserved_xys: Optional[List[List[float]]] = None,
         constrain_to_reach: bool = False,
         reach_radius: Optional[float] = None,

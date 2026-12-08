@@ -3563,6 +3563,7 @@ if __name__ == "__main__":
     run_config["grid_scope"] = getattr(args, 'grid_scope', 'free')        # Hani 8 Dec
     from world import world_placement as _wp                               # Hani 8 Dec: crowded scenes
     run_config["object_spacing_m"] = _wp.OBJECT_SPACING_M
+    run_config["scene_scale"] = _wp.SCENE_SCALE                            # Hani 8 Dec: smaller blocks
     run_config["eye_start_joints"] = getattr(args, 'eye_start_joints', '')
     # --eye-start-tilt, only when given (the joints above are its joints).
     if getattr(args, 'eye_start_tilt', None) is not None:
