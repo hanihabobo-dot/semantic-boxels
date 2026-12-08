@@ -158,14 +158,15 @@ TARGET_RE = re.compile(r'^\s*Target: (\w+)', re.M)
 # from the arm camera's start view).
 SB_TABLE_FLAGS = ['--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on',
                   '--hide-from', 'arm']
-# Our pipeline's two arms and what each adds to the command: S as `run boxels` runs it, U on the
-# driver's uniform free-space grid.
-ARM_FLAGS = {'S': [], 'U': ['--baseline', 'uniform']}
+# Our pipeline's arms and what each adds to the command: S as `run boxels` runs it, U on the
+# driver's uniform free-space grid, G on the same grid over the whole workspace (Hani 8 Dec).
+ARM_FLAGS = {'S': [], 'U': ['--baseline', 'uniform'],
+             'G': ['--baseline', 'uniform', '--grid-scope', 'all']}
 OUR_ARMS = tuple(ARM_FLAGS)
 ARMS = OUR_ARMS + ('T',)        # the run order on a seed: S names the target, U and T come after
 # The driver's grid choices (pipeline_args.py): in --sb-extra-args they would set arm S's grid as
 # well as U's, so they are refused there.
-GRID_FLAGS = ('--baseline', '--uniform-cell-size', '--min-boxel-size')
+GRID_FLAGS = ('--baseline', '--grid-scope', '--uniform-cell-size', '--min-boxel-size')
 # Parses an argument list with the snapshot's own parser, the driver's first step
 # (pipeline_args.parse_pipeline_args): exit 0 when the driver takes it, else argparse's exit 2.
 PARSE_CHECK = ('import sys; sys.path.insert(0, sys.argv[1]); import pipeline_args; '
@@ -364,7 +365,7 @@ def driver_refuses(a, arms):
     grid, --sb-extra-args); S's command also serves the set-up-only pass that names arm T's
     target."""
     ours = [arm for arm in OUR_ARMS if arm in arms or (arm == 'S' and 'T' in arms)]
-    if not (sb_extra_args(a) or 'U' in ours):
+    if not (sb_extra_args(a) or 'U' in ours or 'G' in ours):
         return []
     seed = (parse_seeds(getattr(a, 'seeds', None) or '0') or [0])[0]
     driver = os.path.join(a.sb_snapshot, 'test_full_pipeline.py')
@@ -706,7 +707,7 @@ def episode_s(a, seed, stamp, arm='S', s_target=None):
                 text += f.read()
     m = TARGET_RE.search(text)
     row['target'] = m.group(1) if m else None
-    if arm == 'U':
+    if arm in ('U', 'G'):
         row['target_S'] = s_target
         row['target_matches_S'] = (None if s_target is None or row['target'] is None
                                    else row['target'] == s_target)
@@ -977,7 +978,7 @@ def main():
                          'episode over it is ended and is a failure of its arm')
     ap.add_argument('--wait-max', type=int, default=3600, help='longest wait for a foreign run, s')
     ap.add_argument('--arms', default='S,T',
-                    help='comma list in run order, from S, U, T (S before U and T: its console names '
+                    help='comma list in run order, from S, U, G, T (S before U, G and T: its console names '
                          'the target); the merged table runs S,U,T')
     ap.add_argument('--sb-extra-args', default='',
                     help='added to the commands of arms S and U alike, split on spaces (for example '
@@ -1012,7 +1013,7 @@ def main():
     unknown = [x for x in arms if x not in ARMS]
     if unknown or len(set(arms)) != len(arms):
         raise SystemExit('--arms: each of %s at most once, got %s' % ('/'.join(ARMS), a.arms))
-    if 'S' in arms and any(arms.index('S') > arms.index(x) for x in ('U', 'T') if x in arms):
+    if 'S' in arms and any(arms.index('S') > arms.index(x) for x in ('U', 'G', 'T') if x in arms):
         raise SystemExit('--arms: S runs before U and T on every seed (they take or check the target '
                          'S names)')
     # argparse also takes a flag's unambiguous prefix (`--base`), so a prefix is refused too

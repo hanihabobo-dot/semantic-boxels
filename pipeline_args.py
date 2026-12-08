@@ -28,7 +28,7 @@ meanings are in the help text):
       own window
     FastDownward's search   --planner
     Plan B's search         --task-search
-    free space              --baseline  --uniform-cell-size  --min-boxel-size
+    free space              --baseline  --grid-scope  --uniform-cell-size  --min-boxel-size
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
                             --telemetry-period  --telemetry-heartbeat
     time limit              --max-plan-time
@@ -468,6 +468,16 @@ def parse_pipeline_args(argv=None):
              'uniform_grid.py); only the per-cell label mutates over '
              'time, the lattice positions stay fixed across replans.',
     )
+    # Hani 8 Dec 2026, after the meeting: the grid over the WHOLE workspace.
+    parser.add_argument(
+        '--grid-scope', choices=['free', 'all'], default='free',
+        help="With --baseline uniform: free (the default, the thesis grid) "
+             "cuts only free space into cells; all puts the same lattice "
+             "over the whole workspace: every hidden region (shadows, the "
+             "part the first image misses) becomes the whole cells it "
+             "shares volume with, one unknown region per cell, and the "
+             "cells objects stand in are never free (world/uniform_grid.py). "
+             "The domain is unchanged.  Refused without --baseline uniform.")
     parser.add_argument(
         '--uniform-cell-size',
         type=float,

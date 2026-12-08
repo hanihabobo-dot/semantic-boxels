@@ -13,6 +13,7 @@ import numpy as np
 from sensing import arm_eye
 from console import gui_page
 from world import interior_regions
+from world import uniform_grid
 from planning import streams
 from world.boxel_data import BoxelRegistry, BoxelType
 from world.cell_merger import merge_free_space_cells
@@ -207,6 +208,15 @@ def first_observation(st, env):
         all_known = all_known + _unseen
         print(f"  [eye] {len(_unseen)} unseen regions: the part of the table "
               f"the first image does not show")
+    if uniform_grid.whole(env):
+        # Hani 8 Dec: --grid-scope all.  Every hidden region (shadows and the
+        # part the first image misses) becomes the whole lattice cells it
+        # shares volume with; free space below is the cells left over.
+        _n_hidden = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
+        all_known = uniform_grid.to_unknown_cells(env, all_known)
+        _n_cells = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
+        print(f"  [grid all] {_n_hidden} hidden regions -> {_n_cells} unknown "
+              f"cells of {env.uniform_grid_generator.cell_size:.3f} m")
     free_boxels = env.generate_free_space(all_known, visualize=False)
     # audit #10 — uniform baseline produces a strict static lattice;
     # CellMerger would collapse adjacent uniform cubes back into

@@ -56,6 +56,7 @@ from sensing import pose_belief
 from acting import slip_fixes
 from sensing import arm_eye            # path 9, --eye arm: the arm camera's frame rule (step 3)
 from world import interior_regions   # BF#65 option 1 (D6, M2): the region under a cover
+from world import uniform_grid       # --grid-scope all (Hani 8 Dec): hidden regions as whole cells
 from acting.robot_utils import (robot_model, solve_ik,
                          move_robot_smooth, open_gripper, close_gripper,
                          close_gripper_until_contact, pinch_axis,
@@ -2321,6 +2322,8 @@ def _shrink_shadow_fragment(registry, shadow_bd, blocked_min, blocked_max,
 
     Returns True when the fragment actually shrank.
     """
+    if uniform_grid.keeps_whole(shadow_bd):   # --grid-scope all: whole cells only
+        return False
     new_min = np.maximum(np.asarray(shadow_bd.min_corner, dtype=float),
                          np.asarray(blocked_min, dtype=float))
     new_max = np.minimum(np.asarray(shadow_bd.max_corner, dtype=float),
@@ -2600,6 +2603,9 @@ def register_new_detections(*, env, registry, belief, viz, detections,
                 physics_client=env.shadow_raycast_client)
             if shadow_parts:
                 obj_bd.is_occluder = True
+            # --grid-scope all: the new fragments as the whole unknown cells
+            # that are not unknown yet (no-op on any other grid).
+            shadow_parts = uniform_grid.new_unknown_cells(env, registry, shadow_parts)
             for sp in shadow_parts:
                 sp.created_by_boxel_id = name
                 sp.created_by_object = name
@@ -3599,6 +3605,8 @@ def _register_discovered_bodies(
         if shadow_parts:
             obj_bd.is_occluder = True
             table_z = env.table_surface_height
+            # --grid-scope all: as in register_new_detections.
+            shadow_parts = uniform_grid.new_unknown_cells(env, registry, shadow_parts)
             for sp in shadow_parts:
                 sp.created_by_boxel_id = obj_name
                 sp.created_by_object = obj_name

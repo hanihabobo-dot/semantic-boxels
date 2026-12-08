@@ -134,6 +134,7 @@ import math
 from acting import robot_utils
 from acting import slip_fixes
 from world import interior_regions   # BF#65 option 1 (D6, M2): the region under a cover
+from world import uniform_grid       # --grid-scope all (Hani 8 Dec): the grid over the whole workspace
 
 # BF#59 carry_trapezoid (proposals/carry_motion.md 2.2, with loss_dynamics'
 # carry_accel_limit merged into it by both reviews; STATE.md candidate 5).
@@ -1517,6 +1518,21 @@ def plan_or_stop(st, env, execution):
             "n_shadow_boxels": len(st.setup.registry.get_shadow_boxels()),
             "n_free_space_boxels": len(st.setup.registry.get_free_space_boxels()),
         })
+        if uniform_grid.whole(env):
+            # --grid-scope all: the whole grid this plan call sees, and which
+            # objects stand in which cells (a cell can be unknown too).
+            _grid = env.uniform_grid_generator
+            _occ = _grid.occupied(st.setup.registry.get_object_boxels())
+            st.counts.boxel_counts_per_replan[-1].update({
+                "grid_cells": _grid.n_cells(),
+                "grid_cell_size": round(float(_grid.cell_size), 4),
+                "grid_occupied_cells": len(_occ),
+                "grid_occupied": _occ,
+            })
+            print(f"  [grid all] {_grid.n_cells()} cells of {_grid.cell_size:.3f} m: "
+                  f"{len(st.setup.registry.get_free_space_boxels())} free, "
+                  f"{len(st.setup.registry.get_shadow_boxels())} unknown, "
+                  f"{len(_occ)} occupied")
     except Exception as e:
         print(f"  WARNING: could not snapshot per-replan boxel counts: {e}")
 
@@ -3291,6 +3307,11 @@ def main(gui=True, run_logger=None, scene_config=None,
     # run says --interior-regions on.  Set every run; it also clears the
     # previous run's "seen under a cover" log notes.
     interior_regions.configure(getattr(args, 'interior_regions', 'off'))
+    # Hani 8 Dec: --grid-scope all, the grid over the whole workspace
+    # (world/uniform_grid.py); set every run, refused without the grid.
+    uniform_grid.configure(getattr(args, 'grid_scope', 'free'))
+    if uniform_grid.SCOPE == 'all' and baseline != 'uniform':
+        raise SystemExit("--grid-scope all needs --baseline uniform")
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
     check_domain_matches_switches(st)
@@ -3539,6 +3560,7 @@ if __name__ == "__main__":
     # The region under a cover, and the arm's start configuration as typed
     # (empty: the default start, sensing/arm_eye.py).
     run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
+    run_config["grid_scope"] = getattr(args, 'grid_scope', 'free')        # Hani 8 Dec
     run_config["eye_start_joints"] = getattr(args, 'eye_start_joints', '')
     # --eye-start-tilt, only when given (the joints above are its joints).
     if getattr(args, 'eye_start_tilt', None) is not None:
