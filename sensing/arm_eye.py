@@ -43,8 +43,8 @@ image taken where the arm stands and judged only on what it holds wholly.
                      whole volume (up to the hidden target's height) is inside
                      the image.  Bodies inside the image hide what is behind
                      them; that part is the shadow code's, unchanged;
-  merge_cells        marked fine cells merged into few boxes: runs in each
-                     row, equal runs of consecutive rows stacked;
+  merge_cells        marked fine cells boxelized as the table's free space
+                     is: its octree, then its merger, called as they are;
   box_minus          a plain axis-aligned box difference;
   minus_known        boxes minus what the first scan's boxes claim;
   unseen_regions     the first image's own cut (PLAN 11.16): the unseen fine
@@ -61,6 +61,8 @@ import pybullet as p
 
 from acting import robot_utils
 from world.boxel_data import BoxelData, BoxelType
+from world.cell_merger import merge_free_space_cells
+from world.free_space import FreeSpaceGenerator
 
 EYE_MODES = ('fixed', 'arm')
 # The env attributes every fixed-camera path reads: boxel_env's
@@ -341,37 +343,27 @@ def unseen_fine_cells(camera_pose: np.ndarray, x_range: Sequence[float],
 def merge_cells(xs: Sequence[Tuple[float, float]], ys: Sequence[Tuple[float, float]],
                 marked: Sequence[Sequence[bool]], table_z: float, height: float
                 ) -> List[Tuple[np.ndarray, np.ndarray]]:
-    """The marked fine cells merged into boxes from the table top to
-    ``height`` above it.  In each row (one x tile) consecutive marked cells
-    are joined into runs along y; a run that is the same in consecutive rows
-    is stacked into one box along x.  So every box holds marked cells only,
-    no two boxes share a volume, and the boxes' union is the marked cells'
-    union.  The order is fixed (by a box's first row, then its first y
-    tile), so the same cells give the same list."""
-    spans = []          # (first row, last row, first y tile, last y tile)
-    open_runs = {}      # (first y tile, last y tile) -> first row
-    for i, row in enumerate(marked):
-        runs, start = [], None
-        for j, mark in enumerate(row):
-            if mark and start is None:
-                start = j
-            if not mark and start is not None:
-                runs.append((start, j - 1))
-                start = None
-        if start is not None:
-            runs.append((start, len(row) - 1))
-        for run in [r for r in open_runs if r not in runs]:
-            spans.append((open_runs.pop(run), i - 1) + run)
-        for run in runs:
-            open_runs.setdefault(run, i)
-    for run, first in open_runs.items():
-        spans.append((first, len(marked) - 1) + run)
-    spans.sort(key=lambda s: (s[0], s[2]))
+    """The marked fine cells boxelized as the table's free space is (Hani,
+    2026-12-08: "just reuse our boxelization on all unseen regions"): the
+    octree of world/free_space.py (FreeSpaceGenerator with its own minimum
+    size) over the window from the table top to ``height`` above it, every
+    cell not marked a known box, then the merger of world/cell_merger.py
+    (merge_free_space_cells), both called as they are.  A known cell goes in
+    1e-6 m smaller in x and y: the octree counts a node that only touches a
+    known box as not free, and would drop the marked cells next to it.  The
+    order is the merger's, so the same cells give the same list."""
     bottom = float(table_z)
     top = float(table_z) + float(height)
-    return [(np.array([xs[i0][0], ys[j0][0], bottom]),
-             np.array([xs[i1][1], ys[j1][1], top]))
-            for i0, i1, j0, j1 in spans]
+    octree = FreeSpaceGenerator(bottom, table_x_range=(xs[0][0], xs[-1][1]),
+                                table_y_range=(ys[0][0], ys[-1][1]))
+    octree.ws_max[2] = top
+    known = [BoxelData(boxel_type=BoxelType.OBJECT,
+                       min_corner=np.array([x0 + 1e-6, y0 + 1e-6, bottom]),
+                       max_corner=np.array([x1 - 1e-6, y1 - 1e-6, top]))
+             for i, (x0, x1) in enumerate(xs) for j, (y0, y1) in enumerate(ys)
+             if not marked[i][j]]
+    return [(b.min_corner, b.max_corner)
+            for b in merge_free_space_cells(octree.generate(known))]
 
 
 def box_minus(lo: Sequence[float], hi: Sequence[float], other_lo: Sequence[float],

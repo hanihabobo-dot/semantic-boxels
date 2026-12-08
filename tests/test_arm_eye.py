@@ -2,8 +2,8 @@
 
 No episode, no planner: a camera pose, the image's frame test, and the part of
 the table the first image does not show as hidden regions: the fine cells out
-of the frame merged into few boxes, minus the first scan's boxes (PLAN 11.16,
-the first image's own cut).  The wired case, on a scene of ours, is in
+of the frame boxelized by the table's own octree and merger, minus the first
+scan's boxes (PLAN 11.16, the first image's own cut).  The wired case, on a scene of ours, is in
 tests/test_eye_switch.py.
 """
 import math
@@ -125,9 +125,11 @@ F = (H / 2.0) / math.tan(math.radians(robot_utils.WRIST_CAMERA_FOV_DEG) / 2.0)
 # frame holds x -0.012 to 0.612 and y -0.232 to 0.232, so the fine cells of
 # x 0 to 0.6, y -0.2 to 0.2 are seen.
 DOWN = _down(0.3, 0.0, TABLE_Z + HEIGHT + 0.525)
-# The four strips around that rectangle as (x0, y0, x1, y1), first row first.
-STRIPS = [(-0.1, -0.4, 0.0, 0.4), (0.0, -0.4, 0.6, -0.2),
-          (0.0, 0.2, 0.6, 0.4), (0.6, -0.4, 0.7, 0.4)]
+# The four boxels the table's octree and merger make around that rectangle,
+# as (x0, y0, x1, y1), in the merger's order: two full strips at the window's
+# y ends, then the pieces between them at its x ends.
+AROUND = [(-0.1, -0.4, 0.7, -0.2), (-0.1, 0.2, 0.7, 0.4),
+          (-0.1, -0.2, 0.0, 0.2), (0.6, -0.2, 0.7, 0.2)]
 # Case 3's known boxes: an object box taller than the regions, from the image
 # into the far strip, and a shadow fragment lower than the regions, from the
 # image into a side strip.
@@ -231,16 +233,16 @@ def test_a_taller_target_leaves_fewer_seen_cells():
     assert seen(tall) <= seen(low)
 
 
-def test_straight_down_the_unseen_part_is_four_strips_around_the_image():
-    """Case 1: rows run along y and stack along x, so the part out of the
-    frame is two full strips at the window's x ends and two strips between
-    them, before and after the image."""
+def test_straight_down_the_unseen_part_is_four_boxels_around_the_image():
+    """Case 1: the table's octree and merger make the part out of the frame
+    two full strips at the window's y ends and two pieces between them,
+    before and after the image."""
     d = 0.525
     assert (W / 2.0 - arm_eye.FRAME_MARGIN_PX) * d / F == pytest.approx(0.312, abs=1e-3)
     assert (H / 2.0 - arm_eye.FRAME_MARGIN_PX) * d / F == pytest.approx(0.232, abs=1e-3)
     boxes = arm_eye.unseen_regions(DOWN, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT)
     assert len(boxes) == 4
-    assert np.allclose(_xy(boxes), STRIPS, atol=EPS)
+    assert np.allclose(_xy(boxes), AROUND, atol=EPS)
     _assert_exact(boxes, _cells(DOWN))
     area = sum((hi[0] - lo[0]) * (hi[1] - lo[1]) for lo, hi in boxes)
     assert area == pytest.approx(0.8 * 0.8 - 0.6 * 0.4)
@@ -248,15 +250,14 @@ def test_straight_down_the_unseen_part_is_four_strips_around_the_image():
 
 def test_at_the_home_view_the_regions_are_the_unseen_cells_exactly_and_replay():
     """Case 2: TAMPURA's home view, tilted 38.5 degrees: the same exactness,
-    fewer boxes than unseen cells, a fixed order, the same list twice."""
+    fewer boxes than unseen cells, the same list twice (the merger's
+    order)."""
     cells = _cells(POSE_A)
     n_unseen = sum(1 for *_, seen in cells if not seen)
     assert 0 < n_unseen < len(cells)
     boxes = arm_eye.unseen_regions(POSE_A, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT)
     _assert_exact(boxes, cells)
     assert len(boxes) < n_unseen
-    keys = [(round(float(lo[0]), 9), round(float(lo[1]), 9)) for lo, _ in boxes]
-    assert keys == sorted(keys) and len(set(keys)) == len(keys)     # first row, then first y tile
     again = arm_eye.unseen_regions(POSE_A, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT)
     assert len(again) == len(boxes)
     assert all(np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1])
@@ -264,20 +265,22 @@ def test_at_the_home_view_the_regions_are_the_unseen_cells_exactly_and_replay():
 
 
 def test_known_boxes_out_of_the_frame_take_their_part_of_the_unseen_regions():
-    """Case 3, traced: the side strip loses the shadow fragment's volume and
-    leaves four pieces (beside it in x, behind it in y, over it), the far
-    strip loses the object box's and leaves three.  No region shares a volume
+    """Case 3, traced: the strip at the window's far y end loses the shadow
+    fragment's volume and leaves four pieces (beside it in x, behind it in y,
+    over it), the piece at the far x end loses the object box's and leaves
+    three.  No region shares a volume
     with a known box or another region, and a point lies in a region exactly
     when its fine cell is unseen and no known box holds it."""
     known = [_known(BoxelType.OBJECT, *OBJ), _known(BoxelType.SHADOW, *SHADOW)]
     boxes = arm_eye.unseen_regions(DOWN, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT,
                                    known=known)
     t, z = TABLE_Z, TABLE_Z + HEIGHT
-    want = [(-0.1, -0.4, t, 0.0, 0.4, z), (0.0, -0.4, t, 0.6, -0.2, z),
-            (0.0, 0.2, t, 0.2, 0.4, z), (0.4, 0.2, t, 0.6, 0.4, z),
+    want = [(-0.1, -0.4, t, 0.7, -0.2, z),
+            (-0.1, 0.2, t, 0.2, 0.4, z), (0.4, 0.2, t, 0.7, 0.4, z),
             (0.2, 0.3, t, 0.4, 0.4, z), (0.2, 0.2, t + 0.03, 0.4, 0.3, z),
-            (0.65, -0.4, t, 0.7, 0.4, z), (0.6, -0.4, t, 0.65, -0.05, z),
-            (0.6, 0.05, t, 0.65, 0.4, z)]
+            (-0.1, -0.2, t, 0.0, 0.2, z),
+            (0.65, -0.2, t, 0.7, 0.2, z), (0.6, -0.2, t, 0.65, -0.05, z),
+            (0.6, 0.05, t, 0.65, 0.2, z)]
     got = np.array([np.r_[lo, hi] for lo, hi in boxes])
     assert got.shape == (9, 6) and np.allclose(got, want, atol=EPS)
     claimed = [(k.min_corner, k.max_corner) for k in known]
@@ -326,8 +329,8 @@ def test_a_camera_that_holds_the_whole_window_leaves_no_unseen_region():
 def test_a_remainder_under_a_millimetre_is_dropped():
     """Case 5: box_minus keeps a 1.1 mm remainder and drops a 0.9 mm one; a
     box that only touches the other's face stays whole.  In the whole cut an
-    object box that leaves 0.5 mm of the near strip leaves only the strip's
-    far 20 mm."""
+    object box over the window's near 80 mm that leaves 0.5 mm of it leaves
+    only the far 20 mm of the three boxels it crosses."""
     lo, hi = (0.0, 0.0, 0.0), (0.1, 0.1, 0.1)
     assert arm_eye.box_minus(lo, hi, (0.0009, -1.0, -1.0), (1.0, 1.0, 1.0)) == []
     kept = arm_eye.box_minus(lo, hi, (0.0011, -1.0, -1.0), (1.0, 1.0, 1.0))
@@ -340,30 +343,32 @@ def test_a_remainder_under_a_millimetre_is_dropped():
     boxes = arm_eye.unseen_regions(DOWN, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT,
                                    known=[obj])
     assert len(boxes) == 4
-    assert np.allclose(_xy(boxes), [(-0.02, -0.4, 0.0, 0.4)] + STRIPS[1:], atol=EPS)
+    assert np.allclose(_xy(boxes), [(-0.02, -0.4, 0.7, -0.2), (-0.02, 0.2, 0.7, 0.4),
+                                    (-0.02, -0.2, 0.0, 0.2)] + AROUND[3:], atol=EPS)
 
 
 def test_a_known_box_inside_a_region_leaves_five_pieces_in_a_fixed_order():
-    """Case 8: a shadow fragment wholly inside the far strip and lower than
-    the regions.  The strip becomes the pieces beside it in x, beside it in y
-    and over it, in that order, named after the strips before it.  A known
-    box in the seen part that meets a strip at its face takes nothing."""
+    """Case 8: a shadow fragment wholly inside the piece at the far x end and
+    lower than the regions.  The piece becomes the pieces beside it in x,
+    beside it in y and over it, in that order, named after the boxels before
+    it.  A known box in the seen part that meets a boxel at its face takes
+    nothing."""
     t, z = TABLE_Z, TABLE_Z + HEIGHT
     inner = _known(BoxelType.SHADOW, (0.63, -0.02, t), (0.67, 0.02, t + 0.03))
     boxels = arm_eye.unseen_boxels(DOWN, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT,
                                    known=[inner])
-    want = [(-0.1, -0.4, t, 0.0, 0.4, z), (0.0, -0.4, t, 0.6, -0.2, z),
-            (0.0, 0.2, t, 0.6, 0.4, z),
-            (0.6, -0.4, t, 0.63, 0.4, z), (0.67, -0.4, t, 0.7, 0.4, z),
-            (0.63, -0.4, t, 0.67, -0.02, z), (0.63, 0.02, t, 0.67, 0.4, z),
+    want = [(-0.1, -0.4, t, 0.7, -0.2, z), (-0.1, 0.2, t, 0.7, 0.4, z),
+            (-0.1, -0.2, t, 0.0, 0.2, z),
+            (0.6, -0.2, t, 0.63, 0.2, z), (0.67, -0.2, t, 0.7, 0.2, z),
+            (0.63, -0.2, t, 0.67, -0.02, z), (0.63, 0.02, t, 0.67, 0.2, z),
             (0.63, -0.02, t + 0.03, 0.67, 0.02, z)]
     got = np.array([np.r_[b.min_corner, b.max_corner] for b in boxels])
     assert got.shape == (8, 6) and np.allclose(got, want, atol=EPS)
     assert [b.id for b in boxels] == [f"unseen_{i:03d}" for i in range(8)]
     vol = sum(float(np.prod(b.max_corner - b.min_corner)) for b in boxels[3:])
-    assert vol == pytest.approx(0.1 * 0.8 * HEIGHT - 0.04 * 0.04 * 0.03)
+    assert vol == pytest.approx(0.1 * 0.4 * HEIGHT - 0.04 * 0.04 * 0.03)
     beside = _known(BoxelType.OBJECT, (0.55, -0.1, t), (0.6, 0.1, t + 0.10))
     boxes = arm_eye.unseen_regions(DOWN, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT,
                                    known=[beside])
     assert len(boxes) == 4
-    assert np.allclose(_xy(boxes), STRIPS, atol=EPS)
+    assert np.allclose(_xy(boxes), AROUND, atol=EPS)
