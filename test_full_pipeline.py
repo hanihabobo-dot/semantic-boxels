@@ -135,6 +135,8 @@ from acting import robot_utils
 from acting import slip_fixes
 from world import interior_regions   # BF#65 option 1 (D6, M2): the region under a cover
 from world import uniform_grid       # --grid-scope all (Hani 8 Dec): the grid over the whole workspace
+from world import shadow_calculator  # --hidden-min-side-mm (Hani 9 Dec): the smallest side of a hidden region
+from world import hidden_grow        # --hidden-min-side-mm, grow: the minimum's check before each plan call
 
 # BF#59 carry_trapezoid (proposals/carry_motion.md 2.2, with loss_dynamics'
 # carry_accel_limit merged into it by both reviews; STATE.md candidate 5).
@@ -1533,6 +1535,18 @@ def plan_or_stop(st, env, execution):
                   f"{len(st.setup.registry.get_free_space_boxels())} free, "
                   f"{len(st.setup.registry.get_shadow_boxels())} unknown, "
                   f"{len(_occ)} occupied")
+        if hidden_grow.active(env):
+            # --hidden-min-side-mm, grow: the minimum's proof on what this
+            # plan call sees (the smallest side, shared and free volume).
+            _chk = hidden_grow.check(st.setup.registry)
+            st.counts.boxel_counts_per_replan[-1]["hidden_min_side"] = _chk
+            print(f"  [hidden-min-side] plan {st.counts.plan_count}: "
+                  f"{_chk['n_lateral_hidden']} lateral hidden regions, smallest x or y side "
+                  f"{(_chk['smallest_side_m'] or 0.0) * 100:.1f} cm (minimum "
+                  f"{_chk['hidden_min_side_m'] * 100:.1f}), under it {_chk['under_min']}; "
+                  f"hidden {_chk['hidden_l']:.2f} l; in two hidden regions "
+                  f"{_chk['shared_by_two_hidden_l']:.4f} l; in free boxels "
+                  f"{_chk['hidden_in_free_l']:.4f} l")
     except Exception as e:
         print(f"  WARNING: could not snapshot per-replan boxel counts: {e}")
 
@@ -3312,6 +3326,16 @@ def main(gui=True, run_logger=None, scene_config=None,
     uniform_grid.configure(getattr(args, 'grid_scope', 'free'))
     if uniform_grid.SCOPE == 'all' and baseline != 'uniform':
         raise SystemExit("--grid-scope all needs --baseline uniform")
+    # Hani 9 Dec: --hidden-min-side-mm, the smallest side a hidden region may
+    # have (world/shadow_calculator.py); set every run.  'grid': build_world
+    # sets it to the grid arm's cell size once that is known.
+    _min_side_mm = getattr(args, 'hidden_min_side_mm', None)
+    shadow_calculator.HIDDEN_MIN_SIDE_FROM_GRID = _min_side_mm == 'grid'
+    shadow_calculator.HIDDEN_MIN_SIDE_AXES = (
+        3 if getattr(args, 'hidden_min_side_axes', 'xy') == 'xyz' else 2)
+    shadow_calculator.HIDDEN_MIN_SIDE_MODE = getattr(args, 'hidden_min_side_mode', 'grow')
+    shadow_calculator.HIDDEN_MIN_SIDE_M = (None if _min_side_mm in (None, 'grid')
+                                           else float(_min_side_mm) / 1000.0)
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
     check_domain_matches_switches(st)
@@ -3366,7 +3390,7 @@ def main(gui=True, run_logger=None, scene_config=None,
         # (and before the problem export, which runs _build_init).
         print("\n  stop_before_planning: returning after the first "
               "plan-twin sync")
-        env.close()
+        close_episode(st, env)
         return None
     export_initial_problem(st)
     arm_observe_views(st, env)
@@ -3561,6 +3585,9 @@ if __name__ == "__main__":
     # (empty: the default start, sensing/arm_eye.py).
     run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
     run_config["grid_scope"] = getattr(args, 'grid_scope', 'free')        # Hani 8 Dec
+    run_config["hidden_min_side_mm"] = getattr(args, 'hidden_min_side_mm', None)   # Hani 9 Dec
+    run_config["hidden_min_side_axes"] = getattr(args, 'hidden_min_side_axes', 'xy')
+    run_config["hidden_min_side_mode"] = getattr(args, 'hidden_min_side_mode', 'grow')
     from world import world_placement as _wp                               # Hani 8 Dec: crowded scenes
     run_config["object_spacing_m"] = _wp.OBJECT_SPACING_M
     run_config["scene_scale"] = _wp.SCENE_SCALE                            # Hani 8 Dec: smaller blocks
@@ -3646,6 +3673,9 @@ if __name__ == "__main__":
             telemetry_enabled=args.telemetry,       # #P1 F17
             telemetry_period=args.telemetry_period,
             telemetry_heartbeat=args.telemetry_heartbeat,
+            # --setup-only: no planning, the window held to look at the boxels.
+            stop_before_planning=args.setup_only,
+            gui_hold_s=1800.0 if args.setup_only else 4.0,
         )
     except Exception:
         # C-01: an exception out of main() is a crash, not a failed

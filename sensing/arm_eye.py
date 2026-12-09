@@ -60,6 +60,7 @@ import numpy as np
 import pybullet as p
 
 from acting import robot_utils
+from world import shadow_calculator
 from world.boxel_data import BoxelData, BoxelType
 from world.cell_merger import merge_free_space_cells
 from world.free_space import FreeSpaceGenerator
@@ -416,6 +417,18 @@ def minus_known(boxes: Sequence[Tuple[np.ndarray, np.ndarray]],
     return out
 
 
+def merge_boxes(boxes: Sequence[Tuple[np.ndarray, np.ndarray]]
+                ) -> List[Tuple[np.ndarray, np.ndarray]]:
+    """The boxes merged again after the cut (Hani, 2026-12-09: "just merge the
+    same we always merge"): the merger of world/cell_merger.py
+    (merge_free_space_cells) called as it is, so two pieces become one only
+    when they match on two axes and touch on the third.  A merged box is the
+    exact union of its pieces, so it claims nothing minus_known took away."""
+    cells = [BoxelData(boxel_type=BoxelType.FREE_SPACE, min_corner=lo, max_corner=hi)
+             for lo, hi in boxes]
+    return [(b.min_corner, b.max_corner) for b in merge_free_space_cells(cells)]
+
+
 def unseen_regions(camera_pose: np.ndarray, x_range: Sequence[float],
                    y_range: Sequence[float], table_z: float, height: float, *,
                    known: Sequence[BoxelData] = (),
@@ -426,13 +439,24 @@ def unseen_regions(camera_pose: np.ndarray, x_range: Sequence[float],
     """The part of the window the first image does not show, as that image's
     own cut (PLAN 11.16): the unseen fine cells merged into boxes
     (merge_cells), each minus what an object box or a shadow fragment of the
-    first scan claims (minus_known).  No box is cut to a look's size (PLAN
+    first scan claims (minus_known), and the pieces merged again
+    (merge_boxes); under --hidden-min-side-mm a merged box with an x or y side
+    below it is dropped.  No box is cut to a look's size (PLAN
     11.16: a region is cut only by what an image saw).  The boxes lie between
     the table top and ``height`` above it (a piece over a known box lower than
     that starts at the known box's top), in a fixed order, so a seed replays."""
     xs, ys, unseen = unseen_fine_cells(camera_pose, x_range, y_range, table_z, height,
                                        fine_side, margin_px)
-    return minus_known(merge_cells(xs, ys, unseen, table_z, height), known, min_side)
+    boxes = merge_boxes(
+        minus_known(merge_cells(xs, ys, unseen, table_z, height), known, min_side))
+    # --hidden-min-side-mm (Hani, 2026-12-09): after the merge, a box with an
+    # x or y side under the run's minimum is dropped (the height is tested
+    # only under --hidden-min-side-axes xyz).
+    floor = shadow_calculator.HIDDEN_MIN_SIDE_M
+    if floor is None or shadow_calculator.HIDDEN_MIN_SIDE_MODE != 'drop':
+        return boxes
+    axes = shadow_calculator.HIDDEN_MIN_SIDE_AXES
+    return [(lo, hi) for lo, hi in boxes if np.all((hi - lo)[:axes] >= floor - 1e-9)]
 
 
 def unseen_boxels(camera_pose: np.ndarray, x_range: Sequence[float],

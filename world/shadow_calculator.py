@@ -25,6 +25,21 @@ from world.boxel_data import BoxelData, BoxelType
 # (MIN_EXTENT is 1 mm half-extent; targets are >= 3 cm).
 AABB_OVERLAP_EPS = 1e-3
 
+# --hidden-min-side-mm (Hani, 2026-12-09): a hidden piece with an x or y side
+# under this is dropped, a shadow fragment here and an unseen piece in
+# sensing/arm_eye.py (there after its merge).  None: the rules as they were
+# (2 mm here, 1 mm there).  Set every run by test_full_pipeline.main.
+# FROM_GRID ('--hidden-min-side-mm grid'): world_setup.build_world sets the
+# minimum to the cell size of grid + bounding boxels of the scene.
+# AXES ('--hidden-min-side-axes'): 2 tests the x and y sides, 3 the height too.
+# MODE ('--hidden-min-side-mode'): 'grow' makes a piece under the minimum
+# bigger instead (world/hidden_grow.py, at the first observation) and nothing
+# is dropped here; 'drop' is the rule above.
+HIDDEN_MIN_SIDE_M = None
+HIDDEN_MIN_SIDE_FROM_GRID = False
+HIDDEN_MIN_SIDE_AXES = 2
+HIDDEN_MIN_SIDE_MODE = 'grow'
+
 
 class ShadowCalculator:
     """
@@ -498,6 +513,11 @@ class ShadowCalculator:
         # 1 mm minimum — reject degenerate slivers from clipping arithmetic.
         MIN_EXTENT = 0.001
         if np.any(extent <= 0) or np.any(extent < MIN_EXTENT):
+            return None
+        # --hidden-min-side-mm: the run's own minimum, on x and y (the height
+        # too under --hidden-min-side-axes xyz; an unseen piece is 4 cm high).
+        if HIDDEN_MIN_SIDE_M is not None and HIDDEN_MIN_SIDE_MODE == 'drop' and np.any(
+                extent[:HIDDEN_MIN_SIDE_AXES] < HIDDEN_MIN_SIDE_M / 2.0 - 1e-9):
             return None
 
         return BoxelData(
