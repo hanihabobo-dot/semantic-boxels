@@ -1151,7 +1151,12 @@ class _CountingLoop(_Loop):
 
 @pytest.mark.parametrize('count_target', [False, True])
 def test_a_look_that_registers_the_target_counts_it_with_the_switch_on(world, m1_calls,
-                                                                       count_target):
+                                                                       count_target, monkeypatch):
+    # cc_segfix: this synthetic world (grey boxes on the floor, no table, no
+    # object colors) cannot be named from object models; the count is checked
+    # on the simulator's mask.  The own segmentation: test_own_segmentation.
+    from sensing import own_segmentation
+    monkeypatch.setattr(own_segmentation, 'SEGMENTATION', 'oracle')
     loop = _CountingLoop(world)
     q, v, named = _look_setup(world)
     _add_body(world, 'blue', (0.21, 0.0))

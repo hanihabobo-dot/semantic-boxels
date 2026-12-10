@@ -17,9 +17,11 @@ were free and exact.  Here the method finds objects itself:
    chromaticities differ by less than CHROMA_EDGE (a color edge splits
    touching objects of different colors).  Clusters under
    perception.DETECTION_MIN_PIXELS are dropped, as before;
-5. associate() names each cluster: a target by its known color, the held
-   object by the grip, a known object by a 3D gate on its box; the rest is
-   new.  Nothing here reads a body id, a name or a true pose.
+5. associate() names each cluster from the known object models (declared
+   prior: a 3D model of each object, its color included; Hani 10 Dec:
+   the paper discloses the models): by color, then, where colors repeat,
+   by the belief's boxes (a 3D gate) and the model height; the held object
+   by the grip.  Nothing here reads a body id, a mask or a true pose.
 
 Every threshold is declared from sensor or object scale and is the same on
 every task.  Pure numpy (no pybullet), like perception.
@@ -68,9 +70,12 @@ JOIN_DIST = 0.01
 # reliable chromaticity.
 CHROMA_EDGE = 0.10
 CHROMA_MIN_SUM = 60.0
-# A cluster is the target when its mean chromaticity lies within 0.08 of
-# the target's known color (under half the 0.21 gap between object colors).
-TARGET_CHROMA_TOL = 0.08
+# A cluster has a model's color when its mean chromaticity lies within 0.08
+# of it (under half the 0.21 gap between the palette's colors).
+MODEL_CHROMA_TOL = 0.08
+# A cluster whose top stands more than 1 cm above a model's height (on the
+# table) is not that model (1 cm: the support prior's scale, 2 cm, halved).
+HEIGHT_TOL = 0.01
 # A cluster belongs to a known object when its box comes within 2 cm of the
 # object's box: half the smallest object side, well under the 15 cm spacing
 # between objects.
@@ -290,50 +295,58 @@ def _box_gap(amin, amax, bmin, bmax) -> float:
 
 
 def associate(clusters: List[Cluster],
+              models: Dict[str, Tuple[np.ndarray, float]],
               known: Dict[str, Tuple[np.ndarray, np.ndarray]],
-              target_colors: Dict[str, np.ndarray],
-              held: Optional[str], grasp_point: Optional[np.ndarray]
-              ) -> List[Tuple[Cluster, Optional[str], str]]:
-    """Name each cluster: (cluster, name or None, rule), rule one of
-    'held', 'target', 'known', 'new'.  Order of the rules: the held object
-    (the robot's own pick: a point within HELD_GATE of the grasp point),
-    a target by its known color (one cluster per target, the largest
-    within TARGET_CHROMA_TOL), a known object whose box lies within
-    ASSOC_GATE (several clusters may join one object: its parts), else new
-    (name None; the caller creates the object and may then match later
-    clusters of the same image to it through ``known``)."""
+              held: Optional[str], grasp_point: Optional[np.ndarray],
+              table_z: float) -> List[Tuple[Cluster, Optional[str], str]]:
+    """Name each cluster: (cluster, name or None, rule).
+
+    ``models``: the known object models (declared prior: the robot has a 3D
+    model of each object, its color included), name -> (chromaticity,
+    height).  ``known``: the belief's object boxes, name -> (min, max).
+    Rules, in order:
+      'held'   the robot holds an object (its own pick) and the cluster has
+               a point within HELD_GATE of the grasp point;
+      'model'  exactly one model has the cluster's color (within
+               MODEL_CHROMA_TOL);
+      'known'  several models have it: of those at least as tall as the
+               cluster's top above the table (less HEIGHT_TOL), the one
+               whose box (believed, or given to a larger cluster of this
+               image) lies within ASSOC_GATE of the cluster (nearest);
+      'height' else a model not in the belief yet before one that is,
+               then the model height nearest the cluster's top;
+      'unnamed' no model has the cluster's color (name None).
+    Several clusters may get one name (pieces of one object cut by the arm
+    or by another object); clusters come largest first."""
     out: List[Tuple[Cluster, Optional[str], str]] = []
-    rest: List[Cluster] = []
+    known = dict(known)
     for c in clusters:
         if (held is not None and grasp_point is not None
                 and float(np.min(np.linalg.norm(c.points - grasp_point, axis=1))) < HELD_GATE):
             out.append((c, held, 'held'))
-        else:
-            rest.append(c)
-    taken = set()
-    for tname, tchroma in target_colors.items():
-        best = None
-        for i, c in enumerate(rest):
-            if i in taken or c.chroma is None:
-                continue
-            if float(np.abs(c.chroma - tchroma).sum()) <= TARGET_CHROMA_TOL:
-                if best is None or c.size > rest[best].size:
-                    best = i
-        if best is not None:
-            taken.add(best)
-            out.append((rest[best], tname, 'target'))
-    for i, c in enumerate(rest):
-        if i in taken:
             continue
-        best, best_gap = None, None
-        for name, (kmin, kmax) in known.items():
-            if name in target_colors or name == held:
-                continue
-            gap = _box_gap(c.bmin, c.bmax, kmin, kmax)
-            if gap <= ASSOC_GATE and (best_gap is None or gap < best_gap
-                                      or (gap == best_gap and np.linalg.norm(
-                                          c.centre - (np.asarray(kmin) + kmax) / 2)
-                                          < np.linalg.norm(c.centre - (np.asarray(known[best][0]) + known[best][1]) / 2))):
-                best, best_gap = name, gap
-        out.append((c, best, 'known' if best is not None else 'new'))
+        cand = [] if c.chroma is None else sorted(
+            n for n, (ch, _h) in models.items()
+            if n != held and float(np.abs(c.chroma - ch).sum()) <= MODEL_CHROMA_TOL)
+        if not cand:
+            out.append((c, None, 'unnamed'))
+            continue
+        if len(cand) == 1:
+            name, rule = cand[0], 'model'
+        else:
+            top = float(c.bmax[2]) - table_z
+            fit = [n for n in cand if models[n][1] >= top - HEIGHT_TOL] or cand
+            near = [(_box_gap(c.bmin, c.bmax, *known[n]), n) for n in fit if n in known]
+            near = [x for x in near if x[0] <= ASSOC_GATE]
+            if near:
+                name, rule = min(near)[1], 'known'
+            else:
+                name = min(fit, key=lambda n: (n in known, abs(models[n][1] - top), n))
+                rule = 'height'
+        out.append((c, name, rule))
+        if name in known:
+            a, b = known[name]
+            known[name] = (np.minimum(a, c.bmin), np.maximum(b, c.bmax))
+        else:
+            known[name] = (c.bmin, c.bmax)
     return out

@@ -43,7 +43,9 @@ def test_own_label_matches_the_oracle_on_a_rendered_scene(env):
     rgb, buf, seg, view, proj = _render(env)
     names = {i.object_id: n for n, i in env.objects.items()
              if n not in ('plane', 'table', 'robot')}
-    own_mask = OwnEye(env).label(rgb, buf, seg, view, proj)
+    target = env.scene_config.targets[0].name
+    eye = OwnEye(env)
+    own_mask = eye.label(rgb, buf, seg, view, proj)
     cam = env.camera_position[:2]
     d_or = detect_objects_from_render(seg, buf, view, proj, names, cam, env.table_surface_height)
     d_own = detect_objects_from_render(own_mask, buf, view, proj, names, cam, env.table_surface_height)
@@ -52,8 +54,8 @@ def test_own_label_matches_the_oracle_on_a_rendered_scene(env):
     for n in big:
         assert np.linalg.norm(d_or[n].est_center - d_own[n].est_center) < 0.005
     # The target is seen here and named by its color.
-    target = env.scene_config.targets[0].name
     assert target in d_or and target in d_own
+    assert eye.stats['model'] >= 1 and eye.stats['unnamed'] == 0
 
 
 def test_table_plane_is_fitted(env):
@@ -97,18 +99,23 @@ def _cluster(lo, hi, chroma=None):
 def test_naming_rules():
     red = own.color_chroma([0.85, 0.20, 0.20])
     blue = own.color_chroma([0.20, 0.35, 0.90])
+    green = own.color_chroma([0.15, 0.75, 0.20])
+    # Two blue models (4 cm and 12 cm tall), one red, one green (held).
+    models = {'t': (red, 0.04), 'a': (blue, 0.04), 'b': (blue, 0.12), 'h': (green, 0.04)}
     known = {'a': (np.array([0.0, 0.0, 0.3]), np.array([0.04, 0.04, 0.34]))}
-    c_target = _cluster([0.3, 0.0, 0.3], [0.34, 0.04, 0.34], red)
+    c_red = _cluster([0.3, 0.0, 0.3], [0.34, 0.04, 0.34], red)
     c_known = _cluster([0.01, 0.0, 0.3], [0.05, 0.04, 0.34], blue)   # moved 1 cm
-    c_new = _cluster([0.6, 0.0, 0.3], [0.64, 0.04, 0.34], blue)
-    c_held = _cluster([0.2, 0.2, 0.5], [0.24, 0.24, 0.54], red)
-    out = own.associate([c_target, c_known, c_new, c_held], known, {'t': red},
-                        'h', np.array([0.22, 0.22, 0.53]))
+    c_tall = _cluster([0.6, 0.0, 0.3], [0.64, 0.04, 0.42], blue)     # 12 cm top
+    c_held = _cluster([0.2, 0.2, 0.5], [0.24, 0.24, 0.54], green)
+    c_grey = _cluster([0.8, 0.0, 0.3], [0.84, 0.04, 0.34], [1 / 3, 1 / 3, 1 / 3])
+    out = own.associate([c_red, c_known, c_tall, c_held, c_grey], models, known,
+                        'h', np.array([0.22, 0.22, 0.53]), 0.30)
     got = {id(c): (n, r) for c, n, r in out}
-    assert got[id(c_held)] == ('h', 'held')          # the grip beats the color
-    assert got[id(c_target)] == ('t', 'target')
-    assert got[id(c_known)] == ('a', 'known')
-    assert got[id(c_new)] == (None, 'new')
+    assert got[id(c_held)] == ('h', 'held')
+    assert got[id(c_red)] == ('t', 'model')          # one model has its color
+    assert got[id(c_known)] == ('a', 'known')        # shared color: the belief's box
+    assert got[id(c_tall)] == ('b', 'height')        # shared color: the height
+    assert got[id(c_grey)] == (None, 'unnamed')
 
 
 def test_depth_noise_grows_with_distance():

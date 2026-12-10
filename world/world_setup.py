@@ -283,8 +283,7 @@ def build_registry(st, env, overlay_bodies):
     _eye.belief_boxes = lambda: {
         b.id: (np.asarray(b.min_corner, dtype=float), np.asarray(b.max_corner, dtype=float))
         for b in st.setup.registry.get_object_boxels()}
-    _eye.held_body = lambda: getattr(getattr(st, 'hand', None), 'held_body_id', None)
-    # M8 A: the initial registrations' pose radius (no-op, no render,
+    _eye.held_body = lambda: getattr(getattr(st, 'hand', None), 'held_body_id', None)    # M8 A: the initial registrations' pose radius (no-op, no render,
     # while every switch is OFF).
     record_initial_detections(env, st.setup.registry)
     # BF#65 option 1 (D6, M2; no-op with the switch off): every registered

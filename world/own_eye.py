@@ -5,36 +5,30 @@ The two renders of the executing world (BoxelTestEnv.detect_objects and
 observe_views.wrist_observation) hand their (rgb, depth, sim mask) to
 OwnEye.label, which returns the image every consumer downstream reads in
 place of the simulator's id mask: the same int image, but its object
-labels come from sensing/own_segmentation (clusters, named by the method's
-own rules), never from the simulator.
+labels come from sensing/own_segmentation (clusters, named from the known
+object models), never from the simulator's mask.
 
-What is simulator side here, and why it carries no information to the
-method:
+What this reads besides the image, and why:
   * the robot's pixels: the sim mask's robot id, read for those pixels only
     (the declared implementation of a model based self filter: the robot
-    knows its model and joints);
-  * the binding: execution and the scene look a body up by name (about 67
-    sites), so each object the METHOD creates (a cluster no rule names) is
-    bound once, at that moment, to the nearest body not bound yet
-    (p.getAABB, within BIND_GATE).  Its label is that body's id and name.
-    After that the binding is never consulted to decide which cluster is
-    which object: the method's rules decide (own_segmentation.associate),
-    and a wrong decision stays wrong.  Targets are bound by the task (the
-    task names its target; the method recognizes it by color only).
-A cluster that no rule names and no free body is near is painted as the
-robot: something unidentified blocks the view (counted in stats).
+    knows its own model and joints);
+  * the object models (declared prior, Hani 10 Dec 09:56: the paper
+    discloses 3D models of the objects): per object its model color (the
+    body's visual shape color) and its model height.  A model's name is
+    its body's name, so a named cluster is painted with that body's id;
+    which cluster is which model is decided by own_segmentation.associate
+    only.  No true pose or position is read;
+  * the held object: the body the pads hold (the robot's own pick, a
+    contact), and the grasp point from the arm's joints.
+A cluster no model's color fits is painted as the robot: something
+unidentified blocks the view (counted in stats).
 """
-from collections import Counter
 from typing import Callable, Dict, Optional, Tuple
 
 import numpy as np
 import pybullet as p
 
 from sensing import own_segmentation as own
-
-# A new object binds to a body whose box lies within 5 cm of the cluster's
-# box (simulator side; one object side plus the 2 cm association gate).
-BIND_GATE = 0.05
 
 _STATIC = ("plane", "table", "robot")
 
@@ -46,25 +40,30 @@ def uses_own(env) -> bool:
 class OwnEye:
     def __init__(self, env):
         self.env = env
-        self.binding: Dict[str, int] = {}          # simulator side
         self.memory: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
         # Set by the pipeline: the registry's object boxels (the belief) and
         # the held body (from the robot's own pick, a pad contact).
         self.belief_boxes: Optional[Callable[[], Dict[str, tuple]]] = None
         self.held_body: Optional[Callable[[], Optional[int]]] = None
-        self.stats: Counter = own.RUN_STATS
+        self.stats = own.RUN_STATS
+        self._models: Optional[Dict[str, Tuple[np.ndarray, float]]] = None
 
-    # ----- priors ---------------------------------------------------------
-    def _target_colors(self) -> Dict[str, np.ndarray]:
-        """Declared prior: the robot knows what its target looks like (the
-        task's target color)."""
-        cfg = getattr(self.env, 'scene_config', None)
-        out = {}
-        for i, spec in enumerate(getattr(cfg, 'targets', None) or []):
-            name = spec.name if spec.name is not None else f"target_{i + 1}"
-            if name in self.env.objects:
-                out[name] = own.color_chroma(spec.color)
-        return out
+    def models(self) -> Dict[str, Tuple[np.ndarray, float]]:
+        """The known object models: name -> (color chromaticity, height)."""
+        if self._models is None:
+            out = {}
+            for name, info in self.env.objects.items():
+                if name in _STATIC:
+                    continue
+                vis = p.getVisualShapeData(info.object_id,
+                                           physicsClientId=self.env.client_id)
+                if not vis:
+                    continue
+                size = getattr(info, 'size', None)
+                out[name] = (own.color_chroma(vis[0][7]),
+                             float(size[2]) if size is not None else 0.0)
+            self._models = out
+        return self._models
 
     def _grasp_point(self, robot: int) -> np.ndarray:
         """The grasp point from the robot's own joints (forward kinematics)."""
@@ -73,23 +72,6 @@ class OwnEye:
             robot, robot_model().ee_link, computeForwardKinematics=True,
             physicsClientId=self.env.client_id)[0], dtype=float)
 
-    # ----- simulator side ---------------------------------------------------
-    def _bind_new(self, cmin, cmax, exclude) -> Optional[str]:
-        best, best_gap = None, None
-        bound = set(self.binding.values())
-        for name, info in self.env.objects.items():
-            if name in _STATIC or name in exclude or info.object_id in bound:
-                continue
-            amin, amax = p.getAABB(info.object_id, physicsClientId=self.env.client_id)
-            gap = own._box_gap(cmin, cmax, np.asarray(amin), np.asarray(amax))
-            if gap <= BIND_GATE and (best_gap is None or gap < best_gap):
-                best, best_gap = name, gap
-        if best is not None:
-            self.binding[best] = self.env.objects[best].object_id
-            self.stats['bound'] += 1
-        return best
-
-    # ----- the label image ------------------------------------------------
     def label(self, rgb, depth_buffer, sim_mask, view, proj) -> np.ndarray:
         env = self.env
         objs = env.objects
@@ -109,46 +91,24 @@ class OwnEye:
         # Pixels above the table in no kept cluster (slivers under the
         # pixel minimum): unidentified, they block the view.
         hit = np.asarray(depth_buffer) < 1.0 - 1e-7
-        rest = hit & ~self_mask & ~S.table_mask & ~S.below_mask
-        out[rest] = robot
+        out[hit & ~self_mask & ~S.table_mask & ~S.below_mask] = robot
 
         known = dict(self.memory)
         if self.belief_boxes is not None:
             known.update(self.belief_boxes())
-        targets = self._target_colors()
         held_id = self.held_body() if self.held_body is not None else None
         held_name = None
         if held_id is not None:
-            held_name = next((n for n, b in self.binding.items() if b == held_id), None)
-            if held_name is None:      # held but never named: paint its id
-                held_name = next((n for n, i in objs.items()
-                                  if i.object_id == held_id), None)
+            held_name = next((n for n, i in objs.items() if i.object_id == held_id), None)
         grasp = (self._grasp_point(robot)
                  if held_name is not None and robot >= 0 else None)
         boxes: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
-        made_now: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
-        for c, name, rule in own.associate(S.clusters, known, targets,
-                                           held_name, grasp):
-            if rule == 'new':
-                name = next((n for n, (a, b) in made_now.items()
-                             if own._box_gap(c.bmin, c.bmax, a, b) <= own.ASSOC_GATE), None)
-                if name is None:
-                    name = self._bind_new(c.bmin, c.bmax, set(targets))
-                    if name is None:
-                        self.stats['unnamed'] += 1
-                        continue
-                    made_now[name] = (c.bmin, c.bmax)
-                rule = 'new'
-            if rule == 'target' and name not in self.binding:
-                self.binding[name] = objs[name].object_id
-            bid = self.binding.get(name)
-            if bid is None:
-                bid = objs[name].object_id if name in objs else None
-            if bid is None:
-                self.stats['unnamed'] += 1
-                continue
+        for c, name, rule in own.associate(S.clusters, self.models(), known,
+                                           held_name, grasp, S.table_z):
             self.stats[rule] += 1
-            out[c.rows, c.cols] = bid
+            if name is None or name not in objs:
+                continue
+            out[c.rows, c.cols] = objs[name].object_id
             if name in boxes:
                 a, b = boxes[name]
                 boxes[name] = (np.minimum(a, c.bmin), np.maximum(b, c.bmax))

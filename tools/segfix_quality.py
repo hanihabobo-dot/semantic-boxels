@@ -1,7 +1,8 @@
 """cc_segfix: the own segmentation against the simulator's id mask.
 
-On rendered scenes of the holding task's table (scalability scene, 1 to 4
-blocks, one target, shown or hidden), the arm camera at its start pose:
+On rendered scenes of the holding task's table (random-pairs: 1 to 4
+blocks, as many hidden targets; or scalability: one target, shown or
+hidden), the arm camera at its start pose:
   * pixels: per body with at least DETECTION_MIN_PIXELS oracle pixels,
     found (one cluster holds >= half its pixels and is >= half this body),
     split (>= 2 clusters each hold >= 10 % of it), merged (its cluster
@@ -11,7 +12,7 @@ blocks, one target, shown or hidden), the arm camera at its start pose:
     detect_objects_from_render on the oracle mask and on the own label
     image), per body found under both: centre error and 3D overlap (IoU);
   * the target: recognized by color when the oracle sees it.
-Usage (WSL): python tools/segfix_quality.py [n_scenes] [first_seed]
+Usage (WSL): python tools/segfix_quality.py [n_scenes] [first_seed] [random-pairs|scalability]
 Scene seeds are 1..n by default, never the pilot's instances (33000+).
 """
 import sys
@@ -27,7 +28,9 @@ from sensing import arm_eye, own_segmentation as own  # noqa: E402
 from sensing.perception import DETECTION_MIN_PIXELS, detect_objects_from_render  # noqa: E402
 from world.boxel_env import BoxelTestEnv  # noqa: E402
 from world.own_eye import OwnEye  # noqa: E402
-from world.world_scenes import scalability_scene  # noqa: E402
+from world.world_scenes import random_pairs_scene, scalability_scene  # noqa: E402
+
+SCENE = sys.argv[3] if len(sys.argv) > 3 else 'random-pairs'
 
 
 def iou(a, b):
@@ -40,7 +43,10 @@ def iou(a, b):
 
 
 def one_scene(seed, k, hidden):
-    cfg = scalability_scene(n_occluders=k, n_targets=1, n_hidden=hidden, seed=seed)
+    if SCENE == 'random-pairs':      # the holding pilot's table: k blocks, k hidden targets
+        cfg = random_pairs_scene(n_occluders=k, seed=seed)
+    else:
+        cfg = scalability_scene(n_occluders=k, n_targets=1, n_hidden=hidden, seed=seed)
     cfg.hide_from = 'arm'
     cfg.hide_from_joints = None
     env = BoxelTestEnv(gui=False, scene_config=cfg)
@@ -64,6 +70,7 @@ def one_scene(seed, k, hidden):
         S = own.segment(buf, rgb, view, proj, seg == robot, env.table_surface_height)
         t_seg = time.perf_counter() - t0
         eye = OwnEye(env)
+        goal = cfg.targets[0].name or "target_1"
         t0 = time.perf_counter()
         own_mask = eye.label(rgb, buf, seg, view, proj)
         t_label = time.perf_counter() - t0
@@ -100,9 +107,21 @@ def one_scene(seed, k, hidden):
         for j, cp in enumerate(cl_pix):
             if not any(over[(b, j)] >= 0.5 * len(cp) for b in body_pix):
                 res['spurious'] += 1
-        tnames = {(s.name or f"target_{i + 1}") for i, s in enumerate(cfg.targets)}
+        # Check (c) of the coordinator (10 Dec 10:07): clusters named after a
+        # body that is not the oracle's main body for their pixels.
+        res['named'] = res['misnamed'] = 0
+        for c in S.clusters:
+            lab = int(own_mask[c.rows[0], c.cols[0]])
+            if lab not in names:
+                continue
+            ids, cnt = np.unique(seg[c.rows, c.cols], return_counts=True)
+            res['named'] += 1
+            if int(ids[np.argmax(cnt)]) != lab:
+                res['misnamed'] += 1
+                res.setdefault('misnamed_list', []).append(
+                    (names[lab], names.get(int(ids[np.argmax(cnt)]), int(ids[np.argmax(cnt)])), c.size))
         for n in d_or:
-            if n in tnames:
+            if n == goal:
                 res['target_seen'] += 1
                 res['target_recognized'] += int(n in d_own)
             if n in d_own:
@@ -126,7 +145,8 @@ def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 12
     first = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     tot = dict(bodies=0, found=0, split=0, merged=0, missed=0, spurious=0,
-               target_seen=0, target_recognized=0, table_fitted=0, name_ok=0, name_n=0)
+               target_seen=0, target_recognized=0, table_fitted=0, name_ok=0, name_n=0,
+               named=0, misnamed=0)
     cm, io, ts = [], [], []
     scenes = 0
     for s in range(first, first + n):
@@ -149,6 +169,7 @@ def main():
               f"own only {r['own_only']} oracle only {r['oracle_only']} "
               f"centre mm {['%.1f' % x for x in r['centre_mm']]} "
               f"iou {['%.2f' % x for x in r['iou']]} table fit {r['table_fitted']} "
+              f"named {r['named']} misnamed {r['misnamed']} {r.get('misnamed_list', '')} "
               f"time {r['t_seg'] + r['t_label']:.2f}s stats {r['stats']}")
     print(f"\nSCENES {scenes}  " + "  ".join(f"{k} {v}" for k, v in tot.items()))
     if cm:
