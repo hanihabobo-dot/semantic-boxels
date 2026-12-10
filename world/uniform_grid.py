@@ -31,6 +31,28 @@ from world.boxel_data import BoxelData, BoxelType
 # it sees the whole cell.  Objects keep their own boxel (the domain's pick
 # takes an object by its name; no domain change), and the cells they stand in
 # are never free.  'free' (the default) is the thesis grid: free space only.
+#
+# Hani 9 Dec 2026: --grid-scope cells is the grid of cells only.  'all' above
+# is "grid + bounding boxels": its objects still have their own boxel.  With
+# 'cells' the planner knows the cells of the lattice and nothing else:
+#   * the lattice starts at the workspace's low corner and every cell is
+#     exactly the cell size; what is left over at the far edges belongs to no
+#     cell, and there is no cell outside the workspace;
+#   * a cell is free, occupied (seen, with a block or part of one in it) or
+#     unknown (partly unseen); an occupied and an unknown cell both name the
+#     seen blocks that stand in them (BoxelData.occupied_by, label_cells);
+#   * a block has no place of its own: where it is, is the set of cells it
+#     stands in (obj_at_boxel block cell, one fact per cell).  Its record
+#     (BoxelType.OBJECT: pose, size, what it hides) stays in the registry for
+#     the streams and the executor, which read a block's pose from it as in
+#     every other run; the planner is told no place of that name.
+# THE NAME "Boxel" (Hani, 9 Dec: "name can stay boxel if you leave a comment
+# explaining this on code"): in a --grid-scope cells run there are no boxels,
+# only grid cells.  The PDDL type (Boxel ?b), the predicates obj_at_boxel /
+# config_for_boxel / boxel_fits and the Python names BoxelData, BoxelType and
+# BoxelRegistry are the code's names for "a place the planner knows" and are
+# kept so that this run goes through the same code as the others; in this
+# run every one of them names a grid cell.
 SCOPE = 'free'
 CELL_PREFIX = 'cell_'
 # A region counts in a cell when they share more than this on every axis
@@ -43,24 +65,30 @@ CELL_INSET = 1e-6
 
 
 def configure(scope) -> None:
-    """--grid-scope: 'free' (default) or 'all'."""
+    """--grid-scope: 'free' (default), 'all' or 'cells'."""
     global SCOPE
     s = str(scope if scope is not None else 'free').strip().lower()
-    if s not in ('free', 'all'):
-        raise ValueError(f"--grid-scope must be free or all, got {scope!r}")
+    if s not in ('free', 'all', 'cells'):
+        raise ValueError(f"--grid-scope must be free, all or cells, got {scope!r}")
     SCOPE = s
 
 
 def whole(env) -> bool:
     """True when this run's grid covers the whole workspace."""
-    return SCOPE == 'all' and bool(getattr(env, 'use_uniform_grid', False))
+    return SCOPE in ('all', 'cells') and bool(getattr(env, 'use_uniform_grid', False))
+
+
+def cells_only(env) -> bool:
+    """True when this run is the grid of cells only (--grid-scope cells)."""
+    return SCOPE == 'cells' and bool(getattr(env, 'use_uniform_grid', False))
 
 
 def keeps_whole(bd) -> bool:
     """True for an unknown cell of the whole-workspace grid: a look that sees
     only part of it does not cut it (the grid has no part cells); it stays
     the whole cell, unknown, until one look sees all of it."""
-    return SCOPE == 'all' and str(getattr(bd, 'id', '')).startswith(CELL_PREFIX)
+    return (SCOPE in ('all', 'cells')
+            and str(getattr(bd, 'id', '')).startswith(CELL_PREFIX))
 
 
 class UniformGridGenerator:
@@ -125,6 +153,7 @@ class UniformGridGenerator:
         nx = max(int(np.floor((self.ws_max[0] - self.ws_min[0]) / cs + eps)), 1)
         ny = max(int(np.floor((self.ws_max[1] - self.ws_min[1]) / cs + eps)), 1)
         nz = max(int(np.floor((self.ws_max[2] - self.ws_min[2]) / cs + eps)), 1)
+        self._shape = (nx, ny, nz)
         x_centres = self.ws_min[0] + cs / 2.0 + np.arange(nx) * cs
         y_centres = self.ws_min[1] + cs / 2.0 + np.arange(ny) * cs
         z_centres = self.ws_min[2] + cs / 2.0 + np.arange(nz) * cs
@@ -224,9 +253,15 @@ class UniformGridGenerator:
             return None
 
     def cells_of(self, lo, hi) -> List[Tuple[int, int, int]]:
-        """Indices of the cells a box shares volume with (above the table)."""
+        """Indices of the cells a box shares volume with (above the table).
+        --grid-scope cells: only cells of the lattice; there is none past the
+        workspace's edges, and what a box has out there is in no cell."""
         (x0, x1), (y0, y1), (z0, z1) = self._index_span(lo, hi)
         z0 = max(z0, 0)
+        if SCOPE == 'cells':
+            nx, ny, nz = self._shape
+            x0, y0 = max(x0, 0), max(y0, 0)
+            x1, y1, z1 = min(x1, nx), min(y1, ny), min(z1, nz)
         return [(ix, iy, iz) for ix in range(x0, x1)
                 for iy in range(y0, y1) for iz in range(z0, z1)]
 
@@ -268,6 +303,85 @@ class UniformGridGenerator:
             for idx in self.cells_of(b.min_corner, b.max_corner):
                 out.setdefault(self.cell_name(idx), []).append(str(b.id))
         return out
+
+
+    # ------------------------------------------------------------------
+    # --grid-scope cells: the labels of the grid of cells only.
+    # ------------------------------------------------------------------
+    def indices(self) -> List[Tuple[int, int, int]]:
+        """Every cell of the lattice, in lattice order."""
+        nx, ny, nz = self._shape
+        return [(ix, iy, iz) for ix in range(nx)
+                for iy in range(ny) for iz in range(nz)]
+
+    def index_at(self, point) -> Tuple[int, int, int]:
+        """The index of the cell a point lies in."""
+        return tuple(int(np.floor((float(point[a]) - self.ws_min[a])
+                                  / self.cell_size)) for a in range(3))
+
+
+def label_cells(env, registry, viz=None) -> None:
+    """--grid-scope cells: bring the cells' labels in line with the registry.
+    A cell of the lattice that has no free record and no unknown record is
+    occupied: it gets a record of its own (BoxelType.OCCUPIED, the whole
+    cell, named cell_name), so the planner knows it.  Every occupied and
+    every unknown cell names the seen blocks that stand in it (occupied_by):
+    the blocks whose box meets the cell under generate()'s own test, the one
+    that decides a cell is not free.  The free records are not touched (they
+    are cut when the other runs cut them, world/reboxelize.py).  Without the
+    grid of cells only, nothing."""
+    if not cells_only(env):
+        return
+    grid = env.uniform_grid_generator
+    blocks = registry.get_boxels_by_type(BoxelType.OBJECT)
+    free = {grid.index_at(b.center)
+            for b in registry.get_boxels_by_type(BoxelType.FREE_SPACE)}
+    unknown = {}
+    for b in registry.get_boxels_by_type(BoxelType.SHADOW):
+        idx = grid.index_of_name(b.id)
+        if idx is not None:
+            unknown[idx] = b
+    old = {b.id: b for b in registry.get_boxels_by_type(BoxelType.OCCUPIED)}
+    table_z = float(grid.ws_min[2])
+    kept = set()
+    for idx in grid.indices():
+        if idx in free and idx not in unknown:
+            continue
+        lo, hi = grid.cell_box(idx)
+        by = [str(b.id) for b in blocks
+              if np.all(hi >= b.min_corner) and np.all(lo <= b.max_corner)]
+        if idx in unknown:
+            changed = unknown[idx].occupied_by != by
+            unknown[idx].occupied_by = by
+            if viz is not None and changed:        # the window's label names the blocks
+                viz.draw_boxel_data(unknown[idx])
+            continue
+        name = grid.cell_name(idx)
+        bd = old.get(name)
+        if bd is None:
+            bd = BoxelData(
+                id=name, boxel_type=BoxelType.OCCUPIED,
+                min_corner=lo, max_corner=hi,
+                on_surface='table' if idx[2] == 0 else None,
+                surface_z=table_z)
+            registry.add_boxel(bd)
+        changed = bd.occupied_by != by
+        bd.occupied_by = by
+        kept.add(name)
+        if viz is not None and (name not in old or changed):
+            viz.draw_boxel_data(bd)
+    for name in old:
+        if name not in kept:
+            registry.remove_boxel(name)
+            if viz is not None:
+                viz.remove_boxel_viz(name)
+
+
+def cells_with(registry, obj_id) -> List[BoxelData]:
+    """--grid-scope cells: the cells (occupied or unknown) a block stands in,
+    by the labels label_cells wrote, in the registry's order."""
+    o = str(obj_id)
+    return [b for b in registry.boxels.values() if o in b.occupied_by]
 
 
 def to_unknown_cells(env, boxels: List[BoxelData]) -> List[BoxelData]:

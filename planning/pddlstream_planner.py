@@ -39,6 +39,7 @@ from pddlstream.language.generator import from_gen_fn, from_fn
 from pddlstream.utils import read
 
 from world.boxel_data import BoxelRegistry, BoxelType
+from world import uniform_grid       # --grid-scope cells (Hani 9 Dec): the grid of cells only
 from sensing.perception import (sense_ray_slices, segment_aabb_hit_mask,
                         SENSE_MARGINAL_BLOCKED_FRACTION)
 from planning.streams import (BoxelStreams, RobotConfig, Trajectory, Grasp,
@@ -795,8 +796,14 @@ class PDDLStreamPlanner:
                         known_empty_shadows, observed_clear_regions, held_obj,
                         m8, look_on, _pose_known):
         # Appends the facts of every registry boxel by its kind; fills shadows.
+        # --grid-scope cells (Hani 9 Dec; world/uniform_grid.py explains why
+        # the name "Boxel" stays): the planner knows grid cells and nothing
+        # else.  A block's record gets no (Boxel ...) fact and is no place;
+        # where the block is, is one obj_at_boxel fact per cell it stands in.
+        cells_only = uniform_grid.SCOPE == 'cells'
         for boxel in self.registry.boxels.values():
-            init.append(('Boxel', boxel.id))
+            if not (cells_only and boxel.boxel_type == BoxelType.OBJECT):
+                init.append(('Boxel', boxel.id))
 
             if boxel.boxel_type == BoxelType.SHADOW:
                 if not look_on:
@@ -830,8 +837,17 @@ class PDDLStreamPlanner:
                 # location fact there re-pinned it as the blocker of its
                 # own fragment for a whole plan.
                 if boxel.id != held_obj:
-                    init.append(('obj_at_boxel', boxel.id, boxel.id))
-                    init.append(('obj_at_boxel_KIF', boxel.id, boxel.id))
+                    if cells_only:
+                        # The block is in every cell it stands in.  For an
+                        # unknown cell the Know-If comes from the loop over
+                        # the unknown cells at the end, as for every block.
+                        for cell in uniform_grid.cells_with(self.registry, boxel.id):
+                            init.append(('obj_at_boxel', boxel.id, cell.id))
+                            if cell.boxel_type != BoxelType.SHADOW:
+                                init.append(('obj_at_boxel_KIF', boxel.id, cell.id))
+                    else:
+                        init.append(('obj_at_boxel', boxel.id, boxel.id))
+                        init.append(('obj_at_boxel_KIF', boxel.id, boxel.id))
                     # M8 B: pick commits only within the margin.
                     if m8 and _pose_known(boxel):
                         init.append(('obj_pose_known', boxel.id))
@@ -840,6 +856,17 @@ class PDDLStreamPlanner:
                 # region has been observed clear.  When observed_clear_regions
                 # is None, the fixed overhead camera covers the entire table,
                 # so all visible boxels are observed (audit #67).
+                # (--grid-scope cells: a block is no place; the seen cells it
+                # stands in say this, in the OCCUPIED branch below.)
+                if not cells_only and (observed_clear_regions is None
+                                       or boxel.id in observed_clear_regions):
+                    for obj in target_objects:
+                        init.append(('obj_at_boxel_KIF', obj, boxel.id))
+
+            elif boxel.boxel_type == BoxelType.OCCUPIED:
+                # --grid-scope cells only: a seen cell with a block in it.
+                # Seen, so the hidden target is known not to be in it; not
+                # free, so nothing is placed in it.
                 if observed_clear_regions is None or boxel.id in observed_clear_regions:
                     for obj in target_objects:
                         init.append(('obj_at_boxel_KIF', obj, boxel.id))
@@ -988,8 +1015,15 @@ class PDDLStreamPlanner:
                 init.append(('is_tray', self.tray_name))
 
         for tgt, boxel_id in visible_target_locations.items():
-            init.append(('obj_at_boxel', tgt, boxel_id))
-            init.append(('obj_at_boxel_KIF', tgt, boxel_id))
+            if uniform_grid.SCOPE == 'cells':
+                # The grid of cells only: a seen target is in the cells it
+                # stands in, like every block (_facts_registry).
+                for cell in uniform_grid.cells_with(self.registry, tgt):
+                    init.append(('obj_at_boxel', tgt, cell.id))
+                    init.append(('obj_at_boxel_KIF', tgt, cell.id))
+            else:
+                init.append(('obj_at_boxel', tgt, boxel_id))
+                init.append(('obj_at_boxel_KIF', tgt, boxel_id))
             # M8 B: the same gate as every registered object.
             _tbd = self.registry.get_boxel(tgt)
             if not m8 or (_tbd is not None and _pose_known(_tbd)):

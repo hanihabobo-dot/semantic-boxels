@@ -183,8 +183,10 @@ def test_arm_R_domain_file_is_the_base_commit_function():
     has its base signature again and knows nothing of LW1; look_domain names
     nothing of the LW1 forms (they are in lw1_domain).  On main 1cdbad8 (the
     port of 6 Dec 2026) arm R's own function has a third parameter, the
-    blocked pick's switch (PLAN_BLOCKED_PICK.md Part A); still none of LW1."""
-    assert list(inspect.signature(look_domain.domain_file).parameters) == ['look', 'm8_on', 'pick_blockers']
+    blocked pick's switch (PLAN_BLOCKED_PICK.md Part A); still none of LW1.
+    Since 9 Dec 2026 a fourth, the grid of cells only (--grid-scope cells,
+    default off); still none of LW1."""
+    assert list(inspect.signature(look_domain.domain_file).parameters) == ['look', 'm8_on', 'pick_blockers', 'cells']
     assert look_domain.domain_file('boxel', True) == look_domain.GENERATED_FILE
     assert look_domain.domain_file('centred', True) == look_domain.CENTRED_FILE
     assert look_domain.domain_file('off', True) == m8_domain.domain_file(True)

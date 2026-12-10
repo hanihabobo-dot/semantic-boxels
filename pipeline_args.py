@@ -507,14 +507,21 @@ def parse_pipeline_args(argv=None):
     )
     # Hani 8 Dec 2026, after the meeting: the grid over the WHOLE workspace.
     parser.add_argument(
-        '--grid-scope', choices=['free', 'all'], default='free',
+        '--grid-scope', choices=['free', 'all', 'cells'], default='free',
         help="With --baseline uniform: free (the default, the thesis grid) "
              "cuts only free space into cells; all puts the same lattice "
              "over the whole workspace: every hidden region (shadows, the "
              "part the first image misses) becomes the whole cells it "
              "shares volume with, one unknown region per cell, and the "
              "cells objects stand in are never free (world/uniform_grid.py). "
-             "The domain is unchanged.  Refused without --baseline uniform.")
+             "The domain is unchanged.  Refused without --baseline uniform.  "
+             "cells (Hani 9 Dec) is the grid of cells only: all without the "
+             "objects' own boxels.  The planner knows the cells of the "
+             "lattice and nothing else, each free, occupied or unknown, each "
+             "naming the blocks that stand in it; a block is in every cell "
+             "it stands in.  No cell outside the workspace.  Needs --look "
+             "boxel and --pick-blockers off; loads its own generated domain "
+             "(planning/cells_domain.py).")
     parser.add_argument(
         '--uniform-cell-size',
         type=float,

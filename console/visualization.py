@@ -17,6 +17,7 @@ import pybullet as p
 from typing import Dict, List, Optional, Set
 
 from world import boxel_data
+from world import uniform_grid       # --grid-scope cells (Hani 9 Dec): the grid of cells only
 from world.boxel_data import BoxelData, BoxelType
 
 
@@ -130,11 +131,19 @@ def _color_for_boxel(bd: BoxelData) -> List[float]:
         return [0.0, 1.0, 1.0]
     if bd.boxel_type == BoxelType.OBJECT:
         return [1.0, 0.0, 0.0] if bd.is_occluder else [0.0, 0.0, 1.0]
+    if bd.boxel_type == BoxelType.OCCUPIED:
+        return [1.0, 0.5, 0.0]      # --grid-scope cells: a seen cell with a block in it, orange
     return [0.0, 1.0, 0.0]
 
 
 def _label_for_boxel(bd: BoxelData) -> str:
     """Human-readable label drawn above each boxel."""
+    if uniform_grid.SCOPE == 'cells' and bd.boxel_type in (BoxelType.SHADOW,
+                                                           BoxelType.OCCUPIED):
+        # The grid of cells only: the cell's name, its label and its blocks.
+        _kind = 'unknown' if bd.boxel_type == BoxelType.SHADOW else 'occupied'
+        _by = bd.occupied_by
+        return f"{bd.id} {_kind}" + (f": {', '.join(_by)}" if _by else "")
     if bd.boxel_type == BoxelType.OBJECT:
         return bd.object_name or bd.id
     if bd.boxel_type == BoxelType.SHADOW:
@@ -221,6 +230,10 @@ class BoxelVisualizer:
                         fill_opacity: float, show_labels: bool,
                         label_size: float) -> tuple[List[int], List[int]]:
         """Draw a single BoxelData; return (debug_item_ids, body_ids)."""
+        if uniform_grid.SCOPE == 'cells' and bd.boxel_type == BoxelType.OBJECT:
+            # The grid of cells only: a block is no place of its own, so its
+            # box is not drawn; the cells it stands in name it.
+            return [], []
         c = bd.center
         e = bd.extent
         color = _color_for_boxel(bd)

@@ -39,6 +39,7 @@ down), written to PICKBLOCK_FILE.  With the switch off nothing changes.
 import hashlib
 import os
 
+from planning import cells_domain
 from planning import m8_domain
 from planning import pick_domain
 
@@ -50,6 +51,9 @@ GENERATED_FILES = {'boxel': GENERATED_FILE, 'centred': CENTRED_FILE}
 # Part A (--pick-blockers on): not in GENERATED_FILES, which every look run
 # and every pin reads; only a run with the switch on loads this one.
 PICKBLOCK_FILE = pick_domain.GENERATED_FILE
+# The grid of cells only (--grid-scope cells, Hani 9 Dec; cells_domain.py):
+# like PICKBLOCK_FILE, loaded only by a run with that switch.
+CELLS_FILE = cells_domain.GENERATED_FILE
 MODES = ('boxel', 'centred')
 
 
@@ -287,7 +291,8 @@ def _once(text: str, marker: str, what: str) -> int:
     return text.index(marker)
 
 
-def generate(live_text: str, mode: str = 'boxel', pick_blockers: bool = False) -> str:
+def generate(live_text: str, mode: str = 'boxel', pick_blockers: bool = False,
+             cells: bool = False) -> str:
     """The look-mode domain: M8's domain with the look delta applied
     (``mode`` 'boxel' or 'centred')."""
     mode = mode_of(mode)
@@ -296,6 +301,11 @@ def generate(live_text: str, mode: str = 'boxel', pick_blockers: bool = False) -
     # Part A: the pick-blocker delta exists for the boxel look only.
     if pick_blockers and mode != 'boxel':
         raise ValueError("generate: the pick-blocker delta is for the boxel look only")
+    # The grid of cells only: its delta is for the boxel look, and no text
+    # carries it together with the pick-blocker delta.
+    if cells and (mode != 'boxel' or pick_blockers):
+        raise ValueError("generate: the cells delta is for the boxel look "
+                         "without the pick-blocker delta")
     header, file_comment, predicates, section = (
         (HEADER, FILE_COMMENT, PREDICATES, LOOK_SECTION) if mode == 'boxel'
         else (HEADER_CENTRED, FILE_COMMENT_CENTRED, PREDICATES_CENTRED,
@@ -327,6 +337,8 @@ def generate(live_text: str, mode: str = 'boxel', pick_blockers: bool = False) -
     body = body[:e].rstrip() + "\n)\n"
     if pick_blockers:
         return pick_domain.apply(header + body, header)
+    if cells:
+        return cells_domain.apply(header + body, header)
     return header + body
 
 
@@ -338,7 +350,8 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
-def domain_file(look, m8_on: bool = True, pick_blockers: bool = False) -> str:
+def domain_file(look, m8_on: bool = True, pick_blockers: bool = False,
+                cells: bool = False) -> str:
     """The domain file a run loads.  ``look`` is a --look value (or a bool,
     True meaning boxel).  Look mode needs M8's pose machinery (obj_pose_known
     gates the pick), so --look with --m8 off is refused; the generated file
@@ -347,17 +360,26 @@ def domain_file(look, m8_on: bool = True, pick_blockers: bool = False) -> str:
     # Part A: --pick-blockers on loads PICKBLOCK_FILE, for the boxel look only.
     if pick_blockers and mode != 'boxel':
         raise ValueError(f"--pick-blockers on needs --look boxel (got --look {mode})")
+    # The grid of cells only loads CELLS_FILE, for the boxel look only.
+    if cells and mode != 'boxel':
+        raise ValueError(f"--grid-scope cells needs --look boxel (got --look {mode})")
+    if cells and pick_blockers:
+        raise ValueError("--grid-scope cells needs --pick-blockers off (the "
+                         "pick-blocker facts are not stated per cell yet)")
     if mode == 'off':
         return m8_domain.domain_file(m8_on)
     if not m8_on:
         raise ValueError(f"--look {mode} needs --m8 on (the look builds on "
                          f"M8's pose-gated pick)")
-    path = PICKBLOCK_FILE if pick_blockers else GENERATED_FILES[mode]
-    if not os.path.isfile(path) or read(path) != generate(read(LIVE_FILE), mode, pick_blockers):
+    path = (PICKBLOCK_FILE if pick_blockers else CELLS_FILE if cells
+            else GENERATED_FILES[mode])
+    if not os.path.isfile(path) or read(path) != generate(read(LIVE_FILE), mode,
+                                                          pick_blockers, cells):
         raise RuntimeError(f"{path} is missing or stale; run "
                            f"tools/gen_bridge_domain.py "
                            f"{'--look' if mode == 'boxel' else '--look-centred'}"
-                           f"{' --pick-blockers' if pick_blockers else ''}")
+                           f"{' --pick-blockers' if pick_blockers else ''}"
+                           f"{' --cells' if cells else ''}")
     return path
 
 

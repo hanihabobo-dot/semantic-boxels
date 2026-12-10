@@ -57,6 +57,7 @@ from sensing import pose_belief  # noqa: E402
 from sensing.belief import BeliefState  # noqa: E402
 from sensing.look_views import LOOK_OBJECT_GROW_MAX_M  # noqa: E402
 from world.boxel_data import BoxelData, BoxelRegistry, BoxelType  # noqa: E402
+from world import uniform_grid  # noqa: E402  (the loaded-domain check reads --grid-scope too)
 from test_look_views import world  # noqa: E402,F401  (fixture)
 from test_look_correspondence import (_Loop, _add_body, _home, _known,  # noqa: E402
                                       _look_setup, m1_calls)  # noqa: F401  (fixture)
@@ -274,10 +275,12 @@ def test_policy_and_main_agree_on_the_domain_for_every_driver_case(monkeypatch, 
     assert args.pick_blockers == want
     monkeypatch.setitem(pose_belief.SWITCHES, 'M8', args.m8 == 'on')
     # (lw1_domain and lw1_form: the check also reads the form of LW1's planning
-    # model since the port of 6 Dec 2026; 'off' is our own arm, every case here.)
+    # model since the port of 6 Dec 2026; 'off' is our own arm, every case here.
+    # uniform_grid: and --grid-scope since 9 Dec, the grid of cells only.)
     check = _compiled('test_full_pipeline.py', 'check_domain_matches_switches',
                       {'os': os, 'm8_domain': m8_domain, 'look_domain': look_domain,
-                       'lw1_domain': lw1_domain, 'pose_belief': pose_belief})
+                       'lw1_domain': lw1_domain, 'pose_belief': pose_belief,
+                       'uniform_grid': uniform_grid})
     check(SimpleNamespace(setup=SimpleNamespace(
         domain_file=domain, look_mode=look_domain.mode_of(args.look),
         pick_blockers=args.pick_blockers == 'on', lw1_form='off')))
@@ -367,7 +370,8 @@ def test_the_loaded_domain_must_match_the_switch(monkeypatch, domain, look, pick
     monkeypatch.setitem(pose_belief.SWITCHES, 'M8', True)
     check = _compiled('test_full_pipeline.py', 'check_domain_matches_switches',
                       {'os': os, 'm8_domain': m8_domain, 'look_domain': look_domain,
-                       'lw1_domain': lw1_domain, 'pose_belief': pose_belief})
+                       'lw1_domain': lw1_domain, 'pose_belief': pose_belief,
+                       'uniform_grid': uniform_grid})
     st = SimpleNamespace(setup=SimpleNamespace(domain_file=domain, look_mode=look,
                                                pick_blockers=pick, lw1_form='off'))
     if ok:

@@ -41,6 +41,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from world import interior_regions
+from world import uniform_grid       # --grid-scope cells (Hani 9 Dec): the grid of cells only
 from acting import robot_utils
 from world.boxel_data import BoxelType
 from sensing.observe_views import (LOOK_IMAGE_MARGIN_PX, _quat, lattice, look_at_pose,
@@ -691,6 +692,13 @@ class LookViews:
                     continue
                 facts.append(('reveals', c.config, gid))
                 for x in rv.blockers:
+                    if uniform_grid.SCOPE == 'cells':
+                        # The grid of cells only: x stands in cells, so the
+                        # fact is stated for each of them (a pick takes x out
+                        # of all of them at once).
+                        for cell in uniform_grid.cells_with(registry, x):
+                            facts.append(('blocks_look_at', x, cell.id, c.config, gid))
+                        continue
                     facts.append(('blocks_look_at', x, x, c.config, gid))
                 g = goal_by_id[gid]
                 cam = c.camera[:3, 3]

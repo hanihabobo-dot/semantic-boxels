@@ -30,6 +30,7 @@ import typing
 from pathlib import Path
 
 from world import interior_regions
+from world import uniform_grid
 from sensing.belief import BeliefState
 
 SOURCE_PATH = Path(__file__).resolve().parents[1] / 'test_full_pipeline.py'
@@ -163,7 +164,7 @@ def _run(unknown_shadows, plans, seconds, held_body_id=None, belief=None,
             planner_target_objects=[TARGET], stack_target_objects=[],
             on_relations={}, shadows=['s1', 's2'],
             shadow_occluder_map={}, body_id_to_name={HELD: 'red_object'},
-            visible_target_locations={}),
+            visible_target_locations={}, viz=None),
         hand=types.SimpleNamespace(held_body_id=held_body_id),
         arm=types.SimpleNamespace(current_config=None),
         round=types.SimpleNamespace())
@@ -180,6 +181,9 @@ def _run(unknown_shadows, plans, seconds, held_body_id=None, belief=None,
         'time': clock, 'Optional': typing.Optional,
         # BF#65's module (merged with C-07 on track/evalfinal): the rounds call it; off by default
         'interior_regions': interior_regions,
+        # --grid-scope (Hani 9 Dec, the grid of cells only): the rounds label
+        # the cells before the plan call; a no-op here (env has no grid)
+        'uniform_grid': uniform_grid,
         'args': types.SimpleNamespace(max_plan_time=60.0, log_level='quiet',
                                       planner='default'),
     }

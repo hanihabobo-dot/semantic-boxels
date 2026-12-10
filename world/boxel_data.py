@@ -23,6 +23,9 @@ class BoxelType(Enum):
     OBJECT = "object"           # Bounding box around a detected object
     SHADOW = "shadow"           # Occluded region cast by an object
     FREE_SPACE = "free_space"   # Known free space (merged)
+    # --grid-scope cells only (world/uniform_grid.py): a lattice cell that is
+    # seen and has a block or part of one in it.
+    OCCUPIED = "occupied"
 
 
 @dataclass(kw_only=True)
@@ -64,6 +67,10 @@ class BoxelData:
     # names both only where they differ from the defaults.
     region_kind: str = 'lateral'
     interior_boxel_ids: List[str] = field(default_factory=list)
+    # --grid-scope cells (uniform_grid.label_cells): the seen blocks that
+    # stand in this cell, on an occupied cell and on an unknown one alike.
+    # Empty in every other run; to_dict names it only when it is not.
+    occupied_by: List[str] = field(default_factory=list)
 
     @classmethod
     def from_center_extent(cls, center, extent,
@@ -92,6 +99,8 @@ class BoxelData:
             d["region_kind"] = self.region_kind
         if self.interior_boxel_ids:
             d["interior_boxel_ids"] = list(self.interior_boxel_ids)
+        if self.occupied_by:
+            d["occupied_by"] = list(self.occupied_by)
         return d
 
     def _to_dict_base(self) -> Dict[str, Any]:
@@ -130,6 +139,7 @@ class BoxelData:
             surface_z=data.get("surface_z"),
             region_kind=data.get("region_kind", 'lateral'),
             interior_boxel_ids=data.get("interior_boxel_ids", []),
+            occupied_by=data.get("occupied_by", []),
         )
 
 

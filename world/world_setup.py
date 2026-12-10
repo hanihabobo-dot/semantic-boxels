@@ -243,7 +243,7 @@ def first_observation(st, env):
         _n_hidden = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
         all_known = uniform_grid.to_unknown_cells(env, all_known)
         _n_cells = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
-        print(f"  [grid all] {_n_hidden} hidden regions -> {_n_cells} unknown "
+        print(f"  [grid {uniform_grid.SCOPE}] {_n_hidden} hidden regions -> {_n_cells} unknown "
               f"cells of {env.uniform_grid_generator.cell_size:.3f} m")
     free_boxels = env.generate_free_space(all_known, visualize=False)
     # audit #10 — uniform baseline produces a strict static lattice;
@@ -287,6 +287,10 @@ def build_registry(st, env, overlay_bodies):
     # the registry again and is recorded as seen under that cover.
     if interior_regions.ENABLED:
         interior_regions.cast_first_observation(env, st.setup.registry, [st.setup.target_name])
+    # Hani 9 Dec: --grid-scope cells (no-op in every other run).  The seen
+    # cells with a block in them get their record, and every cell names the
+    # blocks that stand in it.
+    uniform_grid.label_cells(env, st.setup.registry)
     st.setup.registry.save_to_json("boxel_data.json")
     if st.opts.run_logger:
         st.opts.run_logger.save_artefact("boxel_data.json")

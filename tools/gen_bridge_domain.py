@@ -15,6 +15,10 @@ arm "Boxels + LW1's planning model"); arm R's files are not written by it.
   python tools/gen_bridge_domain.py --look --pick-blockers [--check]
                                                     the boxel look with the pick-blocker
                                                     delta (look_domain.PICKBLOCK_FILE)
+  python tools/gen_bridge_domain.py --look --cells [--check]
+                                                    the boxel look with the delta of the grid
+                                                    of cells only (look_domain.CELLS_FILE;
+                                                    --grid-scope cells)
   python tools/gen_bridge_domain.py --lw1 literals [--check]   LW1's model, real knowledge literals
   python tools/gen_bridge_domain.py --lw1 fluents [--check]    LW1's model, arm R's two fluents
                                                     (--lw1 with --pick-blockers is refused:
@@ -55,6 +59,12 @@ def main():
     if pick and mode != 'boxel':
         print("--pick-blockers needs --look (the boxel look); refused", file=sys.stderr)
         sys.exit(2)
+    # The grid of cells only (--grid-scope cells): a variant of the boxel look.
+    cells = '--cells' in argv
+    if cells and (mode != 'boxel' or pick or lw1 is not None):
+        print("--cells needs --look (the boxel look) without --pick-blockers "
+              "and without --lw1; refused", file=sys.stderr)
+        sys.exit(2)
     if lw1 is not None:
         text = lw1_domain.generate_lw1(look_domain.read(look_domain.LIVE_FILE), lw1)
         path, sha = lw1_domain.LW1_FILES[lw1], look_domain.sha
@@ -64,8 +74,9 @@ def main():
         path, sha = m8_domain.GENERATED_FILE, m8_domain.sha
         rd = m8_domain.read
     else:
-        text = look_domain.generate(look_domain.read(look_domain.LIVE_FILE), mode, pick)
-        path, sha = (look_domain.PICKBLOCK_FILE if pick else look_domain.GENERATED_FILES[mode]), look_domain.sha
+        text = look_domain.generate(look_domain.read(look_domain.LIVE_FILE), mode, pick, cells)
+        path, sha = (look_domain.PICKBLOCK_FILE if pick else look_domain.CELLS_FILE if cells
+                     else look_domain.GENERATED_FILES[mode]), look_domain.sha
         rd = look_domain.read
     if '--check' in argv:
         ok = os.path.isfile(path) and rd(path) == text

@@ -723,8 +723,12 @@ def modes_from_args(st):
         st.setup.domain_file = lw1_domain.lw1_domain_file(
             st.setup.lw1_form, st.setup.look_mode, True)
     if st.setup.domain_file is None and st.setup.look_on:
-        st.setup.domain_file = look_domain.domain_file(st.setup.look_mode, True,
-                                                       st.setup.pick_blockers)
+        # Hani 9 Dec: --grid-scope cells loads the boxel look's domain with the
+        # delta of the grid of cells only (look_domain.CELLS_FILE); read from
+        # the arguments, uniform_grid.configure runs after this.
+        st.setup.domain_file = look_domain.domain_file(
+            st.setup.look_mode, True, st.setup.pick_blockers,
+            getattr(args, 'grid_scope', 'free') == 'cells')
     elif st.setup.domain_file is None and pose_belief.SWITCHES['M8']:
         st.setup.domain_file = m8_domain.domain_file(True)
     # BF#52: the fold (pddlstream_planner.over_region_facts) is offered
@@ -767,6 +771,13 @@ def check_domain_matches_switches(st):
     if _dom_pick != st.setup.pick_blockers:
         raise ValueError(f"domain {os.path.basename(_dom)} does not match "
                          f"--pick-blockers {'on' if st.setup.pick_blockers else 'off'}")
+    # The grid of cells only: its domain is a boxel look domain, loaded with
+    # --grid-scope cells and only then.
+    _dom_cells = _dom == os.path.abspath(look_domain.CELLS_FILE)
+    _dom_look = 'boxel' if _dom_cells else _dom_look
+    if _dom_cells != (uniform_grid.SCOPE == 'cells'):
+        raise ValueError(f"domain {os.path.basename(_dom)} does not match "
+                         f"--grid-scope {uniform_grid.SCOPE}")
     if _dom_lw1 != 'off':
         _dom_look = 'boxel'              # an LW1 form is a form of the boxel look
     if _dom_look != st.setup.look_mode:
@@ -1510,6 +1521,10 @@ def plan_or_stop(st, env, execution):
     # this is a no-op — avoiding the double octree+merge cost.
     if st.setup.registry.dirty:
         reboxelize_free_space(st.setup.registry, env, st.setup.boxel_centers, st.setup.viz, st.opts.show_free)
+    # Hani 9 Dec: --grid-scope cells (no-op in every other run).  The planner
+    # reads the cells' labels, so they are brought in line with the registry
+    # before every plan call; the free cells are cut only above, as always.
+    uniform_grid.label_cells(env, st.setup.registry, st.setup.viz)
     # Audit #73 step 2(d) plot 11: snapshot boxel counts post-
     # reboxelize so each entry reflects what THIS planner.plan() will
     # see (not the stale pre-reboxelize partition).
@@ -1520,7 +1535,33 @@ def plan_or_stop(st, env, execution):
             "n_shadow_boxels": len(st.setup.registry.get_shadow_boxels()),
             "n_free_space_boxels": len(st.setup.registry.get_free_space_boxels()),
         })
-        if uniform_grid.whole(env):
+        if uniform_grid.cells_only(env):
+            # --grid-scope cells: the planner's places are the cells and
+            # nothing else, so the blocks' records are not counted; every
+            # block's cells are named.
+            _grid = env.uniform_grid_generator
+            _reg = st.setup.registry
+            _occ_cells = _reg.get_boxels_by_type(BoxelType.OCCUPIED)
+            _unk = [b for b in _reg.get_shadow_boxels() if uniform_grid.keeps_whole(b)]
+            _blocks = {b.id: [c.id for c in uniform_grid.cells_with(_reg, b.id)]
+                       for b in _reg.get_object_boxels()}
+            st.counts.boxel_counts_per_replan[-1].update({
+                "n_object_boxels": 0,
+                "n_occupied_cells": len(_occ_cells),
+                "grid_cells": _grid.n_cells(),
+                "grid_cell_size": round(float(_grid.cell_size), 4),
+                "grid_unknown_with_block": sum(1 for b in _unk if b.occupied_by),
+                "grid_blocks": _blocks,
+            })
+            print(f"  [grid cells] {_grid.n_cells()} cells of {_grid.cell_size:.4f} m: "
+                  f"{len(_reg.get_free_space_boxels())} free, "
+                  f"{len(_unk)} unknown ({sum(1 for b in _unk if b.occupied_by)} "
+                  f"with a block in them), {len(_occ_cells)} occupied and seen; "
+                  f"other records the planner is told: "
+                  f"{len(_reg.get_shadow_boxels()) - len(_unk)}")
+            for _name, _cells in _blocks.items():
+                print(f"  [grid cells]   {_name}: {_cells}")
+        elif uniform_grid.whole(env):
             # --grid-scope all: the whole grid this plan call sees, and which
             # objects stand in which cells (a cell can be unknown too).
             _grid = env.uniform_grid_generator
@@ -3326,6 +3367,12 @@ def main(gui=True, run_logger=None, scene_config=None,
     uniform_grid.configure(getattr(args, 'grid_scope', 'free'))
     if uniform_grid.SCOPE == 'all' and baseline != 'uniform':
         raise SystemExit("--grid-scope all needs --baseline uniform")
+    # Hani 9 Dec: --grid-scope cells, the grid of cells only.
+    if uniform_grid.SCOPE == 'cells' and baseline != 'uniform':
+        raise SystemExit("--grid-scope cells needs --baseline uniform")
+    if uniform_grid.SCOPE == 'cells' and (st.setup.look_mode != 'boxel'
+                                          or st.setup.lw1_form != 'off'):
+        raise SystemExit("--grid-scope cells needs --look boxel and --lw1 off")
     # Hani 9 Dec: --hidden-min-side-mm, the smallest side a hidden region may
     # have (world/shadow_calculator.py); set every run.  'grid': build_world
     # sets it to the grid arm's cell size once that is known.

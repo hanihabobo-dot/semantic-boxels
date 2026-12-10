@@ -11,6 +11,7 @@ from typing import List, Set, Tuple
 
 import numpy as np
 
+from world import uniform_grid
 from world.boxel_data import BoxelData, BoxelRegistry, BoxelType
 from world.cell_merger import merge_free_space_cells
 
@@ -101,5 +102,9 @@ def reboxelize_free_space(registry: BoxelRegistry, env, boxel_centers: dict,
                 bd = registry.get_boxel(nid)
                 if bd is not None:
                     viz.draw_boxel_data(bd)
+
+    # --grid-scope cells (no-op in every other run): the free cells changed,
+    # so the occupied cells and every cell's blocks are labelled again.
+    uniform_grid.label_cells(env, registry, viz)
 
     return new_ids, old_removed

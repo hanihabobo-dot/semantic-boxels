@@ -1610,6 +1610,16 @@ class BoxelStreams:
             print(f"  [F7] compute_kin({obj_id}, {boxel_id}): boxel not in "
                   f"the registry — the init facts are inconsistent")
             return
+        if str(obj_id) in boxel.occupied_by:
+            # --grid-scope cells (Hani 9 Dec; occupied_by is empty in every
+            # other run): the block stands in this cell, so this is its pick.
+            # A cell says where a block is, not its pose: the pose is the
+            # block's own record, and from here on the pick is computed from
+            # it exactly as a pick at a block's own boxel is elsewhere.  The
+            # certified facts stay named after the cell.
+            _own = self.registry.get_boxel(str(obj_id))
+            if _own is not None and _own.boxel_type == BoxelType.OBJECT:
+                boxel = _own
 
         # --- Compute the world-frame EE target pose ---------------------------
         # grasp.position is a relative offset (e.g. [0, 0, 0.05] = 5 cm above
