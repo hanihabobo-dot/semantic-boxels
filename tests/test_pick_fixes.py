@@ -574,8 +574,9 @@ def test_a2_main_sets_the_slice_from_the_executors_constants():
     from acting import execution
     assert (execution._GRASP_MARGIN_FROM_TOP + execution._FINGER_TIP_REACH
             == pytest.approx(PAD_SLICE))
-    # The contact floor of every run keeps its value.
-    assert execution._FINGER_TIP_DEPTH == 0.035
+    # The default contact floor is the fingertips' reach plus 2 mm (BF#78);
+    # A2's slice does not change it.
+    assert execution._FINGER_TIP_DEPTH == pytest.approx(execution._FINGER_TIP_REACH + 0.002)
     # execute_pick reads the module's margin: no local of the same name.
     src = inspect.getsource(execution.execute_pick)
     assert 'cube_top_z - _GRASP_MARGIN_FROM_TOP' in src

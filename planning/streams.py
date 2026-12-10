@@ -1441,12 +1441,15 @@ class BoxelStreams:
     # BF#45 (2026-10-30): the contact pose the executor lowers to from the
     # certified approach config.  execute_pick stops the fingers
     # CONTACT_TOP_CLEARANCE below the object's top and never lower than
-    # contact_floor above the surface (execution._FINGER_TIP_DEPTH, or the
-    # task's own floor, D8); execute_place releases the object's bottom on
-    # the surface, which puts the end effector at the same height.  The
-    # planner sets contact_floor and surface_z_default from the scene.
+    # contact_floor above the surface (execution.pick_contact_floor: the task's
+    # own floor, D8, else the run's, --pick-floor-mm); execute_place releases
+    # the object's bottom on the surface, which puts the end effector at the
+    # same height.  The planner sets contact_floor and surface_z_default from
+    # the scene.  The class default is execution._FINGER_TIP_DEPTH's value, the
+    # default floor (BF#78; this module cannot import execution, which imports
+    # it; tests/test_pick_floor.py pins the two equal).
     CONTACT_TOP_CLEARANCE = 0.005
-    contact_floor = 0.035
+    contact_floor = 0.01325
     surface_z_default = 0.0
 
     # BF#65 2(c) (2026-11-12): a pick out of a region whose centre the arm

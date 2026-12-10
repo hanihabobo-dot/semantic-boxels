@@ -24,6 +24,7 @@ meanings are in the help text):
     optimistic search       --search-effort-weight  --search-initial-complexity
     die-slip fixes,         --slip-fixes  --grip-squeeze-mm  --save-screenshots
       squeeze, screenshots
+    pick floor              --pick-floor-mm
     the page beside our     --gui-page
       own window
     FastDownward's search   --planner
@@ -63,6 +64,15 @@ import sys
 def _mm_or_grid(text):
     """--hidden-min-side-mm: a number of millimetres, or the word 'grid'."""
     return 'grid' if text == 'grid' else float(text)
+
+
+def _floor_mm(text):
+    """--pick-floor-mm: a number of millimetres, 0 or more (not nan or inf)."""
+    value = float(text)
+    if not 0.0 <= value < float('inf'):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a floor: give a number of millimetres, 0 or more")
+    return value
 
 
 def parse_pipeline_args(argv=None):
@@ -455,6 +465,22 @@ def parse_pipeline_args(argv=None):
         help="Save world_eye's eye_<k>_camera.png (the robot's camera) and, "
              "under the GUI, eye_<k>_gui.png at every snapshot, in the run "
              "directory.  Debugging only; off by default (BF#50).")
+    # Flag of the pick floor.
+    # BF#78 (Hani, 10 Dec 2026: "lower the pick floor"): the pick's contact
+    # floor, the lowest height above the table of the grasp point
+    # (acting/execution.py PICK_FLOOR, set every run by main()).  Not given:
+    # the default, the fingertips' reach plus 2 mm (_FINGER_TIP_DEPTH); 35 is
+    # the floor before BF#78, for the paired check.  A scene that declares its
+    # own floor keeps it (find_dice, D8).
+    parser.add_argument(
+        '--pick-floor-mm', type=_floor_mm, default=None,
+        help="The pick's contact floor in mm: the grasp point goes down to "
+             "5 mm below the body's top, never below this height above the "
+             "table.  Not given: 13.25, the fingertips' reach below the "
+             "grasp point (11.25 mm) plus 2 mm (BF#78); 35 is the floor "
+             "before BF#78.  A scene that declares its own floor keeps it "
+             "(find_dice: 13.2).  Other values are for watching only, not "
+             "measured.")
     # The page beside our own window (gui_page.py; Hani, 2026-11-22).
     # Display only and off unless a run asks: the launcher (run boxels)
     # asks for it in a window run.

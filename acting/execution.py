@@ -98,12 +98,6 @@ from acting.execution_render import (_observe_release, frame_judgement,  # noqa:
                               record_initial_detections)
 
 
-# The pick's default contact floor (#P1 F24): the lowest height above the
-# table of the grasp point (panda_grasptarget).  A scene may declare its own
-# (D8).  It is not the fingers' reach: the fingertips end _FINGER_TIP_REACH
-# below the grasp point.
-_FINGER_TIP_DEPTH = 0.035
-
 # How far the fingertips reach below panda_grasptarget with the gripper
 # pointing down, open or closed: the bottom of the finger links' collision
 # AABB on both Panda URDFs (pybullet_data's, our table; TAMPURA's srl one,
@@ -113,6 +107,24 @@ _FINGER_TIP_DEPTH = 0.035
 # The AABB is the larger, safe-side number: the fingers' closest point to
 # a floor under them is 8.25 mm below the grasp point (the same probe).
 _FINGER_TIP_REACH = 0.01125
+
+# The pick's default contact floor (#P1 F24): the lowest height above the
+# table of the grasp point (panda_grasptarget).  It is not the fingers' reach:
+# the fingertips end _FINGER_TIP_REACH below the grasp point, and the floor is
+# that reach plus 2 mm, the clearance of find_dice's floor (D8, BF#26):
+# 13.25 mm (BF#78, Hani 10 Dec 2026: "lower the pick floor").  So under a
+# body lower than the floor plus _GRASP_MARGIN_FROM_TOP the fingertips stay
+# 2 mm above the table, and a taller body is pinched _GRASP_MARGIN_FROM_TOP
+# below its top.  Before BF#78 it was 35 mm, which kept the pads above any
+# body lower than 23.75 mm (nearly every target at scene scale 0.6; BF#26's
+# die).  A scene may declare its own (D8), which wins.
+_FINGER_TIP_DEPTH = _FINGER_TIP_REACH + 0.002
+
+# The run's floor for a scene that declares none (BF#78): main() sets it every
+# run from --pick-floor-mm (not given: the default above; 35 gives the floor
+# of before BF#78).  pick_contact_floor reads it, so the executor and the
+# planner's contact check (planner_setup) get the same floor.
+PICK_FLOOR = _FINGER_TIP_DEPTH
 
 # execute_pick lowers the grasp point this far below the body's top, never
 # under the contact floor; the planner's twin is
@@ -1322,11 +1334,12 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
 
 
 def pick_contact_floor(env) -> float:
-    """The pick's lowest contact height above the table: our Panda's
-    35 mm default contact floor, unless the scene declares its own (#P4
-    B3(d), D8: env.pick_contact_floor)."""
+    """The pick's lowest contact height above the table: the scene's own
+    floor when it declares one (#P4 B3(d), D8: env.pick_contact_floor),
+    else the run's, PICK_FLOOR (--pick-floor-mm; not given, the default
+    _FINGER_TIP_DEPTH, 13.25 mm)."""
     floor = getattr(env, "pick_contact_floor", None)
-    return _FINGER_TIP_DEPTH if floor is None else float(floor)
+    return PICK_FLOOR if floor is None else float(floor)
 
 
 def held_cargo_config(joints, name, env, held_body_id, held_aabb,
@@ -1351,14 +1364,15 @@ def _grasp_ee_to_obj_z(held_aabb, table_z: float,
                        contact_floor: float = None) -> float:
     """EE-to-object-centre vertical offset the pick established (#P1
     WP2b, 2026-09-19).  execute_pick descends to max(top - 5 mm,
-    table + the 35 mm default contact floor) and pinches there, so with the
+    table + the contact floor) and pinches there (the callers pass
+    pick_contact_floor(env); None is the run's PICK_FLOOR), so with the
     object's rigid box (the registry estimate it was picked with) the
     offset is known without reading the held body's pose.  Negative:
     the object's centre hangs below the EE.  A vertical slip inside the
     pads is the residual the drop observation catches.
     """
     if contact_floor is None:
-        contact_floor = _FINGER_TIP_DEPTH
+        contact_floor = PICK_FLOOR
     top = float(held_aabb[1][2])
     bottom = float(held_aabb[0][2])
     half_h = (top - bottom) / 2.0
