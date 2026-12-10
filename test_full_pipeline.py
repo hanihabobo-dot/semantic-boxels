@@ -3289,6 +3289,13 @@ def main(gui=True, run_logger=None, scene_config=None,
         pose_belief.PICK_FIXES[_key] = getattr(args, _flag, 'off') in _values
     from sensing import perception as _perception
     from acting import execution
+    # cc_segfix: own segmentation (default) or the simulator's mask; depth noise.
+    from sensing import own_segmentation as _own_seg
+    _own_seg.SEGMENTATION = getattr(args, 'segmentation', 'own')
+    _own_seg.DEPTH_NOISE = getattr(args, 'depth_noise', 'off')
+    _own_seg.seed_noise(args.seed if args.seed is not None else 0)
+    if _own_seg.SEGMENTATION != 'own' or _own_seg.DEPTH_NOISE != 'off':
+        print(f"  segmentation {_own_seg.SEGMENTATION}, depth noise {_own_seg.DEPTH_NOISE}")
     _perception.OUTLINE_XY = pose_belief.PICK_FIXES['width_outline']
     # A2: the outline only of the cloud's top slice, the band the pads can
     # touch: execute_pick lowers the grasp point _GRASP_MARGIN_FROM_TOP below
@@ -3597,6 +3604,8 @@ if __name__ == "__main__":
         run_config["eye_start_tilt"] = args.eye_start_tilt
     run_config["lw1"] = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # Plan A; 'off' is written too
     run_config["task_search"] = getattr(args, 'task_search', 'off')   # Plan B; 'off' is written too
+    run_config["segmentation"] = getattr(args, 'segmentation', 'own')   # cc_segfix, Hani 10 Dec
+    run_config["depth_noise"] = getattr(args, 'depth_noise', 'off')
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.

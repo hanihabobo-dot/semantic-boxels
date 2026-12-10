@@ -515,6 +515,18 @@ def parse_pipeline_args(argv=None):
              "shares volume with, one unknown region per cell, and the "
              "cells objects stand in are never free (world/uniform_grid.py). "
              "The domain is unchanged.  Refused without --baseline uniform.")
+    # cc_segfix (Hani 10 Dec 2026): the method segments its own images.
+    parser.add_argument(
+        '--segmentation', choices=['own', 'oracle'], default='own',
+        help="own (the default, the paper): the executing camera's objects "
+             "come from the method's own segmentation of depth and color "
+             "(sensing/own_segmentation.py, world/own_eye.py); oracle: the "
+             "simulator's id mask, kept only for the paired comparison.")
+    parser.add_argument(
+        '--depth-noise', choices=['off', 'kinect'], default='off',
+        help="kinect: axial noise on the executing camera's depth, sigma = "
+             "1.2 mm + 1.9 mm (z - 0.4 m)^2 / m^2 (Kinect v1, Nguyen et al. "
+             "2012), seeded by the scene seed.  off: noise-free (default).")
     parser.add_argument(
         '--uniform-cell-size',
         type=float,

@@ -229,11 +229,25 @@ def wrist_observation(env, robot_id: int):
     render = (depth_m, seg, view, proj) as refresh_object_aabbs takes it."""
     from console.visualization import (conceal_overlay_for_observation,
                                restore_overlay_after_observation)
+    from world import own_eye
     conceal_overlay_for_observation()
     try:
-        cam, buf, depth_m, seg, view, proj = wrist_render(env.client_id, robot_id)
+        cam = robot_utils.wrist_camera_pose(robot_id, env.client_id)
+        view, proj = robot_utils.wrist_camera_matrices(cam)
+        w, h = robot_utils.WRIST_CAMERA_WIDTH, robot_utils.WRIST_CAMERA_HEIGHT
+        near, far = robot_utils.WRIST_CAMERA_NEAR, robot_utils.WRIST_CAMERA_FAR
+        _, _, rgb, depth, seg = p.getCameraImage(
+            width=w, height=h, viewMatrix=view, projectionMatrix=proj,
+            renderer=p.ER_TINY_RENDERER, physicsClientId=env.client_id)
     finally:
         restore_overlay_after_observation()
+    rgb = np.asarray(rgb, dtype=np.uint8).reshape((h, w, 4))[:, :, :3]
+    # cc_segfix: the method's own label image in place of the sim's mask
+    # (and depth noise if switched on), as in BoxelTestEnv.detect_objects.
+    buf, seg = own_eye.perceive(
+        env, rgb, np.asarray(depth, dtype=float).reshape((h, w)),
+        np.asarray(seg).reshape((h, w)), view, proj, near, far)
+    depth_m = far * near / (far - (far - near) * buf)
     names = {info.object_id: n for n, info in env.objects.items()
              if n not in ("plane", "table", "robot")}
     dets = detect_objects_from_render(

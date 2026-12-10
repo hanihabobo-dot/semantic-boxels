@@ -95,6 +95,10 @@ class TampuraWorldEnv(BoxelTestEnv):
     # for find_dice (rule 12).
     PLAN_TWIN_YAW = False
 
+    # cc_segfix (10 Dec 2026): the own segmentation (world/own_eye.py) is
+    # not used on find_dice; a change to the bridge waits on Hani's OK.
+    OWN_SEGMENTATION = False
+
     def __init__(self, world, gui: bool = False):
         self._world = world
         super().__init__(

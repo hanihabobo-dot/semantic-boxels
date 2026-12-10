@@ -37,13 +37,14 @@ import os
 import time
 from collections import namedtuple
 from dataclasses import dataclass
-from typing import Optional, Set, Tuple
+from typing import Dict, Optional, Set, Tuple
 
 import numpy as np
 import pybullet as p
 
 from console import telemetry          # #P1 F17 world telemetry (no-op unless armed)
 from world import world_eye          # textual world/belief/camera snapshots (no-op unless armed)
+from world import own_eye            # cc_segfix: own segmentation on or off
 from world.boxel_data import BoxelData, BoxelType
 from console.run_logger import ledger_event, provenance, provenance_channel
 from sensing.perception import (DETECTION_MIN_PIXELS, DETECTION_SUPPORT_SNAP,
@@ -1198,6 +1199,15 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     # the gripper").  obj_id already resolved at the top of
     # execute_pick (for the AABB read that drives contact_z and the
     # close_gripper target).
+    if own_eye.uses_own(env):
+        # cc_segfix: the held body is the one both pads touch (physical
+        # contact, simulator side), not the body bound to the planned name:
+        # a pick aimed by a wrong belief holds whatever it closed on.
+        _pad_body = held_body_from_pads(robot_id, _static_ids)
+        if _pad_body is not None and _pad_body != obj_id:
+            print(f"    [segfix] the pads closed on body {_pad_body}, not the "
+                  f"body bound to {obj_name} ({obj_id}): holding body {_pad_body}")
+            obj_id = _pad_body
     grip_contacts = p.getContactPoints(bodyA=robot_id, bodyB=obj_id)
     pad_links = {c[3] for c in grip_contacts
                  if c[3] in robot_model().finger_joints}
@@ -1319,6 +1329,20 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     final_config = RobotConfig(joint_positions=actual_joints,
                                name="post_pick_contact")
     return PickResult(obj_id, final_config, frozenset())
+
+
+def held_body_from_pads(robot_id, static_ids) -> Optional[int]:
+    """cc_segfix: the body both finger pads touch (most pad normal force),
+    None if no body touches both.  Simulator side: a contact query."""
+    pads = set(robot_model().finger_joints)
+    seen: Dict[int, Tuple[set, float]] = {}
+    for c in p.getContactPoints(bodyA=robot_id):
+        if c[3] in pads and c[2] != robot_id and c[2] not in static_ids:
+            links, nf = seen.get(c[2], (set(), 0.0))
+            links.add(c[3])
+            seen[c[2]] = (links, nf + float(c[9]))
+    both = [(nf, b) for b, (links, nf) in seen.items() if links == pads]
+    return max(both)[1] if both else None
 
 
 def pick_contact_floor(env) -> float:

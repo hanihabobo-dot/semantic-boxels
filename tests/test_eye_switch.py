@@ -125,9 +125,13 @@ def test_without_the_switch_the_camera_is_the_bases(env):
 
 # ----- 3. the first image ----------------------------------------------------------
 
-def test_the_first_image_is_the_wrist_render_at_the_start_configuration(env):
+def test_the_first_image_is_the_wrist_render_at_the_start_configuration(env, monkeypatch):
     """Pixel for pixel: the env's own render path, with the switched
-    attributes, and the look's wrist render give one image."""
+    attributes, and the look's wrist render give one image.  The raw render
+    is compared, so the simulator's mask is switched on (cc_segfix: by
+    default the env returns its own label image, test_own_segmentation)."""
+    from sensing import own_segmentation
+    monkeypatch.setattr(own_segmentation, 'SEGMENTATION', 'oracle')
     robot = env.objects['robot'].object_id
     assert arm_eye.place_arm(env, START)
     cam = arm_eye.use_start_view(env)

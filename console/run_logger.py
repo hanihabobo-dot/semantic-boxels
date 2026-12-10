@@ -58,6 +58,14 @@ from pipeline_args import parse_pipeline_args
 if TYPE_CHECKING:
     from world.boxel_data import BoxelRegistry
 
+
+def _own_seg_stats() -> dict:
+    """cc_segfix: this run's own segmentation counts (empty on the oracle)."""
+    from sensing import own_segmentation
+    return {'mode': own_segmentation.SEGMENTATION,
+            'depth_noise': own_segmentation.DEPTH_NOISE,
+            **dict(own_segmentation.RUN_STATS)}
+
 QUIET = logging.WARNING
 NORMAL = logging.INFO
 VERBOSE = logging.DEBUG
@@ -740,6 +748,9 @@ def report_run_outcome(
                 # executed across all replans (any outcome).
                 "n_sense_actions": sense_count,
                 **({"m8": m8_stats} if m8_stats is not None else {}),
+                # cc_segfix: the own segmentation's counts (images, clusters
+                # by naming rule, unnamed clusters, table plane fits).
+                "own_segmentation": _own_seg_stats(),
                 "total_planning_time_s": round(total_plan_time, 3),
                 "per_call_planning_time_s": [round(t, 3) for t in plan_times],
                 # Audit #40: structured physics-vs-symbolic failure log

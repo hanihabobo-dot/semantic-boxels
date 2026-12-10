@@ -21,6 +21,7 @@ from console import gui_page           # the page beside our own window (display
 from world.boxel_types import ObjectInfo, CameraObservation
 from world.boxel_data import BoxelData, BoxelType
 from sensing.perception import ObjectDetection, detect_objects_from_render
+from world import own_eye
 from world.shadow_calculator import ShadowCalculator
 from world.free_space import FreeSpaceGenerator
 from world.uniform_grid import UniformGridGenerator
@@ -1362,6 +1363,12 @@ class BoxelTestEnv(WorldPlacement):
             (self.image_height, self.image_width))
         seg_mask = np.asarray(seg_array).reshape(
             (self.image_height, self.image_width))
+        # cc_segfix: the method's own label image replaces the simulator's
+        # id mask (and depth noise is added if switched on); every caller
+        # below and downstream reads these two.
+        depth_buffer, seg_mask = own_eye.perceive(
+            self, rgb_image, depth_buffer, seg_mask, view_matrix,
+            projection_matrix, self.near_plane, self.far_plane)
         body_id_to_name = {
             info.object_id: name for name, info in self.objects.items()
             if name not in ("plane", "table", "robot")

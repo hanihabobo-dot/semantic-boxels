@@ -1,0 +1,339 @@
+"""The method's own segmentation of a camera image (cc_segfix, Hani 10 Dec 2026).
+
+Hani: "this is very important otherwise we would be cheating and lieing."
+Before this module the executing camera's object pixels came from the
+simulator's id mask: segmentation, recognition and "which object is which"
+were free and exact.  Here the method finds objects itself:
+
+1. every pixel is back projected with the known intrinsics and the camera
+   pose from forward kinematics (perception.unproject_depth_pixels);
+2. the table: the largest near-horizontal plane within TABLE_PRIOR_BAND of
+   the known table height (RANSAC on the image's points; the known height
+   alone if no plane is found).  Points within TABLE_BAND of it are table,
+   points below it are background (floor);
+3. the robot: a self filter, given by the caller as a pixel mask;
+4. the rest is cut into clusters: 4-neighbours join when their 3D points
+   are closer than JOIN_DIST and, where both are bright enough, their
+   chromaticities differ by less than CHROMA_EDGE (a color edge splits
+   touching objects of different colors).  Clusters under
+   perception.DETECTION_MIN_PIXELS are dropped, as before;
+5. associate() names each cluster: a target by its known color, the held
+   object by the grip, a known object by a 3D gate on its box; the rest is
+   new.  Nothing here reads a body id, a name or a true pose.
+
+Every threshold is declared from sensor or object scale and is the same on
+every task.  Pure numpy (no pybullet), like perception.
+"""
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from sensing.perception import DETECTION_MIN_PIXELS, unproject_depth_pixels
+
+# 'own' (default, the paper) or 'oracle' (the simulator's id mask, kept only
+# for the paired comparison).  test_full_pipeline.main sets it from
+# --segmentation.
+SEGMENTATION = 'own'
+
+# Depth noise on the executing camera's depth ('off' or 'kinect'); main()
+# sets it from --depth-noise.  'kinect': axial sigma(z) = 1.2 mm +
+# 1.9 mm * (z - 0.4 m)^2 / m^2 (Nguyen, Izadi, Lovell 2012, Kinect v1),
+# z the distance along the view axis.
+DEPTH_NOISE = 'off'
+_NOISE_RNG = np.random.default_rng(0)
+# This run's counts (world/own_eye.OwnEye adds to it; run_logger writes it).
+RUN_STATS: Counter = Counter()
+
+# Points within 4 mm of the table plane are table: above the depth step of
+# one pixel on the table at 1 m (under 2 mm), far below the smallest object
+# side (3 cm).
+TABLE_BAND = 0.004
+# The table plane is searched within 5 cm of the known table height
+# (declared prior: the robot knows roughly where its table is); the plane
+# may tilt at most 5 degrees.
+TABLE_PRIOR_BAND = 0.05
+TABLE_MAX_TILT_COS = float(np.cos(np.radians(5.0)))
+RANSAC_ITERS = 100
+RANSAC_SAMPLE = 5000
+# Neighbour pixels join when their 3D points are closer than 1 cm: about
+# five pixel footprints at 1 m (one pixel ~ 1.9 mm there), a third of the
+# smallest object side.
+JOIN_DIST = 0.01
+# Chromaticity (r, g, b) / (r + g + b): shading scales intensity but keeps
+# chromaticity.  Neighbours split when it differs by more than 0.10 (L1);
+# the closest two object colors of our scenes differ by 0.21.  Only where
+# both pixels have r + g + b of at least 60 (of 765): dark pixels have no
+# reliable chromaticity.
+CHROMA_EDGE = 0.10
+CHROMA_MIN_SUM = 60.0
+# A cluster is the target when its mean chromaticity lies within 0.08 of
+# the target's known color (under half the 0.21 gap between object colors).
+TARGET_CHROMA_TOL = 0.08
+# A cluster belongs to a known object when its box comes within 2 cm of the
+# object's box: half the smallest object side, well under the 15 cm spacing
+# between objects.
+ASSOC_GATE = 0.02
+# While the hand holds something, a cluster with a point within 4.5 cm of
+# the grasp point is the held object (half the gripper's 8 cm opening plus
+# 5 mm).
+HELD_GATE = 0.045
+
+
+@dataclass
+class Cluster:
+    """One segment of an image."""
+    rows: np.ndarray
+    cols: np.ndarray
+    points: np.ndarray            # N x 3 world points
+    chroma: Optional[np.ndarray]  # mean chromaticity of its bright pixels
+    bmin: np.ndarray
+    bmax: np.ndarray
+
+    @property
+    def centre(self) -> np.ndarray:
+        return (self.bmin + self.bmax) / 2.0
+
+    @property
+    def size(self) -> int:
+        return int(self.rows.size)
+
+
+@dataclass
+class Segmentation:
+    clusters: List[Cluster]
+    table_z: float
+    table_fitted: bool
+    table_mask: np.ndarray
+    below_mask: np.ndarray
+    stats: Dict[str, float] = field(default_factory=dict)
+
+
+def add_depth_noise(depth_buffer: np.ndarray, near: float, far: float
+                    ) -> np.ndarray:
+    """The raw depth buffer with DEPTH_NOISE applied (a copy; unchanged
+    when off).  Pixels at the far plane stay there."""
+    buf = np.asarray(depth_buffer, dtype=float)
+    if DEPTH_NOISE == 'off':
+        return buf
+    z = far * near / (far - (far - near) * buf)
+    sigma = 0.0012 + 0.0019 * (z - 0.4) ** 2
+    zn = np.clip(z + _NOISE_RNG.normal(0.0, 1.0, z.shape) * sigma, near, far)
+    out = (far - far * near / zn) / (far - near)
+    return np.where(buf >= 1.0 - 1e-7, buf, out)
+
+
+def seed_noise(seed: int) -> None:
+    """Start of a run: the noise generator from the scene seed, counts reset."""
+    global _NOISE_RNG
+    _NOISE_RNG = np.random.default_rng(int(seed))
+    RUN_STATS.clear()
+
+
+def _chromaticity(rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    rgb = np.asarray(rgb, dtype=float)[..., :3]
+    s = rgb.sum(axis=-1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        c = rgb / s[..., None]
+    c[~np.isfinite(c)] = 0.0
+    return c, s
+
+
+def color_chroma(rgba: Sequence[float]) -> np.ndarray:
+    """Chromaticity of a declared color (0..1 floats)."""
+    c = np.asarray(rgba, dtype=float)[:3]
+    return c / max(float(c.sum()), 1e-9)
+
+
+def _fit_table(pts: np.ndarray, ok: np.ndarray, table_z_prior: float,
+               rng: np.random.Generator):
+    """RANSAC: the near-horizontal plane with most inliers among the points
+    within TABLE_PRIOR_BAND of the prior height.  Returns (normal, d) with
+    normal . x = d, or None."""
+    near = ok & (np.abs(pts[:, 2] - table_z_prior) < TABLE_PRIOR_BAND)
+    idx = np.nonzero(near)[0]
+    if idx.size < 50:
+        return None
+    sample = idx if idx.size <= RANSAC_SAMPLE else rng.choice(idx, RANSAC_SAMPLE, replace=False)
+    P = pts[sample]
+    best, best_n = None, 0
+    for _ in range(RANSAC_ITERS):
+        a, b, c = P[rng.choice(len(P), 3, replace=False)]
+        n = np.cross(b - a, c - a)
+        nn = float(np.linalg.norm(n))
+        if nn < 1e-12:
+            continue
+        n = n / nn
+        if n[2] < 0:
+            n = -n
+        if n[2] < TABLE_MAX_TILT_COS:
+            continue
+        d = float(n @ a)
+        cnt = int(np.count_nonzero(np.abs(P @ n - d) < TABLE_BAND))
+        if cnt > best_n:
+            best, best_n = (n, d), cnt
+    if best is None or best_n < 0.2 * len(P):
+        return None
+    # Refine: least squares z = ax + by + c over the inliers.
+    n, d = best
+    inl = P[np.abs(P @ n - d) < TABLE_BAND]
+    A = np.column_stack([inl[:, 0], inl[:, 1], np.ones(len(inl))])
+    coef, *_ = np.linalg.lstsq(A, inl[:, 2], rcond=None)
+    n = np.array([-coef[0], -coef[1], 1.0])
+    k = float(np.linalg.norm(n))
+    return n / k, float(coef[2]) / k
+
+
+def _components(valid: np.ndarray, join_r: np.ndarray, join_d: np.ndarray
+                ) -> np.ndarray:
+    """Connected components on the pixel grid: min-label propagation along
+    the allowed right/down edges plus pointer jumping.  Returns per pixel
+    the flat index of its component's smallest pixel, -1 off valid."""
+    H, W = valid.shape
+    big = H * W
+    idx = np.arange(big).reshape(H, W)
+    try:                    # the same components, faster, where scipy exists
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+    except ImportError:
+        connected_components = None
+    if connected_components is not None:
+        a = np.concatenate([idx[:, :-1][join_r], idx[:-1, :][join_d]])
+        b = np.concatenate([idx[:, 1:][join_r], idx[1:, :][join_d]])
+        g = coo_matrix((np.ones(a.size, dtype=np.int8), (a, b)), shape=(big, big))
+        _, comp = connected_components(g, directed=False)
+        return np.where(valid, comp.reshape(H, W), -1)
+    lab = np.where(valid, idx, big)
+    flat_ok = valid.ravel()
+    for _ in range(10000):
+        old = lab
+        lab = lab.copy()
+        m = np.minimum(old[:, :-1], old[:, 1:])
+        lab[:, :-1] = np.where(join_r, np.minimum(lab[:, :-1], m), lab[:, :-1])
+        lab[:, 1:] = np.where(join_r, np.minimum(lab[:, 1:], m), lab[:, 1:])
+        m = np.minimum(lab[:-1, :], lab[1:, :])
+        lab[:-1, :] = np.where(join_d, np.minimum(lab[:-1, :], m), lab[:-1, :])
+        lab[1:, :] = np.where(join_d, np.minimum(lab[1:, :], m), lab[1:, :])
+        f = lab.ravel()
+        for _j in range(20):           # pointer jumping
+            g = f.copy()
+            g[flat_ok] = f[f[flat_ok]]
+            if np.array_equal(g, f):
+                break
+            f = g
+        lab = f.reshape(H, W)
+        if np.array_equal(lab, old):
+            break
+    return np.where(valid, lab, -1)
+
+
+def segment(depth_buffer: np.ndarray, rgb: np.ndarray, view_matrix,
+            projection_matrix, self_mask: np.ndarray, table_z_prior: float,
+            seed: int = 0, min_pixels: int = DETECTION_MIN_PIXELS
+            ) -> Segmentation:
+    """Steps 1 to 4 of the module docstring on one image."""
+    buf = np.asarray(depth_buffer, dtype=float)
+    H, W = buf.shape
+    rr, cc = np.mgrid[0:H, 0:W]
+    pts = unproject_depth_pixels(rr.ravel(), cc.ravel(), buf.ravel(),
+                                 view_matrix, projection_matrix, W, H)
+    hit = (buf < 1.0 - 1e-7).ravel()
+    ok = hit & ~np.asarray(self_mask, dtype=bool).ravel()
+    rng = np.random.default_rng(seed)
+    plane = _fit_table(pts, ok, table_z_prior, rng)
+    if plane is None:
+        n, d, fitted = np.array([0.0, 0.0, 1.0]), float(table_z_prior), False
+    else:
+        (n, d), fitted = plane, True
+    height = pts @ n - d
+    table = ok & (np.abs(height) < TABLE_BAND)
+    below = ok & (height <= -TABLE_BAND)
+    valid = (ok & (height >= TABLE_BAND)).reshape(H, W)
+    P = pts.reshape(H, W, 3)
+    chroma, csum = _chromaticity(rgb)
+    bright = csum >= CHROMA_MIN_SUM
+
+    def edges(a, b, ca, cb, ba, bb, va, vb):
+        close = np.linalg.norm(a - b, axis=-1) < JOIN_DIST
+        same = ~(ba & bb) | (np.abs(ca - cb).sum(axis=-1) <= CHROMA_EDGE)
+        return va & vb & close & same
+
+    join_r = edges(P[:, :-1], P[:, 1:], chroma[:, :-1], chroma[:, 1:],
+                   bright[:, :-1], bright[:, 1:], valid[:, :-1], valid[:, 1:])
+    join_d = edges(P[:-1, :], P[1:, :], chroma[:-1, :], chroma[1:, :],
+                   bright[:-1, :], bright[1:, :], valid[:-1, :], valid[1:, :])
+    lab = _components(valid, join_r, join_d)
+    ids, counts = np.unique(lab[lab >= 0], return_counts=True)
+    clusters: List[Cluster] = []
+    small = 0
+    for cid, cnt in zip(ids, counts):
+        if cnt < min_pixels:
+            small += 1
+            continue
+        rows, cols = np.nonzero(lab == cid)
+        cp = P[rows, cols]
+        br = bright[rows, cols]
+        ch = chroma[rows, cols][br].mean(axis=0) if br.any() else None
+        clusters.append(Cluster(rows, cols, cp, ch, cp.min(axis=0), cp.max(axis=0)))
+    clusters.sort(key=lambda c: -c.size)
+    return Segmentation(clusters, float(d / max(n[2], 1e-9)), fitted,
+                        table.reshape(H, W), below.reshape(H, W),
+                        {'clusters': len(clusters), 'small_dropped': small,
+                         'table_fitted': int(fitted)})
+
+
+def _box_gap(amin, amax, bmin, bmax) -> float:
+    """Euclidean gap between two boxes (0 when they overlap)."""
+    g = np.maximum(0.0, np.maximum(np.asarray(amin) - bmax, np.asarray(bmin) - amax))
+    return float(np.linalg.norm(g))
+
+
+def associate(clusters: List[Cluster],
+              known: Dict[str, Tuple[np.ndarray, np.ndarray]],
+              target_colors: Dict[str, np.ndarray],
+              held: Optional[str], grasp_point: Optional[np.ndarray]
+              ) -> List[Tuple[Cluster, Optional[str], str]]:
+    """Name each cluster: (cluster, name or None, rule), rule one of
+    'held', 'target', 'known', 'new'.  Order of the rules: the held object
+    (the robot's own pick: a point within HELD_GATE of the grasp point),
+    a target by its known color (one cluster per target, the largest
+    within TARGET_CHROMA_TOL), a known object whose box lies within
+    ASSOC_GATE (several clusters may join one object: its parts), else new
+    (name None; the caller creates the object and may then match later
+    clusters of the same image to it through ``known``)."""
+    out: List[Tuple[Cluster, Optional[str], str]] = []
+    rest: List[Cluster] = []
+    for c in clusters:
+        if (held is not None and grasp_point is not None
+                and float(np.min(np.linalg.norm(c.points - grasp_point, axis=1))) < HELD_GATE):
+            out.append((c, held, 'held'))
+        else:
+            rest.append(c)
+    taken = set()
+    for tname, tchroma in target_colors.items():
+        best = None
+        for i, c in enumerate(rest):
+            if i in taken or c.chroma is None:
+                continue
+            if float(np.abs(c.chroma - tchroma).sum()) <= TARGET_CHROMA_TOL:
+                if best is None or c.size > rest[best].size:
+                    best = i
+        if best is not None:
+            taken.add(best)
+            out.append((rest[best], tname, 'target'))
+    for i, c in enumerate(rest):
+        if i in taken:
+            continue
+        best, best_gap = None, None
+        for name, (kmin, kmax) in known.items():
+            if name in target_colors or name == held:
+                continue
+            gap = _box_gap(c.bmin, c.bmax, kmin, kmax)
+            if gap <= ASSOC_GATE and (best_gap is None or gap < best_gap
+                                      or (gap == best_gap and np.linalg.norm(
+                                          c.centre - (np.asarray(kmin) + kmax) / 2)
+                                          < np.linalg.norm(c.centre - (np.asarray(known[best][0]) + known[best][1]) / 2))):
+                best, best_gap = name, gap
+        out.append((c, best, 'known' if best is not None else 'new'))
+    return out
