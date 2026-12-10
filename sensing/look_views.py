@@ -693,12 +693,16 @@ class LookViews:
                 facts.append(('reveals', c.config, gid))
                 for x in rv.blockers:
                     if uniform_grid.SCOPE == 'cells':
-                        # The grid of cells only: x stands in cells, so the
-                        # fact is stated for each of them (a pick takes x out
-                        # of all of them at once).
-                        for cell in uniform_grid.cells_with(registry, x):
+                        # The grid of cells only: x is no place of its own.
+                        # This fact names the one cell the plan picks x from
+                        # (uniform_grid.handle_cell, the cell of its
+                        # obj_at_boxel fact); a pick takes x out of it.  The
+                        # fact below is the one of every other run: a block
+                        # the plan stacks (obj_at_boxel x x) hides again what
+                        # it hid where it stood.
+                        cell = uniform_grid.handle_cell(registry, x)
+                        if cell is not None:
                             facts.append(('blocks_look_at', x, cell.id, c.config, gid))
-                        continue
                     facts.append(('blocks_look_at', x, x, c.config, gid))
                 g = goal_by_id[gid]
                 cam = c.camera[:3, 3]

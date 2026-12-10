@@ -91,7 +91,14 @@ def build_world(st, env):
     # equal resolution.  Audit #77: an EXPLICIT --min-boxel-size opts out
     # of that clamp (raw, may go below auto_cell); unset keeps the #67
     # default so existing #9/#10 comparisons are unchanged.
-    if st.opts.baseline == 'uniform':
+    if st.opts.baseline == 'uniform' and uniform_grid.CELL_M is not None:
+        # Hani 10 Dec: --grid-cell-cm, the cell is the asked size exactly, not
+        # bumped up to the biggest object; a block bigger than a cell covers
+        # several (world/uniform_grid.py at CELL_M).
+        effective_cell = uniform_grid.CELL_M
+        print(f"  [grid-cell-cm] the cell is {effective_cell * 100:.1f} cm as asked "
+              f"(the automatic size would be {auto_cell * 100:.1f} cm)")
+    elif st.opts.baseline == 'uniform':
         effective_cell = max(st.opts.uniform_cell_size, auto_cell)
     elif st.opts.min_boxel_size is None:
         effective_cell = auto_cell

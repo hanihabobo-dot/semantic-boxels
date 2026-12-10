@@ -96,6 +96,7 @@ class _Viz:
 def _reset():
     yield
     ug.configure('free')
+    ug.configure_cell(None)
 
 
 def test_cells_is_a_scope_of_the_grid_baseline():
@@ -264,32 +265,390 @@ def test_cells_needs_the_boxel_look_without_pick_blockers():
         look_domain.generate(LIVE, 'boxel', True, True)
 
 
-def test_the_delta_is_one_replacement_and_nothing_else():
-    assert len(cells_domain.EDITS) == 1
+def _code(text):
+    """The text without its comments."""
+    return '\n'.join(line.split(';', 1)[0].rstrip() for line in text.splitlines())
+
+
+def _effect(text, name):
+    """The action's effect without its comments, cut out by its parentheses."""
+    code = _code(_action(text, name))
+    i = code.index('(', code.index(':effect'))
+    depth = 0
+    for j in range(i, len(code)):
+        depth += (code[j] == '(') - (code[j] == ')')
+        if depth == 0:
+            return ' '.join(code[i:j + 1].split())
+    raise AssertionError(f'{name}: the effect is not closed')
+
+
+def test_the_delta_is_the_listed_replacements_and_nothing_else():
+    assert len(cells_domain.EDITS) == 7
     body = LOOK_TEXT
     for old, new in cells_domain.EDITS:
         assert body.count(old) == 1
         body = body.replace(old, new)
     assert CELLS_TEXT.startswith(cells_domain.HEADER)
     assert body == look_domain.HEADER + CELLS_TEXT[len(cells_domain.HEADER):]
-    assert _action(CELLS_TEXT, 'pick') != _action(LOOK_TEXT, 'pick')
-    pick = _action(CELLS_TEXT, 'pick')
-    assert '(not (obj_at_boxel ?o ?b))' not in pick
-    assert '(when (obj_at_boxel ?o ?c)' in pick and '(not (obj_at_boxel ?o ?c))' in pick
-    code = '\n'.join(line.split(';', 1)[0] for line in CELLS_TEXT.splitlines())
+    code = _code(CELLS_TEXT)
     assert code.count('(') == code.count(')')
-    # Every other action is the boxel look's.  A stack onto a block is not
-    # built for this run (cells_domain.py): move still asks (Boxel ?b), and
-    # stack still names the object's own place.
-    for name in ('look', 'move', 'place', 'place_hiding', 'stack'):
-        assert _action(CELLS_TEXT, name) == _action(LOOK_TEXT, name)
-    assert '(Boxel ?b)' in _action(CELLS_TEXT, 'move')
-    assert '(obj_at_boxel ?o ?o)' in _action(CELLS_TEXT, 'stack')
+    # look is the boxel look's; the other actions carry the delta.
+    assert _action(CELLS_TEXT, 'look') == _action(LOOK_TEXT, 'look')
+    for name in ('move', 'pick', 'place', 'place_hiding', 'stack'):
+        assert _action(CELLS_TEXT, name) != _action(LOOK_TEXT, name)
+    # No action got an effect over cells: the cells a block stands over follow
+    # its one obj_at_boxel fact (cell_taken), which the live effects move.
+    for name in ('move', 'place', 'place_hiding', 'stack', 'look'):
+        assert _effect(CELLS_TEXT, name) == _effect(LOOK_TEXT, name), name
+        assert _effect(CELLS_TEXT, name).startswith('(and ')
+    assert 'forall' not in ''.join(new for _old, new in cells_domain.EDITS)
+
+
+def test_pick_takes_the_block_from_its_one_cell_and_from_the_place_a_pose_look_named():
+    live, mine = _effect(LOOK_TEXT, 'pick'), _effect(CELLS_TEXT, 'pick')
+    assert '(not (obj_at_boxel ?o ?b))' in live and '(not (obj_at_boxel ?o ?o))' not in live
+    # The one delete more: a pose look's effect is (obj_at_boxel ?o ?o), which
+    # is the block's own place in every other run and a second fact here.
+    assert mine == live.replace('(not (obj_at_boxel ?o ?b))',
+                                '(not (obj_at_boxel ?o ?b)) (not (obj_at_boxel ?o ?o))')
+    assert '(obj_at_boxel ?o ?h)' in _effect(CELLS_TEXT, 'look')
+
+
+@pytest.mark.parametrize('name', ['place', 'place_hiding'])
+def test_a_place_asks_that_no_block_stands_over_a_cell_under_the_block(name):
+    live, mine = _code(_action(LOOK_TEXT, name)), _code(_action(CELLS_TEXT, name))
+    assert '(not (place_blocked ?o ?b))' in mine and 'place_blocked' not in live
+    # Nothing of the live action is taken away (the anchor is a free cell of
+    # the table layer that fits, as before), and that one line is all it gets.
+    extra = [line for line in mine.splitlines() if line not in live.splitlines()]
+    assert [line.strip() for line in extra] == ['(not (place_blocked ?o ?b))']
+    for line in live.splitlines():
+        assert line in mine.splitlines(), line
+
+
+def test_the_two_derived_predicates_say_when_a_place_is_blocked():
+    code = ' '.join(_code(CELLS_TEXT).split())
+    assert ('(:derived (cell_taken ?c) (exists (?x ?b) (and (obj_at_boxel ?x ?b) '
+            '(place_covers ?x ?b ?c))))') in code
+    assert ('(:derived (place_blocked ?o ?b) (exists (?c) (and (place_covers ?o ?b ?c) '
+            '(cell_taken ?c))))') in code
+    assert 'cell_taken' not in LOOK_TEXT and 'place_covers' not in LOOK_TEXT
+    declared = set(look_domain.declared_predicates(CELLS_TEXT))
+    assert {'place_covers', 'cell_taken', 'place_blocked'} <= declared
+    assert declared - {'place_covers', 'cell_taken', 'place_blocked'} \
+        == set(look_domain.declared_predicates(LOOK_TEXT))
+
+
+def test_a_stack_onto_a_block_can_be_reached_but_not_onto_itself():
+    # move no longer asks (Boxel ?b): the configuration of a stack is for the
+    # block under it, and a block is no place in this run.
+    move_live, move = _code(_action(LOOK_TEXT, 'move')), _code(_action(CELLS_TEXT, 'move'))
+    assert '(Boxel ?b)' in move_live and '(Boxel ?b)' not in move
+    assert '(config_for_boxel ?q2 ?b)' in move
+    stack = _code(_action(CELLS_TEXT, 'stack'))
+    assert '(obj_at_boxel ?o ?o)' in stack           # still the live effect (cells_domain.py)
+    # Not onto itself: the live action allows it (there it puts the block back
+    # at its own place); here it would take the block off every cell.
+    assert '(not (= ?o ?on_obj))' in stack
+    assert '(not (= ?o ?on_obj))' not in _action(LOOK_TEXT, 'stack')
 
 
 def test_a_changed_shared_line_stops_the_generation():
     with pytest.raises(ValueError):
-        cells_domain.apply(LOOK_TEXT.replace(cells_domain.PICK_OLD, ''), '')
+        cells_domain.apply(LOOK_TEXT.replace(cells_domain.PLACE_PRE_OLD, ''), '')
     with pytest.raises(ValueError):
-        cells_domain.apply(LOOK_TEXT + cells_domain.PICK_OLD, '')
+        cells_domain.apply(LOOK_TEXT + cells_domain.PLACE_PRE_OLD, '')
     assert os.path.basename(cells_domain.GENERATED_FILE) == 'domain_pddlstream_look_cells.pddl'
+
+
+# ---------------------------------------------------------------------------
+# Hani 10 Dec 2026: the cell size as a parameter (--grid-cell-cm); a block
+# covers several cells.
+# ---------------------------------------------------------------------------
+BLOCK = (0.065, 0.065, 0.12)
+
+
+def _fine(side=0.05):
+    ug.configure('cells')
+    grid = ug.UniformGridGenerator(TABLE_Z, cell_size=side, table_x_range=(-0.1, 0.70),
+                                   table_y_range=(-0.40, 0.40))
+    return SimpleNamespace(use_uniform_grid=True, uniform_grid_generator=grid)
+
+
+def _fine_registry(env):
+    """5 cm cells.  A block of 6.5 x 6.5 x 12 cm centred on cell (4, 8): it
+    meets cells (3..5, 7..9, 0..2).  Its shadow, behind it in x, makes cells
+    (5..7, 7..9, 0..1) unknown."""
+    block = _box(BoxelType.OBJECT, (0.0925, -0.0075, TABLE_Z), (0.1575, 0.0575, TABLE_Z + 0.12),
+                 id='red_object', object_name='red_object')
+    shadow = _box(BoxelType.SHADOW, (0.1575, -0.0075, TABLE_Z), (0.30, 0.0575, TABLE_Z + 0.10),
+                  id='shadow_of_red_object', created_by_boxel_id='red_object',
+                  created_by_object='red_object')
+    reg = BoxelRegistry()
+    for b in ug.to_unknown_cells(env, [block, shadow]):
+        reg.add_boxel(b)
+    _refree(env, reg)
+    return reg
+
+
+def test_the_cell_size_is_a_parameter_in_cm():
+    assert ug.CELL_M is None                              # the default: the automatic size
+    ug.configure_cell(5)
+    assert ug.CELL_M == pytest.approx(0.05)
+    ug.configure_cell('2')
+    assert ug.CELL_M == pytest.approx(0.02)
+    ug.configure_cell(None)
+    assert ug.CELL_M is None
+    for bad in (0, -3, 80):
+        with pytest.raises(ValueError):
+            ug.configure_cell(bad)
+
+
+@pytest.mark.parametrize('side, shape', [(0.02, (40, 40, 25)), (0.05, (16, 16, 10)),
+                                         (0.08, (10, 10, 6)), (0.11, (7, 7, 4))])
+def test_the_lattice_at_the_sizes_of_the_sweep(side, shape):
+    grid = _fine(side).uniform_grid_generator
+    assert grid._shape == shape and grid.n_cells() == int(np.prod(shape))
+
+
+@pytest.mark.parametrize('side, n_known, pairs', [(0.02, 6, 2_000_000), (0.05, 40, 2_000_000),
+                                                  (0.11, 40, 100), (SIDE, 40, 100)])
+def test_the_free_cells_are_those_of_one_cell_and_one_obstacle_at_a_time(side, n_known, pairs,
+                                                                          monkeypatch):
+    """generate() tests a block of cells against every obstacle at once.  The
+    cells it gives, and their order, are those of the loop it replaced, which
+    is written out here; with 100 pairs a block, the lattice goes through in
+    many blocks."""
+    monkeypatch.setattr(ug, 'GENERATE_PAIRS', pairs)
+    grid = _fine(side).uniform_grid_generator
+    rng = np.random.default_rng(7)
+    known = []
+    for _ in range(n_known):
+        lo = rng.uniform((-0.15, -0.45, TABLE_Z - 0.02), (0.65, 0.35, TABLE_Z + 0.30))
+        known.append(_box(BoxelType.SHADOW, lo, lo + rng.uniform(0.01, 0.20, 3)))
+    lo, hi = grid.cell_box((2, 3, 0))                    # exactly one cell: its neighbours touch it
+    known.append(_box(BoxelType.OBJECT, lo, hi))
+    want = []
+    for centre in grid._cell_centres:
+        c_lo, c_hi = centre - grid._cell_extent, centre + grid._cell_extent
+        if not any(np.all(c_hi >= b.min_corner) and np.all(c_lo <= b.max_corner) for b in known):
+            want.append(centre)
+    got = grid.generate(known)
+    assert 0 < len(got) < grid.n_cells() and len(got) == len(want)
+    assert all(np.allclose(g.center, w, atol=1e-12) for g, w in zip(got, want))
+    assert len(grid.generate([])) == grid.n_cells()
+
+
+@pytest.mark.parametrize('side', [0.02, 0.05, 0.08, 0.11, SIDE])
+def test_meets_is_the_test_the_labels_use(side):
+    grid = _fine(side).uniform_grid_generator
+    lo = np.array([0.0925, -0.0075, TABLE_Z])
+    for hi in (lo + np.array(BLOCK), lo + np.array([0.03, 0.03, 0.03])):
+        cells, inside = grid.meets(lo, hi)
+        want = [idx for idx in grid.indices()
+                if np.all(grid.cell_box(idx)[1] >= lo) and np.all(grid.cell_box(idx)[0] <= hi)]
+        assert inside and cells == want and cells
+
+
+def test_meets_counts_a_shared_face_and_knows_the_lattices_edge():
+    grid = _fine(0.05).uniform_grid_generator
+    lo, hi = grid.cell_box((4, 8, 1))                    # a box that is exactly one cell
+    cells, inside = grid.meets(lo, hi)
+    assert inside and len(cells) == 27                   # the cell and every cell that touches it
+    cells, inside = grid.meets((0.68, 0.0, TABLE_Z), (0.72, 0.03, TABLE_Z + 0.05))
+    assert not inside and cells and all(c[0] == 15 for c in cells)
+    cells, inside = grid.meets((-0.12, 0.0, TABLE_Z), (-0.08, 0.03, TABLE_Z + 0.05))
+    assert not inside
+
+
+def test_a_block_bigger_than_a_cell_is_in_every_cell_it_meets():
+    env = _fine(0.05)
+    reg = _fine_registry(env)
+    grid = env.uniform_grid_generator
+    assert reg.cell_grid is grid                          # label_cells hands the lattice on
+    labels = _labels(env, reg)
+    assert set(labels) == set(grid.indices())             # still one record per cell
+    mine = {grid.index_of_name(c.id) for c in ug.cells_with(reg, 'red_object')}
+    assert mine == {(x, y, z) for x in (3, 4, 5) for y in (7, 8, 9) for z in (0, 1, 2)}
+    assert {c for c in mine if labels[c] == 'unknown'} == {(5, y, z) for y in (7, 8, 9)
+                                                           for z in (0, 1)}
+    assert all(labels[c] == 'occupied' for c in mine if c[0] < 5 or c[2] == 2)
+    # The plan picks it from one cell, the one under its centre.
+    assert ug.handle_cell(reg, 'red_object').id == grid.cell_name((4, 8, 1))
+    assert ug.handle_cell(reg, 'blue_object') is None
+    # It stands over nine table cells, seen or not.
+    assert set(ug.covered_table_cells(reg, 'red_object')) == {
+        grid.cell_name((x, y, 0)) for x in (3, 4, 5) for y in (7, 8, 9)}
+    assert ug.covered_table_cells(reg, 'blue_object') == []
+
+
+def test_where_a_block_bigger_than_a_cell_may_be_put_down():
+    env = _fine(0.05)
+    reg = _fine_registry(env)
+    grid = env.uniform_grid_generator
+    records = ug.cell_records(reg, grid)
+    assert set(records) == set(grid.indices())
+
+    def at(ix, iy):
+        anchor = records[(ix, iy, 0)]
+        assert anchor.boxel_type == BoxelType.FREE_SPACE
+        cells, ok = ug.place_cells(grid, records, anchor, BLOCK)
+        return {c for c in ug.table_cells(cells)}, ok
+
+    # In open, seen space: nine table cells under it, three layers high.
+    under, ok = at(10, 3)
+    assert ok and under == {(x, y, 0) for x in (9, 10, 11) for y in (2, 3, 4)}
+    anchor = records[(10, 3, 0)]
+    lo, hi = ug.place_box(anchor, BLOCK)
+    assert np.allclose((lo + hi)[:2] / 2.0, anchor.center[:2]) and lo[2] == pytest.approx(TABLE_Z)
+    assert len(ug.place_cells(grid, records, anchor, BLOCK)[0]) == 27
+    # Next to unknown cells: refused, the block would stand in unseen space.
+    assert at(6, 6) == ({(x, y, 0) for x in (5, 6, 7) for y in (5, 6, 7)}, False)
+    # Next to the standing block: the cells are seen, so the labels allow it;
+    # the plan keeps it off while red stands over cell (3, 8) (cells_domain.py).
+    under, ok = at(2, 8)
+    assert ok and grid.cell_name((3, 8, 0)) in ug.covered_table_cells(reg, 'red_object')
+    assert (3, 8, 0) in under
+    # At the lattice's edge the block would leave the lattice: refused.
+    assert at(0, 3)[1] is False and at(15, 3)[1] is False
+    # A block that fits one cell stands over that cell alone (the automatic size).
+    small = (0.03, 0.03, 0.03)
+    cells, ok = ug.place_cells(grid, records, anchor, small)
+    assert ok and cells == [(10, 3, 0)]
+
+
+def test_the_planner_is_not_told_the_free_cells_no_action_can_use():
+    """Used: a cell a block may be put down on (anchor) and a cell a look is
+    made from (view).  Not used: a cell in the air, though the planner knows
+    the target is not there and what a block there would hide (air1), and a
+    table cell a block would only stand over (under)."""
+    init = [('Boxel', 'air1'), ('is_free_space', 'air1'), ('obj_at_boxel_KIF', 'target', 'air1'),
+            ('placement_hides', 'a', 'air1'),
+            ('Boxel', 'anchor'), ('is_free_space', 'anchor'), ('on_surface', 'anchor'),
+            ('boxel_fits', 'a', 'anchor'), ('placement_hides', 'a', 'anchor'),
+            ('place_covers', 'a', 'anchor', 'anchor'), ('place_covers', 'a', 'anchor', 'under'),
+            ('Boxel', 'under'), ('is_free_space', 'under'), ('on_surface', 'under'),
+            ('Boxel', 'view'), ('is_free_space', 'view'), ('config_for_boxel', 'q_look', 'view'),
+            ('Boxel', 'unknown1'), ('obj_at_boxel_KIF', 'a', 'unknown1'),
+            ('Boxel', 'home'), ('config_for_boxel', 'q0', 'home'),
+            ('Obj', 'a'), ('obj_at_boxel', 'a', 'ha'), ('Boxel', 'ha'), ('handempty',)]
+    free = ['air1', 'anchor', 'under', 'view']
+    kept, n = ug.without_unused_free_cells(init, free)
+    assert n == 2
+    assert [f for f in init if f not in kept] == [
+        ('Boxel', 'air1'), ('is_free_space', 'air1'), ('obj_at_boxel_KIF', 'target', 'air1'),
+        ('placement_hides', 'a', 'air1'),
+        ('Boxel', 'under'), ('is_free_space', 'under'), ('on_surface', 'under')]
+    # The cell a block would stand over keeps its place_covers fact: the rule
+    # that reads it (cell_taken) needs nothing else of that cell.
+    assert ('place_covers', 'a', 'anchor', 'under') in kept and ('placement_hides', 'a', 'anchor') in kept
+    # A cell that is not free is never left out, whatever names it.
+    assert ('Boxel', 'unknown1') in kept and ('Boxel', 'home') in kept and ('Boxel', 'ha') in kept
+    # Nothing to leave out: the list itself.
+    same, n = ug.without_unused_free_cells(kept, free)
+    assert n == 0 and same is kept
+
+# ----- the plans the cells domain gives (FastDownward through pddlstream) -----
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PDDLSTREAM = os.environ.get('PDDLSTREAM_PATH', os.path.join(os.path.dirname(ROOT), 'pddlstream_lib'))
+needs_solver = pytest.mark.skipif(
+    os.name == 'nt' or not os.path.isdir(os.path.join(PDDLSTREAM, 'downward', 'builds')),
+    reason="FastDownward is not built (its build is a Linux binary)")
+
+
+def _solve(init, goal, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)                    # pddlstream writes ./temp
+    monkeypatch.syspath_prepend(PDDLSTREAM)
+    from pddlstream.algorithms.meta import solve
+    from pddlstream.language.constants import PDDLProblem
+    from pddlstream.language.generator import from_gen_fn
+    stream_map = {
+        'sample-grasp': from_gen_fn(lambda o: iter([('g_' + o,)])),
+        'plan-motion': from_gen_fn(lambda q1, q2: iter([(f't_{q1}_{q2}',)])),
+        'compute-kin': from_gen_fn(lambda o, b, g: iter([(f'q_{o}_{b}',)])),
+        'compute-stack-kin': from_gen_fn(lambda o, on, g: iter([(f'qs_{o}_{on}',)])),
+    }
+    stream_text = look_domain.read(os.path.join(ROOT, 'pddl', 'stream.pddl'))
+    problem = PDDLProblem(CELLS_TEXT, {}, stream_text, stream_map, init, goal)
+    plan, _cost, _cert = solve(problem, algorithm='adaptive', max_time=60, verbose=False)
+    return None if plan is None else [(a.name, tuple(a.args)) for a in plan]
+
+
+def _steps(plan):
+    """The plan without its moves: (action, object, place)."""
+    return [(name, args[0], args[1]) for name, args in plan if name != 'move']
+
+
+def _toy(extra=()):
+    """The arm at q0 over home.  Blocks a and b stand on the cells ha and hb
+    (posed, clear, on the table) and are no places themselves.  Three free
+    cells c1, c2, c3 on the table."""
+    init = [('Boxel', 'home'), ('Config', 'q0'), ('at_config', 'q0'), ('handempty',),
+            ('config_for_boxel', 'q0', 'home')]
+    for c in ('ha', 'hb', 'c1', 'c2', 'c3'):
+        init.append(('Boxel', c))
+    for c in ('c1', 'c2', 'c3'):
+        init += [('is_free_space', c), ('on_surface', c)]
+    for o, h in (('a', 'ha'), ('b', 'hb')):
+        init += [('Obj', o), ('obj_at_boxel', o, h), ('obj_at_boxel_KIF', o, h),
+                 ('obj_pose_known', o), ('clear', o), ('on_table', o), ('place_covers', o, h, h)]
+    return init + list(extra)
+
+
+def _fits(o, anchor, *under):
+    return [('boxel_fits', o, anchor)] + [('place_covers', o, anchor, c) for c in under]
+
+
+@needs_solver
+def test_one_plan_does_not_put_two_blocks_on_cells_that_overlap(tmp_path, monkeypatch):
+    # a on c1 stands over c1 and c2; b on c2 stands over c2 and c3.
+    init = _toy(_fits('a', 'c1', 'c1', 'c2') + _fits('b', 'c2', 'c2', 'c3'))
+    goal = ('and', ('obj_at_boxel', 'a', 'c1'), ('obj_at_boxel', 'b', 'c2'))
+    assert _solve(init, goal, tmp_path, monkeypatch) is None
+    # b on c3 stands over c3 alone: both fit.
+    init = _toy(_fits('a', 'c1', 'c1', 'c2') + _fits('b', 'c3', 'c3'))
+    goal = ('and', ('obj_at_boxel', 'a', 'c1'), ('obj_at_boxel', 'b', 'c3'))
+    plan = _solve(init, goal, tmp_path, monkeypatch)
+    assert plan is not None
+    assert sorted(_steps(plan)) == [('pick', 'a', 'ha'), ('pick', 'b', 'hb'),
+                                    ('place', 'a', 'c1'), ('place', 'b', 'c3')]
+
+
+@needs_solver
+def test_a_cell_is_taken_while_a_block_stands_over_it_and_free_once_it_is_picked(tmp_path, monkeypatch):
+    # b on c1 would stand over ha, where a stands: a has to go first.
+    init = _toy(_fits('b', 'c1', 'c1', 'ha') + _fits('a', 'c3', 'c3'))
+    plan = _solve(init, ('obj_at_boxel', 'b', 'c1'), tmp_path, monkeypatch)
+    assert plan is not None
+    assert _steps(plan) == [('pick', 'a', 'ha'), ('place', 'a', 'c3'),
+                            ('pick', 'b', 'hb'), ('place', 'b', 'c1')]
+    # With nowhere to put a, there is no plan: a cannot be stacked onto itself
+    # (the step that took it off its cells before the stack asked ?o != ?on_obj),
+    # and under b it would keep b from being picked.
+    init = _toy(_fits('b', 'c1', 'c1', 'ha'))
+    assert _solve(init, ('obj_at_boxel', 'b', 'c1'), tmp_path, monkeypatch) is None
+    # A block put down in the plan is picked again from its anchor.
+    init = _toy(_fits('a', 'c1', 'c1', 'c2') + _fits('b', 'c2', 'c2'))
+    goal = ('and', ('obj_at_boxel', 'b', 'c2'), ('holding', 'a'))
+    plan = _solve(init, goal, tmp_path, monkeypatch)
+    assert plan is not None and ('place', 'a', 'c1') not in _steps(plan)
+
+
+@needs_solver
+def test_a_stack_onto_a_block_is_planned_and_takes_the_cells_of_its_support(tmp_path, monkeypatch):
+    plan = _solve(_toy(), ('on', 'a', 'b'), tmp_path, monkeypatch)
+    assert plan is not None and _steps(plan) == [('pick', 'a', 'ha'), ('stack', 'a', 'b')]
+    moves = [args for name, args in plan if name == 'move']
+    assert moves[-1][2] == 'b'                      # the move's place is the block under the stack
+    # The cell a left is free once it is stacked: d on c2 would stand over ha,
+    # so d is put down there after the stack, not before.
+    block_d = [('Boxel', 'hd'), ('Obj', 'd'), ('obj_at_boxel', 'd', 'hd'), ('obj_at_boxel_KIF', 'd', 'hd'),
+               ('obj_pose_known', 'd'), ('clear', 'd'), ('on_table', 'd'), ('place_covers', 'd', 'hd', 'hd')]
+    init = _toy(block_d + _fits('d', 'c2', 'c2', 'ha'))
+    plan = _solve(init, ('and', ('on', 'a', 'b'), ('obj_at_boxel', 'd', 'c2')), tmp_path, monkeypatch)
+    assert plan is not None
+    assert _steps(plan) == [('pick', 'a', 'ha'), ('stack', 'a', 'b'), ('pick', 'd', 'hd'), ('place', 'd', 'c2')]
+    # c on c1 would stand over hb: refused while the stack stands there.
+    init = _toy([('Obj', 'c'), ('holding', 'c')] + _fits('c', 'c1', 'c1', 'hb'))
+    init.remove(('handempty',))
+    assert _solve(init, ('obj_at_boxel', 'c', 'c1'), tmp_path, monkeypatch) is None

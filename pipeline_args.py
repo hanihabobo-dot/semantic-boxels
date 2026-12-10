@@ -29,6 +29,7 @@ meanings are in the help text):
     FastDownward's search   --planner
     Plan B's search         --task-search
     free space              --baseline  --grid-scope  --uniform-cell-size  --min-boxel-size
+                            --grid-cell-cm
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
                             --telemetry-period  --telemetry-heartbeat
     time limit              --max-plan-time
@@ -522,6 +523,17 @@ def parse_pipeline_args(argv=None):
              "it stands in.  No cell outside the workspace.  Needs --look "
              "boxel and --pick-blockers off; loads its own generated domain "
              "(planning/cells_domain.py).")
+    # Hani 10 Dec 2026: the cell size of the grid of cells only as a parameter.
+    parser.add_argument(
+        '--grid-cell-cm', type=float, default=None,
+        help="With --grid-scope cells: the cell size in cm, exactly (2, 5, 8, "
+             "11, ...), never bumped up to the biggest object.  A block may "
+             "then be bigger than a cell: it stands in every cell its box "
+             "meets, is put down on a free cell with every cell under it "
+             "seen and not taken, and may be stacked on (world/uniform_grid.py "
+             "at CELL_M, planning/cells_domain.py).  Unset (the default): the "
+             "automatic size, the biggest object plus 1 cm.  Refused without "
+             "--grid-scope cells.")
     parser.add_argument(
         '--uniform-cell-size',
         type=float,

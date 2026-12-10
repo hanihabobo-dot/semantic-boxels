@@ -159,9 +159,12 @@ TARGET_RE = re.compile(r'^\s*Target: (\w+)', re.M)
 SB_TABLE_FLAGS = ['--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on',
                   '--hide-from', 'arm']
 # Our pipeline's arms and what each adds to the command: S as `run boxels` runs it, U on the
-# driver's uniform free-space grid, G on the same grid over the whole workspace (Hani 8 Dec).
+# driver's uniform free-space grid, G on the same grid over the whole workspace (Hani 8 Dec),
+# C on the grid of cells only (Hani 9 Dec; its cell size, when not the automatic one, is
+# --grid-cell-cm in --sb-extra-args of a batch that runs arm C alone).
 ARM_FLAGS = {'S': [], 'U': ['--baseline', 'uniform'],
-             'G': ['--baseline', 'uniform', '--grid-scope', 'all']}
+             'G': ['--baseline', 'uniform', '--grid-scope', 'all'],
+             'C': ['--baseline', 'uniform', '--grid-scope', 'cells']}
 OUR_ARMS = tuple(ARM_FLAGS)
 ARMS = OUR_ARMS + ('T',)        # the run order on a seed: S names the target, U and T come after
 # The driver's grid choices (pipeline_args.py): in --sb-extra-args they would set arm S's grid as
@@ -365,7 +368,7 @@ def driver_refuses(a, arms):
     grid, --sb-extra-args); S's command also serves the set-up-only pass that names arm T's
     target."""
     ours = [arm for arm in OUR_ARMS if arm in arms or (arm == 'S' and 'T' in arms)]
-    if not (sb_extra_args(a) or 'U' in ours or 'G' in ours):
+    if not (sb_extra_args(a) or 'U' in ours or 'G' in ours or 'C' in ours):
         return []
     seed = (parse_seeds(getattr(a, 'seeds', None) or '0') or [0])[0]
     driver = os.path.join(a.sb_snapshot, 'test_full_pipeline.py')
@@ -729,7 +732,7 @@ def episode_s(a, seed, stamp, arm='S', s_target=None):
                 text += f.read()
     m = TARGET_RE.search(text)
     row['target'] = m.group(1) if m else None
-    if arm in ('U', 'G'):
+    if arm in ('U', 'G', 'C'):
         row['target_S'] = s_target
         row['target_matches_S'] = (None if s_target is None or row['target'] is None
                                    else row['target'] == s_target)
@@ -1013,14 +1016,15 @@ def main():
                          'episode over it is ended and is a failure of its arm')
     ap.add_argument('--wait-max', type=int, default=3600, help='longest wait for a foreign run, s')
     ap.add_argument('--arms', default='S,T',
-                    help='comma list in run order, from S, U, G, T (S before U, G and T: its console names '
+                    help='comma list in run order, from S, U, G, C, T (S before U, G, C and T: its console names '
                          'the target); the merged table runs S,U,T')
     ap.add_argument('--sb-extra-args', default='',
-                    help='added to the commands of arms S and U alike, split on spaces (for example '
-                         '--sb-extra-args="--grasp-width-outline top" on a snapshot that has it; the = '
-                         'form, since the value starts with a dash); the snapshot\'s own '
-                         'parser must take them before anything starts, and the grid flags (%s) are '
-                         'refused; written into every row' % ', '.join(GRID_FLAGS))
+                    help='added to the commands of every one of our arms (S, U, G, C) alike, split on spaces '
+                         '(for example --sb-extra-args="--grasp-width-outline top" on a snapshot that has '
+                         'it; the = form, since the value starts with a dash); the snapshot\'s own '
+                         'parser must take them before anything starts, the grid flags (%s) are '
+                         'refused, and --grid-cell-cm is taken only when the arms are C alone; '
+                         'written into every row' % ', '.join(GRID_FLAGS))
     ap.add_argument('--setup', choices=['c2', 'none'], default='c2',
                     help='arm T: c2 = Hani\'s picks for the comparison on our table (run_planner '
                          '--sb-setup c2); none = every switch at its default (sb_env.DEFAULTS) with '
@@ -1048,7 +1052,7 @@ def main():
     unknown = [x for x in arms if x not in ARMS]
     if unknown or len(set(arms)) != len(arms):
         raise SystemExit('--arms: each of %s at most once, got %s' % ('/'.join(ARMS), a.arms))
-    if 'S' in arms and any(arms.index('S') > arms.index(x) for x in ('U', 'G', 'T') if x in arms):
+    if 'S' in arms and any(arms.index('S') > arms.index(x) for x in ('U', 'G', 'C', 'T') if x in arms):
         raise SystemExit('--arms: S runs before U and T on every seed (they take or check the target '
                          'S names)')
     # argparse also takes a flag's unambiguous prefix (`--base`), so a prefix is refused too
@@ -1057,6 +1061,14 @@ def main():
     if grid:
         raise SystemExit('--sb-extra-args: %s would set arm S\'s grid as well as U\'s; arm U\'s grid is '
                          'ARM_FLAGS[\'U\']' % ' '.join(grid))
+    # The cell size belongs to arm C alone: the driver takes --grid-cell-cm in its parser (so the
+    # preflight passes) and refuses it at its start without --grid-scope cells, so beside another
+    # arm every episode of that arm would end at once and count as its failure.
+    cell = [x for x in sb_extra_args(a) if len(x.split('=')[0]) > 2
+            and '--grid-cell-cm'.startswith(x.split('=')[0])]
+    if cell and arms != ['C']:
+        raise SystemExit('--sb-extra-args: %s is the cell size of arm C alone (the grid of cells only); '
+                         'run arm C in a batch of its own, got --arms %s' % (' '.join(cell), a.arms))
     given = {}
     if a.targets:
         with open(a.targets, encoding='utf-8') as f:

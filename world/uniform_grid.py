@@ -42,7 +42,9 @@ from world.boxel_data import BoxelData, BoxelType
 #     unknown (partly unseen); an occupied and an unknown cell both name the
 #     seen blocks that stand in them (BoxelData.occupied_by, label_cells);
 #   * a block has no place of its own: where it is, is the set of cells it
-#     stands in (obj_at_boxel block cell, one fact per cell).  Its record
+#     stands in (each names it; the planner is told one of them,
+#     obj_at_boxel block cell, and the table cells it stands over from
+#     there, place_covers; see CELL_M below).  Its record
 #     (BoxelType.OBJECT: pose, size, what it hides) stays in the registry for
 #     the streams and the executor, which read a block's pose from it as in
 #     every other run; the planner is told no place of that name.
@@ -62,6 +64,42 @@ CELL_OVERLAP_EPS = 1e-3
 # to them (which only touch them) stay free under generate()'s inclusive test
 # (the same 1e-6 m as sensing/arm_eye.merge_cells).
 CELL_INSET = 1e-6
+# generate() tests a block of cells against every obstacle at once; a block is
+# this many cell-obstacle pairs at most (memory: 6 bytes a pair).
+GENERATE_PAIRS = 2_000_000
+# Hani 10 Dec 2026: --grid-cell-cm, the cell size of the grid of cells only
+# as a parameter.  None (the default): the automatic size, the biggest object
+# plus 1 cm (world/world_setup.py), so a block put down on a cell stays inside
+# it.  A number: the cell is exactly that size, never bumped up, and a block
+# can be bigger than a cell ("the pick and place action and stack and
+# everything should be able to deal with objects being across multiple
+# voxels").  One set of rules holds at every size, the automatic one too:
+#   * a standing block is in every cell its box meets (label_cells);
+#   * a block is put down ON one free cell of the table layer, its anchor:
+#     its box stands on the table, centred on the anchor in x and y
+#     (place_box), and covers every cell that box meets (meets(): label_cells'
+#     own test, so the cells of the plan are the cells the registry names
+#     after the place);
+#   * it may be put down there only when that box stays inside the lattice
+#     and every cell it meets is seen: free or occupied, not unknown
+#     (place_cells; the static fact boxel_fits), and, in the plan, while no
+#     block stands over a table cell under it (planning/cells_domain.py:
+#     place_covers, cell_taken, place_blocked);
+#   * a picked block leaves its cell, and the table cells under it are not
+#     taken from then on in the same plan.
+CELL_M = None
+
+
+def configure_cell(cm) -> None:
+    """--grid-cell-cm: the cell size in cm, or None for the automatic size."""
+    global CELL_M
+    if cm is None:
+        CELL_M = None
+        return
+    v = float(cm)
+    if not 0.5 <= v <= 50.0:
+        raise ValueError(f"--grid-cell-cm must be between 0.5 and 50, got {cm!r}")
+    CELL_M = v / 100.0
 
 
 def configure(scope) -> None:
@@ -187,29 +225,35 @@ class UniformGridGenerator:
         del visualize  # see docstring
 
         free_boxels: List[BoxelData] = []
-        known_bounds = [(b.min_corner, b.max_corner) for b in known_boxels]
-
-        for centre in self._cell_centres:
-            cell_min = centre - self._cell_extent
-            cell_max = centre + self._cell_extent
-
+        centres = self._cell_centres
+        occupied = np.zeros(len(centres), dtype=bool)
+        if len(known_boxels) and len(centres):
             # Same AABB-AABB overlap test as the octree generator
             # (free_space.py:91-94): inclusive boundaries.  Cells that
             # exactly touch a known_boxel face are rejected — that
             # matches the octree's "is_mixed" branch and keeps free
             # cells strictly outside obstacles.
-            occupied = False
-            for b_min, b_max in known_bounds:
-                if (np.all(cell_max >= b_min)
-                        and np.all(cell_min <= b_max)):
-                    occupied = True
-                    break
+            # Hani 10 Dec (--grid-cell-cm): the test is done on arrays, a
+            # block of cells against every obstacle at once; the same
+            # comparisons as one cell and one obstacle at a time, so the
+            # same cells in the same order (2 cm is 40 000 cells: one at a
+            # time took minutes per call).
+            b_min = np.array([b.min_corner for b in known_boxels], dtype=float)
+            b_max = np.array([b.max_corner for b in known_boxels], dtype=float)
+            cell_min = centres - self._cell_extent
+            cell_max = centres + self._cell_extent
+            step = max(1, GENERATE_PAIRS // len(known_boxels))
+            for i in range(0, len(centres), step):
+                hi = cell_max[i:i + step, None, :]
+                lo = cell_min[i:i + step, None, :]
+                occupied[i:i + step] = (np.all(hi >= b_min[None], axis=2)
+                                        & np.all(lo <= b_max[None], axis=2)).any(axis=1)
 
-            if not occupied:
-                free_boxels.append(BoxelData.from_center_extent(
-                    centre, self._cell_extent,
-                    boxel_type=BoxelType.FREE_SPACE,
-                ))
+        for centre in centres[~occupied]:
+            free_boxels.append(BoxelData.from_center_extent(
+                centre, self._cell_extent,
+                boxel_type=BoxelType.FREE_SPACE,
+            ))
 
         return free_boxels
 
@@ -319,6 +363,30 @@ class UniformGridGenerator:
         return tuple(int(np.floor((float(point[a]) - self.ws_min[a])
                                   / self.cell_size)) for a in range(3))
 
+    def meets(self, lo, hi) -> Tuple[List[Tuple[int, int, int]], bool]:
+        """The cells of the lattice whose box meets the box [lo, hi] under the
+        test label_cells and generate() use (closed boxes: a shared face
+        counts), in lattice order, and whether the box stays inside the
+        lattice (there is no cell past its edges)."""
+        lo = np.asarray(lo, dtype=float)
+        hi = np.asarray(hi, dtype=float)
+        cs = self.cell_size
+        top = self.ws_min + np.asarray(self._shape, dtype=float) * cs
+        inside = bool(np.all(lo >= self.ws_min - 1e-9) and np.all(hi <= top + 1e-9))
+        spans = []
+        for a in range(3):
+            n = self._shape[a]
+            i0 = max(int(np.floor((lo[a] - self.ws_min[a]) / cs)) - 1, 0)
+            i1 = min(int(np.floor((hi[a] - self.ws_min[a]) / cs)) + 1, n - 1)
+            keep = []
+            for i in range(i0, i1 + 1):
+                c_lo = self.ws_min[a] + float(i) * cs     # cell_box's own arithmetic
+                if c_lo + cs >= lo[a] and c_lo <= hi[a]:
+                    keep.append(i)
+            spans.append(keep)
+        return ([(ix, iy, iz) for ix in spans[0] for iy in spans[1]
+                 for iz in spans[2]], inside)
+
 
 def label_cells(env, registry, viz=None) -> None:
     """--grid-scope cells: bring the cells' labels in line with the registry.
@@ -333,6 +401,7 @@ def label_cells(env, registry, viz=None) -> None:
     if not cells_only(env):
         return
     grid = env.uniform_grid_generator
+    registry.cell_grid = grid          # the lattice, for the planner's place facts
     blocks = registry.get_boxels_by_type(BoxelType.OBJECT)
     free = {grid.index_at(b.center)
             for b in registry.get_boxels_by_type(BoxelType.FREE_SPACE)}
@@ -383,6 +452,139 @@ def cells_with(registry, obj_id) -> List[BoxelData]:
     o = str(obj_id)
     return [b for b in registry.boxels.values() if o in b.occupied_by]
 
+
+# ----------------------------------------------------------------------
+# --grid-scope cells: a block covers several cells (Hani 10 Dec; the rules
+# are at CELL_M above).
+# ----------------------------------------------------------------------
+def handle_cell(registry, obj_id) -> Optional[BoxelData]:
+    """The one cell the plan picks a standing block from: the cell under the
+    centre of its box when that cell names it, else the first cell that names
+    it (a block whose centre is past the lattice's edge); None when no cell
+    names it.  Every cell that names it stays on the labels and in the
+    window; the planner needs one handle, not one pick per cell."""
+    cells = cells_with(registry, obj_id)
+    if not cells:
+        return None
+    own = registry.get_boxel(str(obj_id))
+    grid = getattr(registry, 'cell_grid', None)
+    if own is not None and grid is not None:
+        name = grid.cell_name(grid.index_at(own.center))
+        for b in cells:
+            if b.id == name:
+                return b
+    return cells[0]
+
+
+def cell_records(registry, grid) -> Dict[Tuple[int, int, int], BoxelData]:
+    """index -> the record of every cell the registry holds: an unknown or an
+    occupied cell by its name, a free cell by its centre."""
+    out: Dict[Tuple[int, int, int], BoxelData] = {}
+    for b in registry.boxels.values():
+        if b.boxel_type == BoxelType.FREE_SPACE:
+            out[grid.index_at(b.center)] = b
+        elif b.boxel_type in (BoxelType.SHADOW, BoxelType.OCCUPIED):
+            idx = grid.index_of_name(b.id)
+            if idx is not None:
+                out[idx] = b
+    return out
+
+
+def place_box(anchor, size) -> Tuple[np.ndarray, np.ndarray]:
+    """The box of a body with full sides ``size`` put down on the cell
+    ``anchor``: centred on the cell in x and y, standing on the cell's floor
+    (where streams.place_centre aims and the executor lets go)."""
+    c_lo = np.asarray(anchor.min_corner, dtype=float)
+    c_hi = np.asarray(anchor.max_corner, dtype=float)
+    s = np.asarray(size, dtype=float)
+    lo = np.array([(c_lo[0] + c_hi[0]) / 2.0 - s[0] / 2.0,
+                   (c_lo[1] + c_hi[1]) / 2.0 - s[1] / 2.0,
+                   c_lo[2]])
+    return lo, lo + s
+
+
+def place_cells(grid, records, anchor, size) -> Tuple[List[Tuple[int, int, int]], bool]:
+    """(cells, ok) for a body with full sides ``size`` put down on the cell
+    ``anchor``: the cells its box meets, and whether it may stand there as far
+    as the labels say: the box stays inside the lattice and every cell it
+    meets is seen (a free or an occupied cell, not an unknown one).  Whether
+    an occupied one is still taken is the plan's question (cells_domain.py)."""
+    lo, hi = place_box(anchor, size)
+    cells, inside = grid.meets(lo, hi)
+    seen = (BoxelType.FREE_SPACE, BoxelType.OCCUPIED)
+    ok = inside and bool(cells) and all(
+        idx in records and records[idx].boxel_type in seen for idx in cells)
+    return cells, ok
+
+
+def table_cells(cells) -> List[Tuple[int, int, int]]:
+    """The table-layer cells under a set of cells, each once, in order."""
+    return list(dict.fromkeys((ix, iy, 0) for ix, iy, _ in cells))
+
+
+def covered_table_cells(registry, obj_id, records=None) -> List[str]:
+    """The names of the table-layer cells a standing block stands over: the
+    cells under every cell that names it (label_cells), each once.  A block on
+    top of another stands over the table cells under it.  ``records``:
+    cell_records of this registry, when the caller has it already."""
+    grid = getattr(registry, 'cell_grid', None)
+    if grid is None:
+        return []
+    if records is None:
+        records = cell_records(registry, grid)
+    mine = []
+    for b in cells_with(registry, obj_id):
+        idx = grid.index_of_name(b.id)
+        if idx is not None:
+            mine.append(idx)
+    return [records[idx].id for idx in table_cells(mine) if idx in records]
+
+
+# The facts that say what a cell is, that a body is known not to be there, or
+# what putting a body there would hide.  None of them lets an action use the
+# cell: a free cell that no other fact names is a cell no action can use.
+CELL_OWN_FACTS = ('Boxel', 'is_free_space', 'on_surface', 'obj_at_boxel_KIF',
+                  'placement_hides')
+
+
+def without_unused_free_cells(init, free_ids) -> Tuple[list, int]:
+    """(facts, cells left out): ``init`` without the facts of the free cells
+    no action can use, for the grid of cells only.
+
+    A free cell is used when a block may be put down on it (boxel_fits, and
+    with it the placement facts) or a look is made from inside it
+    (config_for_boxel of a look's configuration); to be safe, also when any
+    fact that is not one of CELL_OWN_FACTS names it.  The last argument of
+    place_covers does not count: it is a table cell a block would stand over,
+    and the rule that reads it (cell_taken) needs no other fact of that cell.
+    Every other free cell, most of them cells in the air, can be in no pick
+    (nothing is at it), no place (nothing fits) and no look (no view from
+    it), so the planner is not told it.  The grid, its labels and the window
+    keep every cell.  What it saves: the kinematics stream is asked for every
+    (block, cell) pair the planner knows, and at 5 cm nine cells in ten are
+    of this kind.  What it takes away: a move to such a cell's configuration,
+    which could only be a detour between two other moves."""
+    free = set(free_ids)
+    used = set()
+    for fact in init:
+        if fact[0] in CELL_OWN_FACTS:
+            continue
+        args = fact[1:-1] if fact[0] == 'place_covers' else fact[1:]
+        for x in args:
+            if isinstance(x, str) and x in free:
+                used.add(x)
+    unused = free - used
+    kept, gone = [], set()
+    for fact in init:
+        if fact[0] in CELL_OWN_FACTS:
+            hit = [x for x in fact[1:] if isinstance(x, str) and x in unused]
+            if hit:
+                gone.update(hit)
+                continue
+        kept.append(fact)
+    if not gone:
+        return init, 0
+    return kept, len(gone)
 
 def to_unknown_cells(env, boxels: List[BoxelData]) -> List[BoxelData]:
     """--grid-scope all: ``boxels`` with every hidden region (SHADOW of the

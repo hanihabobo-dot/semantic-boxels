@@ -175,6 +175,9 @@ class BoxelRegistry:
         self.boxels: Dict[str, BoxelData] = {}
         self._next_id = 0
         self._dirty: bool = False
+        # --grid-scope cells only: the lattice of the grid (uniform_grid.
+        # label_cells sets it), for the planner's place facts.  None otherwise.
+        self.cell_grid = None
 
     @property
     def dirty(self) -> bool:

@@ -48,6 +48,11 @@
     (look_blocked ?q ?r)         ; derived: some such body stands there now
     (look_clear ?q ?r)           ; derived: covered, and nothing believed hides it
 
+    ;; --- Grid of cells only: a block covers several cells (cells_domain.py) ---
+    (place_covers ?o ?b ?c)      ; static: ?o at cell ?b stands over table cell ?c
+    (cell_taken ?c)              ; derived: some block stands over ?c now
+    (place_blocked ?o ?b)        ; derived: a cell under ?o at ?b is taken now
+
     ;; --- Stream certified facts ---
     (valid_grasp ?o ?g)           ; Grasp ?g valid for object ?o
     (motion ?q1 ?q2 ?t)           ; Trajectory ?t from ?q1 to ?q2
@@ -133,7 +138,8 @@
     :precondition (and
       (Config ?q1)
       (Config ?q2)
-      (Boxel ?b)
+      ;; Grid of cells only: no (Boxel ?b) here.  ?b is what ?q2 is for: a cell,
+      ;; or the block under a stack, which is no place in this run.
       (Trajectory ?t)
       (at_config ?q1)
       (config_for_boxel ?q2 ?b)
@@ -146,6 +152,23 @@
     )
   )
   
+  ;; =========================================================================
+  ;; CELLS UNDER A BLOCK (grid of cells only; cells_domain.py)
+  ;; =========================================================================
+  ;; A block can be bigger than a cell.  (place_covers ?x ?b ?c) is static: ?x
+  ;; at cell ?b stands over table cell ?c (?b: the cell it stands at now, or a
+  ;; cell it may be put down on).  A block is at one cell (obj_at_boxel), so
+  ;; pick and place move the cells it stands over with it.
+  (:derived (cell_taken ?c)
+    (exists (?x ?b)
+      (and (obj_at_boxel ?x ?b)
+           (place_covers ?x ?b ?c))))
+
+  (:derived (place_blocked ?o ?b)
+    (exists (?c)
+      (and (place_covers ?o ?b ?c)
+           (cell_taken ?c))))
+
   ;; =========================================================================
   ;; PICK: Pick up an object from a boxel
   ;; =========================================================================
@@ -173,11 +196,10 @@
     :effect (and
       (holding ?o)
       (not (handempty))
-      ;; Grid of cells only: ?o stands in every cell it shares space with, and
-      ;; the pick takes it out of all of them (?b is one of them).
-      (forall (?c)
-        (when (obj_at_boxel ?o ?c)
-          (not (obj_at_boxel ?o ?c))))
+      (not (obj_at_boxel ?o ?b))
+      ;; Grid of cells only: a picked block is nowhere, also not at the place a
+      ;; pose look named for it (a block is no place here; cells_domain.py).
+      (not (obj_at_boxel ?o ?o))
       (not (on_table ?o))         ; audit #41 — picking lifts ?o off the table
                                   ; (idempotent if ?o was on a stack instead)
       ;; Stacking bookkeeping (audit #30): if ?o was sitting on some
@@ -219,6 +241,7 @@
       ;; knows (its belief would go stale unobserved).  Stack onto an
       ;; object is exempt: the support is what is covered.
       (not (placement_hides ?o ?b))
+      (not (place_blocked ?o ?b))     ; grid of cells only: no block over a cell under ?o
     )
     :effect (and
       (handempty)
@@ -254,6 +277,7 @@
       (boxel_fits ?o ?b)
       (kin_solution ?o ?b ?g ?q)
       (placement_hides ?o ?b)
+      (not (place_blocked ?o ?b))     ; grid of cells only: no block over a cell under ?o
     )
     :effect (and
       (handempty)
@@ -289,6 +313,9 @@
       (at_config ?q)
       (clear ?on_obj)
       (stack_kin ?o ?on_obj ?g ?q)
+      ;; Grid of cells only: not onto itself.  A block is no place here, so
+      ;; that step would take it off every cell while it stays on the table.
+      (not (= ?o ?on_obj))
     )
     :effect (and
       (handempty)

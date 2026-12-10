@@ -5,25 +5,60 @@ only (--baseline uniform --grid-scope cells; Hani, 9 Dec 2026).
 In every other run nothing here is read: a run loads the domain it loaded
 before.  With --grid-scope cells (only with --look boxel) the planner reads
 GENERATED_FILE, which is look_domain.generate(live text, 'boxel') with the
-one replacement below, of a text that must occur exactly once.
+replacements below, each of a text that must occur exactly once.
 
 Why it is needed.  In this run the planner knows the cells of the grid and
-nothing else; a block has no place of its own and is in every cell it stands
-in (one obj_at_boxel fact per cell; world/uniform_grid.py).  pick's effect
-(not (obj_at_boxel ?o ?b)) takes the object out of the one place it is
-picked from.  A block can stand in several cells, so here the pick takes it
-out of all of them.  As in every other run the picked object is nowhere
-after the pick; the cells are cut again when the other runs cut their free
-space.
+nothing else; a block has no place of its own.  The registry names it in every
+cell it stands in (world/uniform_grid.py); the plan knows it at ONE cell, the
+cell of its obj_at_boxel fact: its handle cell while it stands where it was
+seen (uniform_grid.handle_cell), its anchor after the plan has put it down.
 
-A LIMIT OF THIS RUN, not built (Hani, 9 Dec: not needed for the holding
-task): a stack onto a block.  stack and move are the boxel look's text.
-move asks (Boxel ?b) of the place its target configuration is for, and the
-configuration of a stack is for the block under it (config_for_boxel ?q
-?on_obj, pddl/stream.pddl).  A block is no place here, so no move reaches
-such a configuration and no plan of this run stacks onto a block.  (The
-tray keeps its (Boxel ...) fact.  stack's effect (obj_at_boxel ?o ?o) names
-a place this run does not have; no pick can use it.)
+A BLOCK COVERS SEVERAL CELLS (Hani, 10 Dec 2026: the cell size is a
+parameter, --grid-cell-cm, and "the pick and place action and stack and
+everything should be able to deal with objects being across multiple
+voxels").  The rules hold at every cell size, the automatic one included:
+
+  * where a block stands.  (place_covers ?o ?b ?c) is a static fact: ?o at
+    cell ?b stands over table cell ?c.  The planner is given it for a block
+    where it stands now (?b its handle cell; the table cells under its box,
+    pddlstream_planner._facts_registry) and for every cell it may be put
+    down on (?b the anchor; the table cells under its box there, ?b one of
+    them; _facts_boxel_fits).  A table cell is taken while some block is at
+    a cell from which it stands over it: (cell_taken ?c), derived from
+    obj_at_boxel and place_covers.  No action has an effect for this: the
+    actions' own obj_at_boxel effects move the block, and the cells follow.
+  * pick.  The live action with one more delete.  Its effect
+    (not (obj_at_boxel ?o ?b)) takes the block from its one cell, so the
+    table cells under it are free from then on in the same plan.  The added
+    (not (obj_at_boxel ?o ?o)) takes it from the place a pose look names for
+    it (look's effect (obj_at_boxel ?o ?h) with ?h the block itself): in
+    every other run that IS the place the pick takes it from; here it is a
+    second fact, and left standing it would keep the block hiding what it
+    hid (blocks_look_at ?o ?o ...) after it was picked and put down
+    elsewhere.
+  * place, place_hiding.  The block is put down ON the free cell ?b (its
+    anchor): centred on it, standing on the table.  The place is refused
+    while a block stands over one of the table cells under it
+    ((not (place_blocked ?o ?b)), derived from place_covers and cell_taken).
+    So one plan cannot put two blocks on cells that overlap, and it can use
+    the cells a picked block has left.  (boxel_fits ?o ?b) is the static
+    half of the rule: the block's box at ?b stays inside the lattice and
+    every cell it meets, at every height, is seen (free or occupied, not
+    unknown).  The anchor itself must be a cell that was free when the plan
+    was made ((is_free_space ?b), unchanged).
+  * stack.  A stack onto a block is possible: move no longer asks (Boxel ?b)
+    of the place its target configuration is for (the configuration of a
+    stack is for the block under it, (config_for_boxel ?q ?on_obj), and a
+    block is no place here).  The stacked block stands on its support, whose
+    cells stay taken: the support cannot be picked while a block is on it.
+    A block is not stacked onto itself (the live domain allows that step:
+    there it puts the block back at its own place; here it would take the
+    block off every cell while it stays on the table).  stack's effect
+    (obj_at_boxel ?o ?o) still names a place this run does not have, so a
+    block stacked in a plan is not picked again in the same plan; the next
+    plan knows the cells it stands in.
+  * look.  Unchanged: a look hypothesises the hidden target in one unknown
+    cell, and a found block is in every cell its box meets.
 
 THE NAME "Boxel" (Hani, 9 Dec: "name can stay boxel if you leave a comment
 explaining this on code"): this run has no boxels, only grid cells.  (Boxel
@@ -52,17 +87,82 @@ HEADER = (";; GENERATED by tools/gen_bridge_domain.py --look --cells from domain
           ";; stays so that the run shares its actions and code with the others (Hani, 9 Dec 2026).\n"
           ";; Do not edit.\n")
 
-PICK_OLD = "      (not (obj_at_boxel ?o ?b))\n"
-PICK_NEW = ("      ;; Grid of cells only: ?o stands in every cell it shares space with, and\n"
-            "      ;; the pick takes it out of all of them (?b is one of them).\n"
-            "      (forall (?c)\n"
-            "        (when (obj_at_boxel ?o ?c)\n"
-            "          (not (obj_at_boxel ?o ?c))))\n")
+# --- the predicates of "a block covers several cells" ----------------------
+PREDICATES_OLD = "    (look_clear ?q ?r)           ; derived: covered, and nothing believed hides it\n"
+PREDICATES_NEW = (
+    PREDICATES_OLD
+    + "\n"
+    "    ;; --- Grid of cells only: a block covers several cells (cells_domain.py) ---\n"
+    "    (place_covers ?o ?b ?c)      ; static: ?o at cell ?b stands over table cell ?c\n"
+    "    (cell_taken ?c)              ; derived: some block stands over ?c now\n"
+    "    (place_blocked ?o ?b)        ; derived: a cell under ?o at ?b is taken now\n")
 
-# (old text, new text): each old text must occur exactly once in the boxel
-# look's text (after its header).
+# --- move: a configuration may be for a block (the support of a stack) ------
+MOVE_OLD = ("      (Config ?q2)\n"
+            "      (Boxel ?b)\n"
+            "      (Trajectory ?t)\n")
+MOVE_NEW = ("      (Config ?q2)\n"
+            "      ;; Grid of cells only: no (Boxel ?b) here.  ?b is what ?q2 is for: a cell,\n"
+            "      ;; or the block under a stack, which is no place in this run.\n"
+            "      (Trajectory ?t)\n")
+
+# --- the derived predicates, before the PICK section ------------------------
+DERIVED_OLD = ("  ;; =========================================================================\n"
+               "  ;; PICK: Pick up an object from a boxel\n")
+DERIVED_NEW = (
+    "  ;; =========================================================================\n"
+    "  ;; CELLS UNDER A BLOCK (grid of cells only; cells_domain.py)\n"
+    "  ;; =========================================================================\n"
+    "  ;; A block can be bigger than a cell.  (place_covers ?x ?b ?c) is static: ?x\n"
+    "  ;; at cell ?b stands over table cell ?c (?b: the cell it stands at now, or a\n"
+    "  ;; cell it may be put down on).  A block is at one cell (obj_at_boxel), so\n"
+    "  ;; pick and place move the cells it stands over with it.\n"
+    "  (:derived (cell_taken ?c)\n"
+    "    (exists (?x ?b)\n"
+    "      (and (obj_at_boxel ?x ?b)\n"
+    "           (place_covers ?x ?b ?c))))\n"
+    "\n"
+    "  (:derived (place_blocked ?o ?b)\n"
+    "    (exists (?c)\n"
+    "      (and (place_covers ?o ?b ?c)\n"
+    "           (cell_taken ?c))))\n"
+    "\n"
+    + DERIVED_OLD)
+
+# --- pick: also from the place a pose look named ----------------------------
+PICK_OLD = "      (not (obj_at_boxel ?o ?b))\n"
+PICK_NEW = (PICK_OLD
+            + "      ;; Grid of cells only: a picked block is nowhere, also not at the place a\n"
+            "      ;; pose look named for it (a block is no place here; cells_domain.py).\n"
+            "      (not (obj_at_boxel ?o ?o))\n")
+
+# --- place and place_hiding: no block over a cell under the block -----------
+PLACE_PRE_OLD = "      (not (placement_hides ?o ?b))\n"
+PLACE_PRE_NEW = (PLACE_PRE_OLD
+                 + "      (not (place_blocked ?o ?b))     ; grid of cells only: no block over a cell under ?o\n")
+HIDING_PRE_OLD = "      (placement_hides ?o ?b)\n"
+HIDING_PRE_NEW = (HIDING_PRE_OLD
+                  + "      (not (place_blocked ?o ?b))     ; grid of cells only: no block over a cell under ?o\n")
+
+# --- stack: not onto itself --------------------------------------------------
+STACK_PRE_OLD = ("      (clear ?on_obj)\n"
+                 "      (stack_kin ?o ?on_obj ?g ?q)\n")
+STACK_PRE_NEW = (STACK_PRE_OLD
+                 + "      ;; Grid of cells only: not onto itself.  A block is no place here, so\n"
+                 "      ;; that step would take it off every cell while it stays on the table.\n"
+                 "      (not (= ?o ?on_obj))\n")
+
+# (old text, new text): each old text must occur exactly once in the text it
+# is applied to (the boxel look's text after its header, with the edits
+# before it applied).
 EDITS = (
+    (PREDICATES_OLD, PREDICATES_NEW),
+    (MOVE_OLD, MOVE_NEW),
+    (DERIVED_OLD, DERIVED_NEW),
     (PICK_OLD, PICK_NEW),
+    (PLACE_PRE_OLD, PLACE_PRE_NEW),
+    (HIDING_PRE_OLD, HIDING_PRE_NEW),
+    (STACK_PRE_OLD, STACK_PRE_NEW),
 )
 
 

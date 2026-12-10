@@ -789,6 +789,21 @@ class PDDLStreamPlanner:
                 raise ValueError(f"look mode: init facts for predicates the "
                                  f"look domain does not declare: {undeclared}")
 
+        self.last_cells_told = None
+        if uniform_grid.SCOPE == 'cells':
+            # The grid of cells only (Hani 10 Dec, --grid-cell-cm): the planner
+            # is told the cells an action can use; a free cell nothing can be
+            # put down on and no look is made from is left out
+            # (uniform_grid.without_unused_free_cells).  The grid, the labels
+            # and the window keep every cell.
+            init, _left_out = uniform_grid.without_unused_free_cells(
+                init, [b.id for b in self.registry.boxels.values()
+                       if b.boxel_type == BoxelType.FREE_SPACE])
+            _told = sum(1 for f in init if f[0] == 'Boxel')
+            self.last_cells_told = {'told': _told, 'left_out': _left_out}
+            print(f"  [grid cells] the planner is told {_told} places; {_left_out} "
+                  f"free cells no action can use are left out")
+
         random.shuffle(init)
         return init
 
@@ -799,8 +814,11 @@ class PDDLStreamPlanner:
         # --grid-scope cells (Hani 9 Dec; world/uniform_grid.py explains why
         # the name "Boxel" stays): the planner knows grid cells and nothing
         # else.  A block's record gets no (Boxel ...) fact and is no place;
-        # where the block is, is one obj_at_boxel fact per cell it stands in.
+        # where the block is, is one obj_at_boxel fact (its handle cell), and
+        # the table cells it stands over from there are place_covers facts.
         cells_only = uniform_grid.SCOPE == 'cells'
+        cell_records = (uniform_grid.cell_records(self.registry, self.registry.cell_grid)
+                        if cells_only and self.registry.cell_grid is not None else None)
         for boxel in self.registry.boxels.values():
             if not (cells_only and boxel.boxel_type == BoxelType.OBJECT):
                 init.append(('Boxel', boxel.id))
@@ -838,13 +856,25 @@ class PDDLStreamPlanner:
                 # own fragment for a whole plan.
                 if boxel.id != held_obj:
                     if cells_only:
-                        # The block is in every cell it stands in.  For an
-                        # unknown cell the Know-If comes from the loop over
-                        # the unknown cells at the end, as for every block.
-                        for cell in uniform_grid.cells_with(self.registry, boxel.id):
+                        # Hani 10 Dec (a block covers several cells, at every
+                        # cell size).  Where the block is, is ONE cell, the
+                        # one under its centre (handle_cell): a fact per cell
+                        # it stands in would only offer the same pick once
+                        # per cell (over 100 times at 2 cm).  The table cells
+                        # it stands over from there are place_covers facts,
+                        # as for a cell it may be put down on: they keep a
+                        # place off those cells while it stands there, and a
+                        # pick frees them (cells_domain.py).  For an unknown
+                        # cell the Know-If comes from the loop over the
+                        # unknown cells at the end, as for every block.
+                        cell = uniform_grid.handle_cell(self.registry, boxel.id)
+                        if cell is not None:
                             init.append(('obj_at_boxel', boxel.id, cell.id))
                             if cell.boxel_type != BoxelType.SHADOW:
                                 init.append(('obj_at_boxel_KIF', boxel.id, cell.id))
+                            for cid in uniform_grid.covered_table_cells(
+                                    self.registry, boxel.id, cell_records):
+                                init.append(('place_covers', boxel.id, cell.id, cid))
                     else:
                         init.append(('obj_at_boxel', boxel.id, boxel.id))
                         init.append(('obj_at_boxel_KIF', boxel.id, boxel.id))
@@ -1016,9 +1046,10 @@ class PDDLStreamPlanner:
 
         for tgt, boxel_id in visible_target_locations.items():
             if uniform_grid.SCOPE == 'cells':
-                # The grid of cells only: a seen target is in the cells it
-                # stands in, like every block (_facts_registry).
-                for cell in uniform_grid.cells_with(self.registry, tgt):
+                # The grid of cells only: a seen target is picked from the
+                # cell under its centre, like every block (_facts_registry).
+                cell = uniform_grid.handle_cell(self.registry, tgt)
+                if cell is not None:
                     init.append(('obj_at_boxel', tgt, cell.id))
                     init.append(('obj_at_boxel_KIF', tgt, cell.id))
             else:
@@ -1086,6 +1117,48 @@ class PDDLStreamPlanner:
         # (streams.ee_reachable); a cell only the flat limit admits is
         # not offered for THAT object.
         _offsets = sorted(self.streams._GRASP_Z_OFFSETS)
+        if uniform_grid.SCOPE == 'cells' and self.registry.cell_grid is not None:
+            # The grid of cells only (Hani 10 Dec: a block covers several
+            # cells, at every cell size; the rules are in world/uniform_grid.py
+            # at CELL_M).  A block is put down ON a free cell of the table
+            # layer, its anchor.  (boxel_fits o b): the block's box there
+            # stays inside the lattice and every cell it meets is seen
+            # (place_cells), and the arm reaches it (the gate below, as in
+            # every run).  (place_covers o b c) names every table cell under
+            # that box; the domain keeps the place off them while another
+            # block stands over one (planning/cells_domain.py).  Blocks of
+            # one size share one test per anchor.
+            _grid = self.registry.cell_grid
+            _records = uniform_grid.cell_records(self.registry, _grid)
+            _anchors = [self.registry.get_boxel(bid) for bid in free_ids]
+            _anchors = [b for b in _anchors if b.on_surface is not None]
+            _by_size: Dict[Tuple, Dict[str, List[str]]] = {}
+            for o in obj_ids:
+                _obd = self.registry.get_boxel(o)
+                _size = (np.asarray(_obd.max_corner, dtype=float)
+                         - np.asarray(_obd.min_corner, dtype=float)
+                         if _obd is not None
+                         else np.asarray(NOMINAL_HIDDEN_EXTENTS, dtype=float))
+                _half_h = float(_size[2]) / 2.0
+                _z_off = next((z for z in _offsets if z >= _half_h + 0.01),
+                              _offsets[-1])
+                _key = tuple(int(v) for v in np.round(_size * 1e4))
+                _under = _by_size.setdefault(_key, {})
+                for _b in _anchors:
+                    _ee = self.streams.place_centre(o, _b) + np.array([0.0, 0.0, _z_off])
+                    if not self.streams.ee_reachable(_ee):
+                        continue
+                    if _b.id not in _under:
+                        _cells, _ok = uniform_grid.place_cells(_grid, _records, _b, _size)
+                        _under[_b.id] = ([_records[i].id for i in
+                                          uniform_grid.table_cells(_cells)]
+                                         if _ok else [])
+                    if not _under[_b.id]:
+                        continue
+                    init.append(('boxel_fits', o, _b.id))
+                    for _cid in _under[_b.id]:
+                        init.append(('place_covers', o, _b.id, _cid))
+            return
         for o in obj_ids:
             _obd = self.registry.get_boxel(o)
             _half_h = (float(_obd.extent[2]) if _obd is not None

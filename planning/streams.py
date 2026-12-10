@@ -80,6 +80,7 @@ NOMINAL_HIDDEN_EXTENTS_MIN = np.array([0.03, 0.03, 0.03])
 HOME_PSEUDO_BOXEL = 'home'
 
 from world.boxel_data import BoxelRegistry, BoxelData, BoxelType
+from world import uniform_grid       # --grid-scope cells (Hani 10 Dec): a block covers several cells
 from sensing import pose_belief
 from acting import slip_fixes
 from acting.robot_utils import (robot_model,
@@ -652,6 +653,16 @@ class BoxelStreams:
             # cells in height, and a tall block on a low cell stands in the
             # free cells above it.  Seed 139: no cell held red's height, so
             # red could not be moved out of the target's way.
+            _grid = getattr(self.registry, 'cell_grid', None)
+            if uniform_grid.SCOPE == 'cells' and _grid is not None:
+                # The grid of cells only (Hani 10 Dec): the block is put down
+                # ON this cell and may be bigger than it; its box there must
+                # stay inside the lattice and meet only seen cells
+                # (uniform_grid.place_cells; the planner's own loop,
+                # _facts_boxel_fits, asks the same per anchor).
+                return uniform_grid.place_cells(
+                    _grid, uniform_grid.cell_records(self.registry, _grid),
+                    dest_boxel, obj_extents)[1]
             return bool(np.all(dest_extents[:2] >= obj_extents[:2]))
         return bool(np.all(dest_extents >= obj_extents))
 

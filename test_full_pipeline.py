@@ -3373,6 +3373,11 @@ def main(gui=True, run_logger=None, scene_config=None,
     if uniform_grid.SCOPE == 'cells' and (st.setup.look_mode != 'boxel'
                                           or st.setup.lw1_form != 'off'):
         raise SystemExit("--grid-scope cells needs --look boxel and --lw1 off")
+    # Hani 10 Dec: --grid-cell-cm, the cell size of the grid of cells only as
+    # a parameter (world/uniform_grid.py at CELL_M); set every run.
+    uniform_grid.configure_cell(getattr(args, 'grid_cell_cm', None))
+    if uniform_grid.CELL_M is not None and uniform_grid.SCOPE != 'cells':
+        raise SystemExit("--grid-cell-cm needs --grid-scope cells")
     # Hani 9 Dec: --hidden-min-side-mm, the smallest side a hidden region may
     # have (world/shadow_calculator.py); set every run.  'grid': build_world
     # sets it to the grid arm's cell size once that is known.
@@ -3632,6 +3637,8 @@ if __name__ == "__main__":
     # (empty: the default start, sensing/arm_eye.py).
     run_config["interior_regions"] = getattr(args, 'interior_regions', 'off')
     run_config["grid_scope"] = getattr(args, 'grid_scope', 'free')        # Hani 8 Dec
+    if getattr(args, 'grid_cell_cm', None) is not None:                   # Hani 10 Dec; absent when unset
+        run_config["grid_cell_cm"] = float(args.grid_cell_cm)
     run_config["hidden_min_side_mm"] = getattr(args, 'hidden_min_side_mm', None)   # Hani 9 Dec
     run_config["hidden_min_side_axes"] = getattr(args, 'hidden_min_side_axes', 'xy')
     run_config["hidden_min_side_mode"] = getattr(args, 'hidden_min_side_mode', 'grow')
