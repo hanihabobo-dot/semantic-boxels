@@ -113,6 +113,7 @@ class Segmentation:
     table_mask: np.ndarray
     below_mask: np.ndarray
     stats: Dict[str, float] = field(default_factory=dict)
+    points: Optional[np.ndarray] = None    # H x W x 3 world points
 
 
 def add_depth_noise(depth_buffer: np.ndarray, near: float, far: float
@@ -285,7 +286,7 @@ def segment(depth_buffer: np.ndarray, rgb: np.ndarray, view_matrix,
     return Segmentation(clusters, float(d / max(n[2], 1e-9)), fitted,
                         table.reshape(H, W), below.reshape(H, W),
                         {'clusters': len(clusters), 'small_dropped': small,
-                         'table_fitted': int(fitted)})
+                         'table_fitted': int(fitted)}, P)
 
 
 def _box_gap(amin, amax, bmin, bmax) -> float:

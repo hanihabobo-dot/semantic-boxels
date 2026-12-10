@@ -21,7 +21,8 @@ What this reads besides the image, and why:
   * the held object: the body the pads hold (the robot's own pick, a
     contact), and the grasp point from the arm's joints.
 A cluster no model's color fits is painted as the robot: something
-unidentified blocks the view (counted in stats).
+unidentified blocks the view (counted in stats, 'unnamed').  Slivers under
+the pixel minimum join the named cluster they touch (OwnEye._slivers).
 """
 from typing import Callable, Dict, Optional, Tuple
 
@@ -31,6 +32,9 @@ import pybullet as p
 from sensing import own_segmentation as own
 
 _STATIC = ("plane", "table", "robot")
+# A sliver joins a named cluster within 3 pixels of it (a few pixels of an
+# object's outline, far under the 6 pixel detection minimum).
+SLIVER_REACH = 3
 
 
 def uses_own(env) -> bool:
@@ -88,10 +92,8 @@ class OwnEye:
         if 'plane' in objs:
             out[S.below_mask] = objs['plane'].object_id
         out[self_mask] = robot
-        # Pixels above the table in no kept cluster (slivers under the
-        # pixel minimum): unidentified, they block the view.
         hit = np.asarray(depth_buffer) < 1.0 - 1e-7
-        out[hit & ~self_mask & ~S.table_mask & ~S.below_mask] = robot
+        rest = hit & ~self_mask & ~S.table_mask & ~S.below_mask
 
         known = dict(self.memory)
         if self.belief_boxes is not None:
@@ -103,12 +105,17 @@ class OwnEye:
         grasp = (self._grasp_point(robot)
                  if held_name is not None and robot >= 0 else None)
         boxes: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+        named = np.zeros(sim_mask.shape, dtype=bool)
         for c, name, rule in own.associate(S.clusters, self.models(), known,
                                            held_name, grasp, S.table_z):
             self.stats[rule] += 1
+            rest[c.rows, c.cols] = False
             if name is None or name not in objs:
+                # No model has its color: unidentified, it blocks the view.
+                out[c.rows, c.cols] = robot
                 continue
             out[c.rows, c.cols] = objs[name].object_id
+            named[c.rows, c.cols] = True
             if name in boxes:
                 a, b = boxes[name]
                 boxes[name] = (np.minimum(a, c.bmin), np.maximum(b, c.bmax))
@@ -117,7 +124,39 @@ class OwnEye:
         for name, box in boxes.items():
             if name != held_name:
                 self.memory[name] = box
+        self._slivers(out, named, rest, objs, S.points)
         return out
+
+    def _slivers(self, out, named, rest, objs, P) -> None:
+        """Above-table pixels in no kept cluster (components under the pixel
+        minimum) take the label of a named cluster pixel they touch whose 3D
+        point is within own.JOIN_DIST (growing SLIVER_REACH pixels); the
+        others count as table.  Painted as the robot, they made the arm
+        check refuse views of whole objects; joined by image adjacency
+        alone, pixels of a farther surface stretched an object's box (both
+        on instance 33917 of the pilot)."""
+        self.stats['sliver_px'] += int(rest.sum())
+        for _ in range(SLIVER_REACH):
+            if not rest.any():
+                break
+            for dr, dc in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+                src = np.roll(named, (dr, dc), axis=(0, 1))
+                lab = np.roll(out, (dr, dc), axis=(0, 1))
+                near = np.linalg.norm(P - np.roll(P, (dr, dc), axis=(0, 1)), axis=-1) < own.JOIN_DIST
+                take = rest & src & near
+                if dr == 1:
+                    take[0, :] = False
+                elif dr == -1:
+                    take[-1, :] = False
+                elif dc == 1:
+                    take[:, 0] = False
+                else:
+                    take[:, -1] = False
+                out[take] = lab[take]
+                named |= take
+                rest &= ~take
+        if rest.any() and 'table' in objs:
+            out[rest] = objs['table'].object_id
 
 
 def eye_of(env) -> OwnEye:
