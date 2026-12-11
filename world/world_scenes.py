@@ -334,6 +334,13 @@ def scalability_scene(n_occluders: int = 3, n_targets: int = 4,
     and re-seeds if it is not met.  ``n_hidden`` is capped at
     ``n_targets``; callers must ensure ``n_occluders >= 1`` when
     requesting hidden targets.
+
+    Every target gets an ``OBJECT_COLORS`` colour that no other object
+    of the scene has; the occluders take the colours left over and
+    repeat them (names ``_2``, ``_3``...) when there are more occluders
+    than colours left.  So at most ``len(OBJECT_COLORS) - 1`` targets
+    (11) fit beside occluders, and ``len(OBJECT_COLORS)`` (12) without;
+    more raise ValueError.
     """
     n_hidden = max(0, min(int(n_hidden), int(n_targets)))
     if n_hidden > 0 and n_occluders < 1:
@@ -447,6 +454,10 @@ def random_pairs_scene(n_occluders: int = 3,
     ``extra_distractors`` adds visible (non-hidden) distractor targets on
     top of the K hidden ones; required >= 1 for ``--goal
     find-and-tray-stack`` (auto-bumped in run_logger).
+    The hidden targets plus the distractors are scalability_scene's
+    targets, so its colour limit holds: an instance with more than 11
+    of them raises ValueError (possible from 12 occluders, from 11 with
+    one distractor, from 10 with two).
 
     Vary ``seed`` per run for structurally distinct scenes; run_logger
     draws a fresh seed by default when --scene random-pairs is selected

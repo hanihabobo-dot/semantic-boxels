@@ -126,7 +126,12 @@ def parse_pipeline_args(argv=None):
                              'random-pairs a range LO-HI drawn per instance, '
                              'both ends included (world_scenes.occluder_count). '
                              'Default: random-pairs 1-4 (Hani 2026-12-06), '
-                             'scalability 3.')
+                             'scalability 3. Every target gets a colour no '
+                             'other object has, so at most 11 targets fit '
+                             'beside occluders, 12 without (--n-targets; for '
+                             'random-pairs the drawn hidden count plus '
+                             '--n-extra-distractors); more stop the run with '
+                             'a ValueError.')
     parser.add_argument('--n-targets', type=int, default=4,
                         help='Number of targets (scalability scene only)')
     parser.add_argument('--n-hidden', type=int, default=0,
