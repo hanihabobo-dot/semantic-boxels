@@ -42,9 +42,14 @@ class ObjectShape(Enum):
 # ---------------------------------------------------------------------------
 # Named colour palette for scene objects
 # ---------------------------------------------------------------------------
-# Seven visually distinct RGBA colours used by the scene-preset functions
+# Twelve visually distinct RGBA colours used by the scene-preset functions
 # to give every manipulable object a unique appearance and a human-readable
 # name (e.g. "red_object", "blue_object").  Each entry is [R, G, B, 1.0].
+# The last five (11 Dec 2026, so that every target of a crowded scene has a
+# colour of its own) keep the palette's spacing for the own segmentation:
+# every two colours' chromaticities differ by at least 0.209 (L1), the
+# closest pair of the first seven (sensing/own_segmentation.py:
+# CHROMA_EDGE 0.10, MODEL_CHROMA_TOL 0.08).
 
 OBJECT_COLORS: Dict[str, List[float]] = {
     "red":    [0.85, 0.20, 0.20, 1.0],
@@ -54,6 +59,11 @@ OBJECT_COLORS: Dict[str, List[float]] = {
     "cyan":   [0.15, 0.80, 0.80, 1.0],
     "purple": [0.70, 0.20, 0.80, 1.0],
     "yellow": [0.90, 0.85, 0.10, 1.0],
+    "pink":    [0.95, 0.40, 0.65, 1.0],
+    "magenta": [0.90, 0.15, 0.60, 1.0],
+    "lime":    [0.55, 0.90, 0.10, 1.0],
+    "violet":  [0.45, 0.20, 0.90, 1.0],
+    "mint":    [0.45, 0.90, 0.60, 1.0],
 }
 
 
@@ -352,18 +362,30 @@ def scalability_scene(n_occluders: int = 3, n_targets: int = 4,
 
     # Assign palette colours and names in index order.
     # Sizes/shapes above are unchanged; only color and name are set here.
-    # Cycle through the 7-colour palette; append "_2", "_3"... on repeats.
+    # Every target gets a colour no other object of the scene has (Hani
+    # 11 Dec 2026: "the target should have a unique color"): the blocks
+    # cycle through the first n_block_colors palette colours, appending
+    # "_2", "_3"... on repeats, and the targets take the next ones, one
+    # each.  While blocks plus targets fit in the palette nothing repeats,
+    # and up to seven objects the colours are those of before.  No random
+    # draw is made here.
     color_keys = list(OBJECT_COLORS.keys())
+    if n_targets > len(color_keys) - (1 if n_occluders else 0):
+        raise ValueError(
+            f"scalability_scene: {n_targets} targets with {n_occluders} "
+            f"blocks: the {len(color_keys)}-colour palette cannot give every "
+            f"target a colour of its own")
+    n_block_colors = min(n_occluders, len(color_keys) - n_targets)
     used_names: Dict[str, int] = {}
     for i, spec in enumerate(occluders):
-        ck = color_keys[i % len(color_keys)]
+        ck = color_keys[i % n_block_colors]
         base = f"{ck}_object"
         count = used_names.get(base, 0) + 1
         used_names[base] = count
         spec.color = OBJECT_COLORS[ck]
         spec.name = base if count == 1 else f"{base}_{count}"
     for j, spec in enumerate(targets):
-        ck = color_keys[(n_occluders + j) % len(color_keys)]
+        ck = color_keys[n_block_colors + j]
         base = f"{ck}_object"
         count = used_names.get(base, 0) + 1
         used_names[base] = count

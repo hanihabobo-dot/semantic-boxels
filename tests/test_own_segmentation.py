@@ -817,8 +817,8 @@ def _scene_models(cfg):
 
 
 @pytest.mark.parametrize('blocks, seed, pair', [
-    (10, 34551, ('blue_object_2', 'blue_object_3')),
-    (9, 34624, ('orange_object_2', 'orange_object_3'))])
+    (10, 34551, ('blue_object', 'blue_object_2')),
+    (9, 34624, ('red_object_2', 'red_object_3'))])
 def test_the_twins_of_two_scenes_of_the_generator(blocks, seed, pair):
     cfg = random_pairs_scene(n_occluders=blocks, extra_distractors=0, seed=seed)
     twins = own.twins(_scene_models(cfg))
@@ -834,7 +834,7 @@ def test_the_eye_gives_the_twins_of_the_environments_models():
     the twin pair of a generator scene and one more of its objects, at given
     places (the env cannot place the scene's ten blocks on the table)."""
     cfg = random_pairs_scene(n_occluders=10, extra_distractors=0, seed=34551)
-    keep = ('blue_object_2', 'blue_object_3', cfg.targets[0].name)
+    keep = ('blue_object', 'blue_object_2', cfg.targets[0].name)
     occ = [s for s in cfg.occluders if s.name in keep]
     tgt = [s for s in cfg.targets if s.name in keep]
     xy = iter([[0.05, -0.15], [0.05, 0.15], [0.20, 0.0]])
@@ -844,7 +844,7 @@ def test_the_eye_gives_the_twins_of_the_environments_models():
     try:
         twins = OwnEye(env).twins()
         assert twins == own.twins(_scene_models(small))
-        assert twins['blue_object_2'] == ['blue_object_3'] and twins['blue_object_3'] == ['blue_object_2']
+        assert twins['blue_object'] == ['blue_object_2'] and twins['blue_object_2'] == ['blue_object']
     finally:
         env.close()
 
