@@ -177,6 +177,64 @@ def test_the_ground_is_the_tables_top_and_the_robots_base(page):
     assert BoxelTestEnv._ROBOT_BASE_XY == (-0.4, 0.0)
 
 
+def test_the_ground_is_the_rectangle_around_both_windows():
+    """Review r6, B: the shadow caster makes its boxels in table_x_range x
+    table_y_range, the free space, the uniform grid and the unseen pieces in
+    _SAFE_TABLE_X_RANGE x _SAFE_TABLE_Y_RANGE.  The ground is the rectangle
+    around both; an env without the second window keeps the first (the test
+    above), and so does one that names only one of its two ranges."""
+    ours = types.SimpleNamespace(table_x_range=(-0.4, 0.6), table_y_range=(-0.5, 0.5),
+                                 _SAFE_TABLE_X_RANGE=(-0.1, 0.70), _SAFE_TABLE_Y_RANGE=(-0.40, 0.40),
+                                 table_surface_height=0.325, _ROBOT_BASE_XY=(-0.4, 0.0))
+    assert page_boxels.ground_for_page(ours) == {
+        'x': [-0.4, 0.7], 'y': [-0.5, 0.5], 'z': 0.325, 'robot': [-0.4, 0.0, 0.0]}
+    # a free window past the table's ranges on every side is the ground on every side
+    wider = types.SimpleNamespace(table_x_range=(0.2, 0.8), table_y_range=(-0.4, 0.4),
+                                  _SAFE_TABLE_X_RANGE=(0.1, 0.9), _SAFE_TABLE_Y_RANGE=(-0.5, 0.5),
+                                  table_surface_height=0.0)
+    assert page_boxels.ground_for_page(wider) == {
+        'x': [0.1, 0.9], 'y': [-0.5, 0.5], 'z': 0.0, 'robot': None}
+    # one inside the table's ranges changes nothing (Find Die's window W lies in their table)
+    inside = types.SimpleNamespace(table_x_range=(0.2, 0.8), table_y_range=(-0.4, 0.4),
+                                   _SAFE_TABLE_X_RANGE=(0.35, 0.74), _SAFE_TABLE_Y_RANGE=(-0.28, 0.34),
+                                   table_surface_height=0.0)
+    assert page_boxels.ground_for_page(inside)['x'] == [0.2, 0.8]
+    assert page_boxels.ground_for_page(inside)['y'] == [-0.4, 0.4]
+    half = types.SimpleNamespace(table_x_range=(-0.4, 0.6), table_y_range=(-0.5, 0.5),
+                                 _SAFE_TABLE_X_RANGE=(-0.1, 0.70), table_surface_height=0.325)
+    assert page_boxels.ground_for_page(half)['x'] == [-0.4, 0.6]
+
+
+def test_on_our_table_every_window_the_boxels_are_made_in_lies_on_the_ground():
+    """Review r6, B, with our table's own numbers: the windows of the env's
+    own shadow caster, free-space generator and uniform grid, and the window
+    the unseen pieces are cut from (world_setup.first_observation), lie on the
+    ground, so every boxel they can hold stands on it; and the ground is no
+    larger than those windows."""
+    from world.boxel_env import BoxelTestEnv
+    env = BoxelTestEnv(gui=False)
+    try:
+        ground = page_boxels.ground_for_page(env)
+        shadows = env.shadow_calculator
+        free, grid = env.free_space_generator, env.uniform_grid_generator
+        windows = {
+            'shadows': ((shadows.table_x_min, shadows.table_x_max),
+                        (shadows.table_y_min, shadows.table_y_max)),
+            'free space': ((free.ws_min[0], free.ws_max[0]), (free.ws_min[1], free.ws_max[1])),
+            'uniform grid': ((grid.ws_min[0], grid.ws_max[0]), (grid.ws_min[1], grid.ws_max[1])),
+            'unseen pieces': (env._SAFE_TABLE_X_RANGE, env._SAFE_TABLE_Y_RANGE),
+        }
+        for what, ((x0, x1), (y0, y1)) in windows.items():
+            assert ground['x'][0] <= x0 and x1 <= ground['x'][1], (what, ground)
+            assert ground['y'][0] <= y0 and y1 <= ground['y'][1], (what, ground)
+        assert ground['x'] == [min(w[0][0] for w in windows.values()), max(w[0][1] for w in windows.values())]
+        assert ground['y'] == [min(w[1][0] for w in windows.values()), max(w[1][1] for w in windows.values())]
+        assert (ground['x'], ground['y']) == ([-0.4, 0.7], [-0.5, 0.5])
+        assert ground['z'] == pytest.approx(0.325) and ground['robot'] == [-0.4, 0.0, 0.0]
+    finally:
+        env.close()
+
+
 # ---------------------------------------------------------------------------
 # when it changes, and only then
 # ---------------------------------------------------------------------------
@@ -373,6 +431,11 @@ def test_an_object_the_robot_has_not_seen_is_not_in_what_the_page_gets(page, mon
 
         data = _served(page)
         assert data['ground'] == page_boxels.ground_for_page(env)
+        # every boxel of the scene stands on the ground the page draws (review r6, B)
+        (x0, x1), (y0, y1) = data['ground']['x'], data['ground']['y']
+        off = [b['id'] for b in data['boxels'] if b['min'][0] < x0 - 1e-6 or b['max'][0] > x1 + 1e-6
+               or b['min'][1] < y0 - 1e-6 or b['max'][1] > y1 + 1e-6]
+        assert not off, (off, data['ground'])
         # what is served is the registry, boxel for boxel
         assert set(_by_id(data)) == set(st.setup.registry.boxels)
         objects = [b for b in data['boxels'] if b['kind'] == 'object']
@@ -409,7 +472,8 @@ def test_the_page_is_handed_the_registry_and_never_the_env():
     imported = {a.name.split('.')[0] for n in ast.walk(tree)
                 if isinstance(n, (ast.Import, ast.ImportFrom))
                 for a in (n.names if isinstance(n, ast.Import) else [ast.alias(n.module or '')])}
-    assert imported <= {'atexit', 'json', 'os', 'sys', 'threading', 'time', 'numpy', 'io', 'PIL', 'http'}
+    assert imported <= {'atexit', 'hashlib', 'json', 'os', 'sys', 'threading', 'time', 'numpy', 'io', 'PIL',
+                        'http'}
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     read = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
             and isinstance(n.value, ast.Name) and n.value.id == 'registry'}

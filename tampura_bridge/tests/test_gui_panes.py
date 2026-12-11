@@ -1,9 +1,11 @@
 """Hani, 2026-11-21 (BF#27): our window's debug camera panes in TAMPURA's
 window.  gui_panes.show and hide set flags of the window and nothing else;
-the panes are the ones our own window keeps (RGB, depth and the segmentation
-mask); the driver shows them once, in a --vis 1 run alone, after their
-initialize and before the rollout, and puts them away before its own
-overview renders, which are not the robot's view."""
+the panes are RGB, depth and the segmentation mask (our own window keeps the
+first two and switches the mask pane off:
+test_these_are_the_panes_our_own_window_keeps); the driver shows them once,
+in a --vis 1 run alone, after their initialize and before the rollout, and
+puts them away before its own overview renders, which are not the robot's
+view."""
 import ast
 import os
 
@@ -74,12 +76,16 @@ def test_a_window_that_takes_no_flag_is_reported_and_never_breaks_the_run(capsys
 
 
 def test_these_are_the_panes_our_own_window_keeps():
-    """boxel_env.py opens our window with PyBullet's panel as it comes, all
-    three panes on (Hani, 2026-11-21: "put segmentation pane back on all
-    over"); were a pane switched off there, their window would no longer
-    show what ours shows.  One switch is there since 2026-11-22, under its
-    own condition alone: with the page beside our own window (gui_page.py,
-    --gui-page on) the whole panel goes and the page shows the pictures."""
+    """boxel_env.py opens our window with PyBullet's panel as it comes and
+    switches one pane off, the segmentation mask (Hani, 2026-12-10): that
+    pane can only show the simulator's mask, and on our table the method
+    segments its pictures itself (the page's third picture shows that).
+    Their window still shows all three panes (gui_panes.show; Hani,
+    2026-11-21), so the two windows differ in that one pane until find_dice
+    has the own segmentation too.  The other switch is there since
+    2026-11-22, under its own condition alone: with the page beside our own
+    window (gui_page.py, --gui-page on) the whole panel goes and the page
+    shows the pictures."""
     tree = _tree('world', 'boxel_env.py')
     pane_flags = ('p.COV_ENABLE_GUI', 'p.COV_ENABLE_RGB_BUFFER_PREVIEW',
                   'p.COV_ENABLE_DEPTH_BUFFER_PREVIEW',
@@ -94,8 +100,9 @@ def test_these_are_the_panes_our_own_window_keeps():
     under_the_page = [s for n in ast.walk(tree)
                       if isinstance(n, ast.If) and ast.unparse(n.test) == 'self._page is not None'
                       for statement in n.body for s in switches(statement)]
-    assert switches(tree) == [('p.COV_ENABLE_GUI', '0')]
-    assert under_the_page == switches(tree)
+    assert switches(tree) == [('p.COV_ENABLE_GUI', '0'),
+                              ('p.COV_ENABLE_SEGMENTATION_MARK_PREVIEW', '0')]
+    assert under_the_page == [('p.COV_ENABLE_GUI', '0')]
 
 
 def test_the_bridge_knows_the_page_in_one_file_and_loads_nothing_of_it_unasked():

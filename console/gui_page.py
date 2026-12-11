@@ -40,8 +40,14 @@ on the Windows side.
                       it; 0: any free port)
   SB_GUI_PAGE_TOKEN   a word the launcher sets and reads back from /state,
                       so that it opens the page of its own run
+
+A page window stays open after its run and takes up the next run on its
+port.  /state names the page this run serves (run.page, a word made from the
+page's text) and the page carries the same word, so that a page of other code
+loads the run's own page (poll() in the page's script).
 """
 import atexit
+import hashlib
 import json
 import os
 import sys
@@ -261,6 +267,11 @@ class Page:
         self.port = self._httpd.server_address[1]
         self.url = 'http://localhost:%d/' % self.port
         self.title = 'Semantic Boxels (page %d)' % self.port
+        # The page's word: made from what / serves, all of it but the word's
+        # own place, so that it differs whenever the page's text or a
+        # constant written into it does.  /state names it (run.page).
+        self._html = _page_text(self.title)
+        self.page_word = hashlib.sha256(self._html.encode('utf-8')).hexdigest()
         self._thread = None
 
     def serve(self):
@@ -442,9 +453,7 @@ class Page:
     # ----- asked by the server's threads ----------------------------------------
 
     def html(self):
-        return (_HTML.replace('__TITLE__', self.title)
-                .replace('__POLL_MS__', str(POLL_MS))
-                .replace('__FREE_OPACITY__', repr(float(FREE_OPACITY))))
+        return self._html.replace('__PAGE_WORD__', self.page_word)
 
     def art(self):
         looks = None
@@ -481,8 +490,9 @@ class Page:
             'version': version, 'count': count,
             'clock': time.strftime('%H:%M:%S', time.localtime(wall)),
             'age_s': round(time.time() - wall, 1)}
+        # run.page: the word of the page this run serves (page_word)
         return {'run': {'token': self.token, 'pid': os.getpid(), 'started': self.started,
-                        'now': time.time(), 'port': self.port},
+                        'now': time.time(), 'port': self.port, 'page': self.page_word},
                 'console': snap, 'camera': meta, 'boxels': boxels}
 
     def boxels(self):
@@ -648,6 +658,14 @@ def _handler_class():
 # ---------------------------------------------------------------------------
 # the page
 # ---------------------------------------------------------------------------
+
+def _page_text(title):
+    """What / serves for a page of this title, with the place of its word
+    left in (Page.html writes the word there)."""
+    return (_HTML.replace('__TITLE__', title)
+            .replace('__POLL_MS__', str(POLL_MS))
+            .replace('__FREE_OPACITY__', repr(float(FREE_OPACITY))))
+
 
 _HTML = r'''<!doctype html>
 <html lang="en">
@@ -817,6 +835,8 @@ function oops(text) {
 window.addEventListener('error', ev => oops(ev.message + ' (line ' + ev.lineno + ')'));
 window.addEventListener('unhandledrejection', ev => oops(String(ev.reason)));
 const POLL_MS = __POLL_MS__;
+// this page's word (gui_page.Page.page_word); a run names the word of the page it serves in /state
+const PAGE = '__PAGE_WORD__';
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 const $ = id => document.getElementById(id);
 let art = null, after = 0, runKey = null, ended = false, endedAt = 0, sawRun = false;
@@ -883,11 +903,28 @@ function startOver() {
   bx.hover = null; bx.view = null; bx.dirty = true;
   boxKey();
 }
+// A run whose page is not this one (other code, or older code that names no word) has its own
+// page loaded in this window: the browser asks / again and runs that page's script.  At most once
+// for a run: the run's key is kept in the window's session storage, which the load keeps, so a
+// page that still differs after the load (the / it got does not carry the word /state names)
+// shows the run with its own script, as without the load.  A page opened by code without this
+// word never loads another page; nothing here can reach it.
+function loadOnce(key) {
+  try {
+    if (sessionStorage.getItem('loaded for run') === key) return false;
+    sessionStorage.setItem('loaded for run', key);
+  } catch (e) {
+    return false;          // no session storage in this browser: no load
+  }
+  location.reload();
+  return true;
+}
 
 async function poll() {
   try {
     let s = await getJSON('/state?after=' + after);
     const key = s.run.token + ':' + s.run.started;
+    if (key !== runKey && s.run.page !== PAGE && loadOnce(key)) return;   // the run's own page comes
     if (key !== runKey) {          // another run answers on this port: start over
       runKey = key;
       startOver();

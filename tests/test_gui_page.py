@@ -5,10 +5,12 @@ server (gui_page.py): what it serves, to whom, and that it only ever reads.
 No test here opens a window or a browser (tracks rule 13): the server is
 asked over its own socket.  What the page looks like in a browser is the
 screen check's finding (tracks/dbgcams/STATE.md)."""
+import hashlib
 import http.client
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -319,6 +321,47 @@ def test_the_third_pictures_caption_says_what_the_env_handed_over(page):
         page.offer_render(8, 6, rgb, depth, seg, 0.01, 5.0, 'observation', **words)
         said.append(json.loads(_get(page, '/state')[2])['camera']['own_segmentation'])
     assert said == [False, True, False]
+
+
+def test_the_run_names_its_page_and_a_page_of_other_code_loads_it_once(page, monkeypatch):
+    """Review r6, A: a page window stays open after its run and takes up the
+    next run on its port (run.ps1 opens no second window for it), so it may
+    hold the script of other code.  /state names the page the run serves
+    (run.page) and the page carries the same word, made from the page's
+    text.  A page whose word is not the run's has the run's own page loaded,
+    at most once for a run (the run's key is kept in the window's session
+    storage, which the load keeps); a page of the same code starts over as
+    before."""
+    text = _get(page, '/')[2].decode('utf-8')
+    run = json.loads(_get(page, '/state')[2])['run']
+    assert set(run) == {'token', 'pid', 'started', 'now', 'port', 'page'}
+    word = run['page']
+    assert re.fullmatch('[0-9a-f]{64}', word) and word == page.page_word
+    assert "const PAGE = '%s';" % word in text and '__PAGE_WORD__' not in text
+    # made from all of what / serves but the word's own place
+    assert hashlib.sha256(text.replace(word, '__PAGE_WORD__').encode('utf-8')).hexdigest() == word
+
+    def word_of(**changed):
+        with monkeypatch.context() as m:
+            for name, value in changed.items():
+                m.setattr(gui_page, name, value)
+            return hashlib.sha256(gui_page._page_text(page.title).encode('utf-8')).hexdigest()
+
+    # the same text, the same word; another script or another constant written in, another word
+    assert word_of() == word
+    assert word_of(_HTML=gui_page._HTML.replace("'our segmentation, last picture taken'",
+                                                "'our segmentation'")) != word
+    assert word_of(POLL_MS=gui_page.POLL_MS + 1) != word
+    assert word_of(FREE_OPACITY=gui_page.FREE_OPACITY / 2) != word
+    # the script compares the words when another run answers, before it starts over, and
+    # loads the run's page at most once for that run
+    poll = text[text.index('async function poll()'):text.index('function setEnded(')]
+    assert 'if (key !== runKey && s.run.page !== PAGE && loadOnce(key)) return;' in poll
+    assert poll.index('loadOnce(key)') < poll.index('startOver();')
+    once = text[text.index('function loadOnce(key)'):text.index('async function poll()')]
+    assert "if (sessionStorage.getItem('loaded for run') === key) return false;" in once
+    assert once.index("sessionStorage.setItem('loaded for run', key);") < once.index('location.reload();')
+    assert text.count('location.reload()') == 1 and text.count('loadOnce(') == 2
 
 
 def test_the_consoles_colours_become_css():

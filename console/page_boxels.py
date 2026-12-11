@@ -43,11 +43,26 @@ def ground_for_page(env) -> Optional[dict]:
     """The table's top as the ground of the page's view and the robot's base
     on the floor: what the scene's furniture is, no object's pose.  None for
     an env that does not say.  An env over another world than our own scene
-    says where its robot stands in PAGE_ROBOT_BASE_XY (the bridge's env)."""
+    says where its robot stands in PAGE_ROBOT_BASE_XY (the bridge's env).
+
+    The ground is the rectangle around the windows the env makes its boxels
+    in, so that what is made in them stands on it: the shadow caster's
+    (table_x_range, table_y_range) and, where the env names one, the window
+    of the free space, the uniform grid and the unseen pieces
+    (_SAFE_TABLE_X_RANGE, _SAFE_TABLE_Y_RANGE).  On our table each window
+    reaches past the other, the shadow caster's on the robot's side and the
+    free space's on the far side.  An env that names the table's ranges only
+    gets those."""
     try:
         base = getattr(env, 'PAGE_ROBOT_BASE_XY', None) or getattr(env, '_ROBOT_BASE_XY', None)
-        return {'x': [float(v) for v in env.table_x_range],
-                'y': [float(v) for v in env.table_y_range],
+        x = [float(v) for v in env.table_x_range]
+        y = [float(v) for v in env.table_y_range]
+        free_x = getattr(env, '_SAFE_TABLE_X_RANGE', None)
+        free_y = getattr(env, '_SAFE_TABLE_Y_RANGE', None)
+        if free_x is not None and free_y is not None:
+            x = [min(x[0], float(free_x[0])), max(x[1], float(free_x[1]))]
+            y = [min(y[0], float(free_y[0])), max(y[1], float(free_y[1]))]
+        return {'x': x, 'y': y,
                 'z': float(env.table_surface_height),
                 'robot': None if base is None else [float(base[0]), float(base[1]), 0.0]}
     except Exception:

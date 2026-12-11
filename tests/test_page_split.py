@@ -565,8 +565,9 @@ def test_our_own_window_opens_with_the_size_and_nothing_else_differs():
     plain, split = _opening(None), _opening('1268x975')
     assert plain['connections'][0] == ['window', '--width=1280 --height=720']
     assert split['connections'][0] == ['window', '--width=1268 --height=975']
-    # the plan twin, the headless env and its plan twin, the adopted world's plan twin
-    assert plain['connections'][1:] == split['connections'][1:] == [['no window', '']] * 4
+    # the plan twin, the eye's own client with the robot's model (own_eye.SelfFilterModel, opened
+    # at the first picture), the headless env and its plan twin, the adopted world's plan twin
+    assert plain['connections'][1:] == split['connections'][1:] == [['no window', '']] * 5
     assert plain['image'] == split['image'] == [480, 640, 3]
     assert plain['camera'] == split['camera'] == [640, 480]
 
