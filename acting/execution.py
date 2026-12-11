@@ -856,6 +856,26 @@ def _aim_fitted_xy(env, pose, obj_name, obj_aabb, fresh, why, est_centre,
     return aim
 
 
+# The pick's arrival check: after the descent, before the fingers close, the
+# hand's own position (panda_grasptarget by forward kinematics of the arm's
+# joints, as the [#P1-diag] pick arrival line reads it) farther from the
+# grip pose it was sent to (contact_ee), side and height together, than half
+# the object's width plus PICK_ARRIVAL_MARGIN_M fails the pick the way a
+# failed grip check does.  The width is the larger horizontal side of the
+# estimated box the pick aims at.  main() sets it every run from
+# --pick-arrival-check (default on; the find_dice driver passes no such
+# flag); off is the pick without the check, line for line.
+PICK_ARRIVAL_CHECK = True
+# The arrival limit beyond half the object's width, about half a finger pad:
+# in the scene of tests/test_pick_arrival_check.py with the check off, a
+# 40 mm block was held with the hand up to 29 mm off its grip pose along the
+# pads' faces and lost at the lift 30 mm off.  No grip that held in the
+# [#P1-diag] pick arrival lines of every arm on record (1 589 picks to
+# 11 Dec 2026) ended farther than 16.9 mm from its grip pose; a 17.6 mm
+# die's limit is 18.8 mm.
+PICK_ARRIVAL_MARGIN_M = 0.010
+
+
 def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
                  obj_aabb=None, _retry: bool = False, pose=None
                  ) -> Tuple[Optional[int], Optional[RobotConfig]]:
@@ -1166,7 +1186,8 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     # reports a miss — log EE-vs-target and EE-vs-object XY offsets so
     # failed grips are attributable from headless logs.  Print-only
     # GROUND-TRUTH diagnostic (p.getBasePositionAndOrientation):
-    # nothing here feeds control.
+    # the object's pose feeds nothing; the arrival check below reads the
+    # hand's own position (live_ee_pos) alone.
     live_ee_pos = p.getLinkState(robot_id, robot_model().ee_link)[0]
     ee_xy_err = float(np.hypot(live_ee_pos[0] - contact_ee[0],
                                 live_ee_pos[1] - contact_ee[1]))
@@ -1177,6 +1198,42 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
           f"ee_xy_err={ee_xy_err * 1000:.2f}mm "
           f"ee_vs_obj_xy={ee_vs_obj_xy * 1000:.2f}mm "
           f"ee_z={live_ee_pos[2]:.4f} contact_z={contact_z:.4f}")
+
+    # The arrival check (PICK_ARRIVAL_CHECK): the hand's own position read
+    # above against the grip pose, side and height together; no object is
+    # read.  The limit is half the estimated box's larger horizontal side
+    # (rigid_ext, the estimate's size) plus PICK_ARRIVAL_MARGIN_M.  Farther
+    # than that the fingers do not close, and the pick takes the failure
+    # path of the two grip checks below.
+    if PICK_ARRIVAL_CHECK:
+        arrival_err = float(np.linalg.norm(np.asarray(live_ee_pos, dtype=float)
+                                           - contact_ee))
+        arrival_width = float(max(rigid_ext[0], rigid_ext[1]))
+        arrival_limit = arrival_width / 2.0 + PICK_ARRIVAL_MARGIN_M
+        if arrival_err > arrival_limit:
+            rise = float(live_ee_pos[2]) - contact_z
+            print(f"    ERROR: the hand ended {arrival_err * 1000:.1f} mm from "
+                  f"its grip pose for {obj_name} ({ee_xy_err * 1000:.1f} mm to "
+                  f"the side, {abs(rise) * 1000:.1f} mm "
+                  f"{'above' if rise > 0 else 'below'} it), farther than the "
+                  f"{arrival_limit * 1000:.1f} mm limit (half the estimated "
+                  f"box's {arrival_width * 1000:.1f} mm width plus "
+                  f"{PICK_ARRIVAL_MARGIN_M * 1000:.0f} mm). Opening gripper.")
+            open_gripper(robot_id, gui)
+            if _retry_allowed():
+                # #P1 grasp resample, as after the two grip checks below.
+                print(f"    -> resampling the grasp against the live pose "
+                      f"(one retry, #P1 step 2)")
+                retreat = (above_joints if above_joints is not None
+                           else config.joint_positions)
+                move_robot_smooth(robot_id, retreat, gui, settle=True)
+                again = execute_pick(robot_id, env, obj_name, obj_pos, grasp,
+                                     config, gui, obj_aabb=obj_aabb, _retry=True,
+                                     pose=pose)
+                if again.held_body_id is None:
+                    again = again._replace(touched=again.touched | _failed().touched)
+                return again
+            return _failed()
 
     # Tactile close (#P1 step (4), 2026-09-18): the fingers advance until
     # both pads touch, the finger position at contact is the object's

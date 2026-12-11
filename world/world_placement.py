@@ -24,6 +24,18 @@ OBJECT_SPACING_M = float(os.environ.get('SB_OBJECT_SPACING') or 0.15) * SCENE_SC
 # The least distance between two hidden targets (0.10 m), times the same
 # factor (world_scenes.SCENE_SCALE, Hani 8 Dec: everything scales).
 HIDDEN_SPACING_M = 0.10 * SCENE_SCALE
+# Hani 11 Dec 2026, crowded scenes spread over the whole reachable table ("all
+# objects were crowded in the middle so the grid planner still found free
+# space"): the edge margin of the window spawned objects are drawn in
+# (_random_xy_positions' edge_margin).  At 0.10 the blocks stand in x 0.0 to
+# 0.6 m, y -0.3 to 0.3 m of the workspace (BoxelTestEnv._SAFE_TABLE_*: x -0.1
+# to 0.7, y -0.4 to 0.4), which within the arm's reach is about 55 % of the
+# table where a block can be set down; 0.03, half the widest block, lets a
+# block stand anywhere inside the workspace.  The environment variable
+# SB_EDGE_MARGIN (metres) sets it for every arm, TAMPURA's too (its scene is
+# built by this code); unset, it is 0.10.  Hidden targets keep their own
+# window (_hidden_xy_positions' hidden_margin).
+EDGE_MARGIN_M = float(os.environ.get('SB_EDGE_MARGIN') or 0.10)
 
 # A body's distance from the tray's footprint, beyond the tray's half side:
 # the largest half width of a scene's cubes and blocks (about 0.035 m) and
@@ -59,7 +71,7 @@ class WorldPlacement:
 
     def _random_xy_positions(self, n: int, rng: np.random.RandomState,
                              margin: float = OBJECT_SPACING_M,
-                             edge_margin: float = 0.10,
+                             edge_margin: float = EDGE_MARGIN_M,
                              constrain_to_reach: bool = False,
                              reach_radius: Optional[float] = None,
                              reserved_xys: Optional[List[List[float]]] = None,
@@ -79,7 +91,7 @@ class WorldPlacement:
         seed 0) and blockers standing in front of half the fragments;
         0.15 leaves >= 9 cm clear gap and makes scenes noticeably more
         spacious without exhausting the placement window.
-        ``edge_margin`` (unchanged at 0.10) insets the window bounds so
+        ``edge_margin`` (0.10 unless SB_EDGE_MARGIN sets it, EDGE_MARGIN_M) insets the window bounds so
         objects keep clear of the table edge — kept separate so the
         wider object spacing does not also shrink the usable window.
 

@@ -147,6 +147,17 @@ class SceneConfig:
     # auto_cell.  None: not declared, each target counts its own size
     # (stack and other scenes without occluders: every target in view).
     target_extent: Optional[float] = None
+    # The seen rule (sensing/arm_eye.py SEEN_WHEN_NO_ROOM; Hani, 10 Dec 2026):
+    # the declared lower bound (m) on the least full side of any object the
+    # scene can draw, a prior from the task like target_extent, never a drawn
+    # body's size.  At the first picture a voxel the image shows but for a
+    # part too small to hide a cube of this side counts as seen.  Only a
+    # scene of boxes declares it: a box standing on the table holds such a
+    # cube standing on the table, a sphere or a cylinder does not.  And only
+    # a scene that stands every object wholly inside the safe placement
+    # window (constrain_to_reach) declares it: the rule's cube stays in that
+    # window.  None: not declared, and the rule keeps every such voxel whole.
+    least_extent: Optional[float] = None
     # The eye point the hidden targets are hidden from (world/hide_from.py):
     # "fixed", the world's own camera, every scene as it was; "arm", the arm
     # camera at the arm's start configuration (hide_from_joints, None: the
@@ -194,6 +205,9 @@ def default_scene() -> SceneConfig:
         occluder_positions=[[0.1, 0.2], [0.2, -0.1], [0.0, -0.2]],
         target_positions=[[0.1, 0.4], [0.2, 0.1], [0.0, -0.1], [0.3, -0.2]],
         target_extent=0.04,  # C-09: the 0.04 m target cubes above
+        # No least_extent: the seen rule keeps every voxel whole here.  Its
+        # cube stays in the safe placement window (y -0.40 to 0.40), and
+        # blue_object above stands across that window's edge (y 0.38 to 0.42).
     )
 
 
@@ -228,6 +242,9 @@ def mixed_shapes_scene(seed: int = 42) -> SceneConfig:
         target_positions=[[0.5, 0.4], [0.6, 0.1], [0.4, -0.1], [0.7, -0.2]],
         seed=seed,
         target_extent=0.06,  # C-09: the tallest target specs above (0.06 m)
+        # No least_extent: the seen rule keeps every voxel whole here.  A
+        # sphere touches the table at one point and a cylinder holds no square
+        # as wide as itself, so no cube standing on the table stands in for them.
     )
 
 
@@ -272,6 +289,7 @@ def stack_scene(n_objects: int = 3, seed: int = 0,
         targets=targets,
         seed=seed,
         constrain_to_reach=True,
+        least_extent=2 * cube_half_extent,  # the seen rule: every cube is this size
     )
 
 
@@ -324,9 +342,10 @@ def scalability_scene(n_occluders: int = 3, n_targets: int = 4,
                        mass=0.5)
         )
     target_half_max = 0.020 * s  # C-09: target_extent declares twice this
+    target_half_min = 0.015 * s  # the seen rule: least_extent declares twice this
     targets = [
         ObjectSpec(ObjectShape.BOX,
-                   [rng.uniform(0.015 * s, target_half_max)] * 3,
+                   [rng.uniform(target_half_min, target_half_max)] * 3,
                    mass=0.1)
         for _ in range(n_targets)
     ]
@@ -366,6 +385,10 @@ def scalability_scene(n_occluders: int = 3, n_targets: int = 4,
         constrain_to_reach=True,
         # C-09: without occluders every target is in view, none declared.
         target_extent=2 * target_half_max if n_occluders else None,
+        # The seen rule: the least side any object here can be drawn with, the
+        # targets' (the blocks are at least 2 x 0.025 x s wide), declared with
+        # or without blocks: the first image can miss a target either way.
+        least_extent=2 * target_half_min,
     )
 
 

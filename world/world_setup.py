@@ -14,7 +14,7 @@ from sensing import arm_eye
 from console import gui_page
 from world import interior_regions
 from world import uniform_grid
-from world.boxel_data import BoxelRegistry, BoxelType
+from world.boxel_data import BoxelData, BoxelRegistry, BoxelType
 from world.cell_merger import merge_free_space_cells
 from acting.execution import record_initial_detections
 from console.page_boxels import show_on_page
@@ -206,7 +206,22 @@ def first_observation(st, env):
     # table surface: where objects are, where shadows are, and where
     # the robot can safely place things.
     print("\n--- Phase 2: Calculating Boxels ---")
-    obs = env.get_camera_observation()
+    _rule = None
+    if st.setup.eye == 'arm':
+        # The seen rule (arm_eye.SEEN_WHEN_NO_ROOM) acts on this first picture
+        # only: on its shadows, cast in the scan below, and on its unseen
+        # space, in the unseen space's window.  None when it is off or the
+        # scene declares no object size.
+        _rule = arm_eye.seen_rule(st.setup.eye_camera_pose, st.opts.scene_config,
+                                  env.table_surface_height, env._SAFE_TABLE_X_RANGE,
+                                  env._SAFE_TABLE_Y_RANGE)
+        if _rule is not None:
+            env.shadow_calculator.seen_rule = _rule
+    try:
+        obs = env.get_camera_observation()
+    finally:
+        if _rule is not None:
+            env.shadow_calculator.seen_rule = None
     all_known = obs.boxels
     if st.setup.eye == 'arm':
         # Path 9, --eye arm (PLAN 11.16): the part of the safe window the
@@ -217,10 +232,20 @@ def first_observation(st, env):
         _unseen = arm_eye.unseen_boxels(
             st.setup.eye_camera_pose, env._SAFE_TABLE_X_RANGE, env._SAFE_TABLE_Y_RANGE,
             env.table_surface_height, arm_eye.unseen_height(env),
-            floor=arm_eye.min_boxel_side(env), known=all_known)
+            floor=arm_eye.min_boxel_side(env), known=all_known, rule=_rule)
         all_known = all_known + _unseen
         print(f"  [eye] {len(_unseen)} unseen regions: the part of the table "
               f"the first image does not show")
+        if _rule is not None:
+            print(f"  [eye] seen rule: "
+                  f"{_rule.dropped['unseen']} unseen and {_rule.dropped['shadow']} shadow "
+                  f"voxel(s) the first image shows but for a part that cannot hold a whole "
+                  f"{_rule.side * 100:.1f} cm cube are taken out whole, from the hidden regions "
+                  f"and from the free space")
+            for _lo, _hi, _kind in _rule.excluded:
+                print(f"  [eye]   taken out ({_kind}): x {_lo[0]:+.3f}..{_hi[0]:+.3f} "
+                      f"y {_lo[1]:+.3f}..{_hi[1]:+.3f} z +{(_lo[2] - env.table_surface_height) * 100:.1f}"
+                      f"..+{(_hi[2] - env.table_surface_height) * 100:.1f} cm")
         _long = [b.id for b in all_known if b.boxel_type == BoxelType.SHADOW
                  and np.any((np.asarray(b.max_corner) - np.asarray(b.min_corner))[:2]
                             > arm_eye.HIDDEN_MAX_SIDE_M + 1e-9)]
@@ -236,8 +261,18 @@ def first_observation(st, env):
         all_known = uniform_grid.to_unknown_cells(env, all_known)
         _n_cells = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
         print(f"  [grid {uniform_grid.SCOPE}] {_n_hidden} hidden regions -> {_n_cells} unknown "
-              f"cells of {env.uniform_grid_generator.cell_size:.3f} m")
-    free_boxels = env.generate_free_space(all_known, visualize=False)
+              f"cells of {env.uniform_grid_generator.cell_size:.3f} m"
+              + ("" if uniform_grid.HIDDEN_SHARE is None else
+                 f", each more than {uniform_grid.HIDDEN_SHARE:.0%} hidden (--grid-hidden-rule 5pct)"))
+    # The seen rule (Hani, 11 Dec 2026, "just exclcude the entire bb from
+    # shaodw and free before the first reboxelize"): the boxes it dropped are
+    # obstacles of this first free space only, never boxels of the planner
+    # (not in all_known).
+    _excluded = []
+    if _rule is not None:
+        _excluded = [BoxelData(boxel_type=BoxelType.SHADOW, min_corner=lo, max_corner=hi)
+                     for lo, hi, _ in _rule.excluded]
+    free_boxels = env.generate_free_space(all_known + _excluded, visualize=False)
     # audit #10 — uniform baseline produces a strict static lattice;
     # CellMerger would collapse adjacent uniform cubes back into
     # variable-sized rectangles, defeating the uniform property.  Skip

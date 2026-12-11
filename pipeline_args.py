@@ -19,19 +19,21 @@ meanings are in the help text):
                             --grasp-width-outline  --grasp-fit-first
                             --grasp-aim-fitted  --fitted-size-uncapped
                             --sense-over-region
+                            --pick-arrival-check
     look, LW1's model, eye, --look  --lw1  --eye  --eye-start-joints
       interior regions, M7  --pick-blockers  --interior-regions  --m7
     optimistic search       --search-effort-weight  --search-initial-complexity
     die-slip fixes,         --slip-fixes  --grip-squeeze-mm  --save-screenshots
       squeeze, screenshots
     pick floor              --pick-floor-mm
+    seen rule               --seen-rule
     the page beside our     --gui-page
       own window
     FastDownward's search   --planner
     Plan B's search         --task-search
-    free space and the      --baseline  --grid-scope  --grid-cell-cm  --depth-noise
-      camera's segmentation --truth-tripwire  --uniform-cell-size
-                            --min-boxel-size
+    free space and the      --baseline  --grid-scope  --grid-cell-cm
+      camera's segmentation --grid-hidden-rule  --depth-noise  --truth-tripwire
+                            --uniform-cell-size  --min-boxel-size
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
                             --telemetry-period  --telemetry-heartbeat
     time limit              --max-plan-time
@@ -297,6 +299,17 @@ def parse_pipeline_args(argv=None):
              "region when the arm there does not block the eye's view, then "
              'pick from there (on), or return to a static view spot before '
              'every sense as before (off).')
+    # The pick's arrival check (acting/execution.py, PICK_ARRIVAL_CHECK);
+    # main() sets the module value from it every run.
+    parser.add_argument(
+        '--pick-arrival-check', choices=['off', 'on'], default='on',
+        help="on (the default): a pick whose hand, by the arm's own joint "
+             "readings, ends farther from its grip pose after the descent "
+             "than half the object's estimated width plus "
+             "execution.PICK_ARRIVAL_MARGIN_M fails before the fingers close, "
+             "as a failed grip check fails it (the hand opens; a second try "
+             "where one is allowed, else the replan of a failed pick).  off: "
+             "the pick without the check.")
     # Flags of the look, the eye, interior regions and M7.
     # Path 9 (BF#68, tracks/look): the robot searches with one look action
     # (look_domain.py, look_action.py).  boxel: the look from a free-space
@@ -452,6 +465,22 @@ def parse_pipeline_args(argv=None):
              "before BF#78.  A scene that declares its own floor keeps it "
              "(find_dice: 13.2).  Other values are for watching only, not "
              "measured.")
+    # Flag of the seen rule (Hani, 11 Dec 2026: "my seen rule for boels"):
+    # sensing/arm_eye.py SEEN_WHEN_NO_ROOM, set every run by main().  on: at
+    # the first picture a partly seen voxel the minimum keeps whole counts as
+    # seen, and is taken out whole, when its part out of sight cannot hold a
+    # whole cube of the scene's smallest object; off (the default): every
+    # such voxel is kept whole, as before.  Ours only: main() refuses it
+    # with --baseline uniform.  The run record names it.
+    parser.add_argument(
+        '--seen-rule', choices=['off', 'on'], default='off',
+        help="The seen rule at the first picture (--eye arm, scenes that "
+             "declare their smallest object): on, a partly seen voxel the "
+             "minimum boxel size keeps whole counts as seen, and is taken "
+             "out of the hidden regions and the first free space, when no "
+             "whole cube of the scene's smallest object fits in its part "
+             "out of sight; off (the default), it stays hidden whole.  "
+             "Ours only: refused with --baseline uniform.")
     # The page beside our own window (gui_page.py; Hani, 2026-11-22).
     # Display only and off unless a run asks: the launcher (run boxels)
     # asks for it in a window run.
@@ -530,6 +559,16 @@ def parse_pipeline_args(argv=None):
              "at CELL_M, planning/cells_domain.py).  Unset (the default): the "
              "automatic size, the biggest object plus 1 cm.  Refused without "
              "--grid-scope cells.")
+    # Hani 11 Dec 2026: when a cell of the grid of cells only is unknown.
+    parser.add_argument(
+        '--grid-hidden-rule', choices=['any', '5pct'], default='any',
+        help="With --grid-scope cells: when a cell is unknown.  any (the "
+             "default): when it shares volume with a hidden region.  5pct: "
+             "only when more than 5 %% of its volume is hidden (the look's "
+             "own share, sensing/perception.py); a cell hidden by no "
+             "more counts as seen, so a target standing wholly in its hidden "
+             "part is not searched (world/uniform_grid.py at HIDDEN_SHARE).  "
+             "Refused without --grid-scope cells.")
     # cc_segfix (Hani 10 Dec 2026): the method segments its own images.
     parser.add_argument(
         '--depth-noise', choices=['off', 'kinect'], default='off',

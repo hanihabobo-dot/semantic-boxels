@@ -76,14 +76,15 @@ def behind_planes(camera, lo, hi):
     return np.array(rows), np.array(offs)
 
 
-def behind_pieces(planes, lo, hi, min_side, max_side):
+def behind_pieces(planes, lo, hi, min_side, max_side, seen_whole=None):
     """The shadow rule: the part of the box [lo, hi] behind the caster (planes:
     behind_planes) in octree pieces (world/free_space.split_mixed, as the
     unseen space): a node with no volume behind the caster is dropped, a node
     wholly behind it is kept (an x or y side over max_side halved where the
     minimum allows), any other node is halved on every side whose halves
     stay at least min_side long, and one that cannot be halved is kept whole,
-    though the camera sees part of it."""
+    though the camera sees part of it, unless seen_whole (the seen rule,
+    sensing/arm_eye.SeenRule.test; None: never) counts it as seen."""
     a, b = planes
     inner = (a, b - 1e-6)
 
@@ -95,7 +96,7 @@ def behind_pieces(planes, lo, hi, min_side, max_side):
                             for y in (n_lo[1], n_hi[1]) for z in (n_lo[2], n_hi[2])])
         return bool(np.all(corners @ a.T + b >= -1e-9))
 
-    return split_mixed(lo, hi, nothing_behind, all_behind, min_side, max_side)
+    return split_mixed(lo, hi, nothing_behind, all_behind, min_side, max_side, seen_whole)
 
 
 class ShadowCalculator:
@@ -138,6 +139,13 @@ class ShadowCalculator:
         # merge with no x or y side over max_fragment_side (_merged), before
         # the obstacles are taken out and again after.
         self.split_min_side: Optional[float] = None
+        # The seen rule (sensing/arm_eye.py SEEN_WHEN_NO_ROOM).  None (the
+        # default), or the first picture's arm_eye.SeenRule while that
+        # picture's shadows are cast (world_setup.first_observation sets it
+        # for its scan and clears it after): a voxel the minimum keeps whole
+        # while its caster hides only part of it is dropped as seen when the
+        # part out of sight is too small to hide the rule's cube (_behind_only).
+        self.seen_rule = None
 
     def _cap_fragments(self, fragments: List[BoxelData]) -> List[BoxelData]:
         """Cut every fragment longer than max_fragment_side in x or y into
@@ -171,16 +179,23 @@ class ShadowCalculator:
                     ))
         return out
 
-    def _behind_only(self, shadows: List[BoxelData], obj_boxel: BoxelData) -> List[BoxelData]:
+    def _behind_only(self, shadows: List[BoxelData], obj_boxel: BoxelData,
+                     obstacles: List[BoxelData] = ()) -> List[BoxelData]:
         """The shadow rule: each box as the octree pieces that hold a part of
-        it behind the caster (behind_pieces), merged under the cap (_merged)."""
+        it behind the caster (behind_pieces), merged under the cap (_merged).
+        With the seen rule set (seen_rule) a voxel is judged among the blocks
+        the picture shows: the caster and every object among the obstacles."""
         planes = behind_planes(self.camera_position, obj_boxel.min_corner,
                                obj_boxel.max_corner)
         if planes is None:
             return shadows
+        seen = None
+        if self.seen_rule is not None:
+            blocks = [obj_boxel] + [o for o in obstacles if o.boxel_type == BoxelType.OBJECT]
+            seen = self.seen_rule.test([(b.min_corner, b.max_corner) for b in blocks], 'shadow')
         pieces = [pc for s in shadows
                   for pc in behind_pieces(planes, s.min_corner, s.max_corner,
-                                          self.split_min_side, self.max_fragment_side)]
+                                          self.split_min_side, self.max_fragment_side, seen)]
         return self._merged(pieces, obj_boxel.object_name)
 
     def _merged(self, boxes, caster) -> List[BoxelData]:
@@ -455,7 +470,7 @@ class ShadowCalculator:
         # The shadow rule: only the octree pieces that hold a part the caster
         # hides from the camera, merged under the cap (_behind_only).
         if self.split_min_side is not None:
-            initial_shadows = self._behind_only(initial_shadows, obj_boxel)
+            initial_shadows = self._behind_only(initial_shadows, obj_boxel, obstacles)
 
         # --- Step 3: Handle Obstacles (Splitting) ---
         active_shadows = initial_shadows

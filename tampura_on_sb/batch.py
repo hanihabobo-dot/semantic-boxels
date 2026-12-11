@@ -495,6 +495,8 @@ def sb_command(a, seed, arm='S'):
         env['SB_OBJECT_SPACING'] = str(object_spacing(a, seed))
     if getattr(a, 'scene_scale', None):                # Hani 8 Dec: smaller blocks, every arm the same factor
         env['SB_SCENE_SCALE'] = str(getattr(a, 'scene_scale', None))
+    if getattr(a, 'edge_margin', None) is not None:    # Hani 11 Dec: blocks spread over the whole table, every arm the same
+        env['SB_EDGE_MARGIN'] = str(getattr(a, 'edge_margin', None))
     lib = pddlstream_lib(a)
     if lib:
         env['PDDLSTREAM_PATH'] = lib    # a snapshot has no ../pddlstream_lib of its own
@@ -721,7 +723,8 @@ def episode_s(a, seed, stamp, arm='S', s_target=None):
            'wall_s': round(wall, 3), 'lock_wait_s': round(waited, 1), 'timed_out': timed_out,
            'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders, 'occluders_drawn': occluders_drawn(a, seed),
                      'object_spacing_m': round((object_spacing(a, seed) or 0.15) * (getattr(a, 'scene_scale', None) or 1.0), 4),
-                     'scene_scale': getattr(a, 'scene_scale', None) or 1.0},
+                     'scene_scale': getattr(a, 'scene_scale', None) or 1.0,
+                     'edge_margin_m': 0.10 if getattr(a, 'edge_margin', None) is None else float(a.edge_margin)},
            'harvest': harvest}
     text = ''
     runs = sorted(glob.glob(os.path.join(d, 'logs', 'run_*')))
@@ -810,6 +813,8 @@ def t_command(a, d, seed, target):
         env['SB_OBJECT_SPACING'] = str(object_spacing(a, seed))
     if getattr(a, 'scene_scale', None):                # Hani 8 Dec: the same factor as our arms
         env['SB_SCENE_SCALE'] = str(getattr(a, 'scene_scale', None))
+    if getattr(a, 'edge_margin', None) is not None:    # Hani 11 Dec: the same window as our arms
+        env['SB_EDGE_MARGIN'] = str(getattr(a, 'edge_margin', None))
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     env.pop('PYTHONHOME', None)
     cmd = NICE + [PY_T, '-u', os.path.join(a.glue, 'tampura_on_sb', 'run_planner.py'),
@@ -1011,6 +1016,11 @@ def main():
                     help='factor on the size of every block and target and on the spacing '
                          'between objects (default 1); every arm gets the same (Hani 8 Dec '
                          '2026: past the block count that places, keep it, make all smaller)')
+    ap.add_argument('--edge-margin', type=float, default=None,
+                    help='how far spawned objects stay from the workspace edge, in m (default: '
+                         'the scene\'s 0.10; 0.03 = half the widest block, so the blocks spread '
+                         'over the whole reachable table); every arm gets the same (Hani 11 Dec '
+                         '2026: crowded scenes spread, not crowded in the middle)')
     ap.add_argument('--cap', type=int, default=1800,
                     help='wall cap per episode, s (C2: 1800 on the laptop, Hani\'s pick D11 a); an '
                          'episode over it is ended and is a failure of its arm')

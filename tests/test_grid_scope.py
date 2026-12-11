@@ -1,13 +1,16 @@
 """--grid-scope all (Hani 8 Dec 2026): the uniform grid over the whole
 workspace.  Hidden regions become whole lattice cells (one per cell, fixed
 names), free cells are the rest, objects' cells are occupied, and the old
-free-only grid is the default."""
+free-only grid is the default.  --grid-hidden-rule 5pct (Hani 11 Dec 2026):
+a cell is unknown only when more than 5 % of its volume is hidden."""
 import itertools
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+import pipeline_args
+from sensing.perception import SENSE_MARGINAL_BLOCKED_FRACTION
 from world import uniform_grid as ug
 from world.boxel_data import BoxelData, BoxelRegistry, BoxelType
 
@@ -46,6 +49,7 @@ def _scene():
 def _reset():
     yield
     ug.configure('free')
+    ug.configure_hidden_rule('any')
 
 
 def _vol_in(lo, hi, cells):
@@ -160,3 +164,101 @@ def test_new_fragments_skip_cells_already_unknown():
     assert len(new) == 1 and new[0].id.startswith('cell_')
     ug.configure('free')
     assert ug.new_unknown_cells(env, reg, [far]) == [far]
+
+
+def _layer(g, idx, low, high, **kw):
+    """A hidden region over the whole floor of cell ``idx``, from ``low`` to
+    ``high`` of its height, so it holds ``high - low`` of the cell's volume."""
+    lo, hi = g.cell_box(idx)
+    return _box(BoxelType.SHADOW, (lo[0], lo[1], lo[2] + low * SIDE),
+                (hi[0], hi[1], lo[2] + high * SIDE), **kw)
+
+
+def test_any_is_the_default_hidden_rule_and_5pct_is_the_looks_share():
+    ug.configure_hidden_rule(None)
+    assert ug.HIDDEN_SHARE is None
+    ug.configure_hidden_rule('5pct')
+    assert ug.HIDDEN_SHARE == SENSE_MARGINAL_BLOCKED_FRACTION == 0.05
+    ug.configure_hidden_rule('any')
+    assert ug.HIDDEN_SHARE is None
+    with pytest.raises(ValueError):
+        ug.configure_hidden_rule('10pct')
+    assert pipeline_args.parse_pipeline_args(['--no-gui']).grid_hidden_rule == 'any'
+    assert pipeline_args.parse_pipeline_args(
+        ['--no-gui', '--grid-hidden-rule', '5pct']).grid_hidden_rule == '5pct'
+    with pytest.raises(SystemExit):
+        pipeline_args.parse_pipeline_args(['--no-gui', '--grid-hidden-rule', '10pct'])
+
+
+def test_5pct_a_cell_hidden_by_at_most_5_percent_counts_as_seen():
+    g = _env('cells').uniform_grid_generator
+    idx = (2, 3, 0)
+    thin = _layer(g, idx, 0.0, 0.049, created_by_boxel_id='red_object')
+    thick = _layer(g, idx, 0.0, 0.051, created_by_boxel_id='red_object')
+    assert [c.id for c in g.unknown_cells([thin])] == [g.cell_name(idx)]    # any: unknown
+    ug.configure_hidden_rule('5pct')
+    assert g.unknown_cells([thin]) == []
+    assert [c.id for c in g.unknown_cells([thick])] == [g.cell_name(idx)]
+
+
+def test_5pct_adds_up_the_regions_in_a_cell():
+    g = _env('cells').uniform_grid_generator
+    idx = (2, 3, 0)
+    a = _layer(g, idx, 0.00, 0.03, id='shadow_of_red_object', created_by_boxel_id='red_object')
+    b = _layer(g, idx, 0.03, 0.06, id='unseen_000')
+    ug.configure_hidden_rule('5pct')
+    assert g.unknown_cells([a]) == [] and g.unknown_cells([b]) == []
+    assert [c.id for c in g.unknown_cells([a, b])] == [g.cell_name(idx)]  # 3 % and 3 %
+
+
+def test_5pct_judges_each_cell_of_a_region_on_its_own():
+    g = _env('cells').uniform_grid_generator
+    idx, nxt = (2, 3, 0), (3, 3, 0)
+    lo, hi = g.cell_box(idx)
+    # 10 % of cell idx (its whole floor, a tenth of its height) and 2 % of the
+    # next cell in x (a fifth of its length at the same height)
+    r = _box(BoxelType.SHADOW, lo, (hi[0] + 0.2 * SIDE, hi[1], lo[2] + 0.1 * SIDE),
+             created_by_boxel_id='red_object')
+    assert sorted(c.id for c in g.unknown_cells([r])) == sorted([g.cell_name(idx),
+                                                                g.cell_name(nxt)])
+    ug.configure_hidden_rule('5pct')
+    assert [c.id for c in g.unknown_cells([r])] == [g.cell_name(idx)]
+
+
+def test_5pct_holds_for_the_hidden_parts_of_a_later_block():
+    env = _env('cells')
+    g = env.uniform_grid_generator
+    reg = BoxelRegistry()
+    idx = (2, 3, 0)
+    ug.configure_hidden_rule('5pct')
+    small = _layer(g, idx, 0.0, 0.04, created_by_boxel_id='blue_object')
+    assert ug.new_unknown_cells(env, reg, [small]) == []
+    big = _layer(g, idx, 0.0, 0.10, created_by_boxel_id='blue_object')
+    assert [c.id for c in ug.new_unknown_cells(env, reg, [big])] == [g.cell_name(idx)]
+
+
+def test_5pct_a_cell_counted_as_seen_is_free_or_occupied():
+    env = _env('cells')
+    g = env.uniform_grid_generator
+    block = _box(BoxelType.OBJECT, (0.30, -0.03, TABLE_Z), (0.36, 0.03, TABLE_Z + 0.14),
+                 id='red_object', object_name='red_object')
+    # 4 % of a cell no block stands in, 3.9 % of a cell the block stands in, 10 % of a third
+    thin = _layer(g, (2, 3, 0), 0.0, 0.04, id='shadow_of_red_object__00',
+                  created_by_boxel_id='red_object')
+    beside = _box(BoxelType.SHADOW, (0.36, 0.03, TABLE_Z), (0.42, 0.12, TABLE_Z + 0.016),
+                  id='shadow_of_red_object__01', created_by_boxel_id='red_object')
+    thick = _layer(g, (4, 3, 0), 0.0, 0.10, id='shadow_of_red_object__02',
+                   created_by_boxel_id='red_object')
+    ug.configure_hidden_rule('5pct')
+    known = ug.to_unknown_cells(env, [block, thin, beside, thick])
+    unknown = [b.id for b in known if b.boxel_type == BoxelType.SHADOW]
+    assert unknown == [g.cell_name((4, 3, 0))] == block.shadow_boxel_ids
+    reg = BoxelRegistry()
+    for b in known + g.generate(known):
+        reg.add_boxel(b)
+    ug.label_cells(env, reg)
+    free = {g.index_at(b.center) for b in reg.get_free_space_boxels()}
+    occupied = {b.id: b.occupied_by for b in reg.get_boxels_by_type(BoxelType.OCCUPIED)}
+    assert (2, 3, 0) in free                                    # seen and free
+    assert occupied[g.cell_name((3, 3, 0))] == ['red_object']   # seen, the block's cell
+    assert (4, 3, 0) not in free and g.cell_name((4, 3, 0)) not in occupied

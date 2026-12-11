@@ -43,13 +43,22 @@ image taken where the arm stands and judged only on what it holds wholly.
   unseen_height      how high the unseen regions reach over the table top;
   frame_planes       the image's frame with the margin as five half-spaces:
                      box_in_frame's test, as planes;
+  hide_side          the side of the cube the seen rule hides: the scene's
+                     declared least object side, or None (rule off);
+  SeenRule           the seen rule on the first picture: a partly seen voxel
+                     the minimum keeps whole counts as seen when its part out
+                     of sight cannot hold that cube wholly; it is then taken
+                     out whole, from the hidden regions and the first free
+                     space;
+  seen_rule          the first picture's SeenRule, or None;
   unseen_pieces      the part of a box the first image does not show, as
                      octree pieces: a node is split only where it is partly
                      seen (its whole volume is not inside the image), never
                      into a piece with a side under the minimum boxel size,
                      and a partly seen node that cannot be halved is kept
-                     whole.  Bodies inside the image hide what is behind
-                     them; that part is the shadow code's;
+                     whole, unless the seen rule counts it as seen.  Bodies
+                     inside the image hide what is behind them; that part is
+                     the shadow code's;
   box_minus          a plain axis-aligned box difference;
   minus_known        boxes minus what the first scan's boxes claim;
   merge_boxes        boxes merged by the table's own merger, with no x or y
@@ -69,7 +78,8 @@ import pybullet as p
 from acting import robot_utils
 from world.boxel_data import BoxelData, BoxelType
 from world.cell_merger import merge_free_space_cells
-from world.free_space import clip_box, split_mixed
+from world.free_space import clip_box, seen_when_no_room, split_mixed
+from world.shadow_calculator import behind_planes
 
 EYE_MODES = ('fixed', 'arm')
 # The env attributes every fixed-camera path reads: boxel_env's
@@ -94,6 +104,24 @@ HIDDEN_MAX_SIDE_M = 0.40
 # up to the top of the free space's workspace (Hani, 10 Dec 2026: "always 3d
 # objects").
 UNSEEN_TOP = 'minimum'
+# The seen rule (Hani, 10 Dec 2026, "ok" about 23:05: "a piece the first
+# picture shows almost completely counts as seen if the part out of sight is
+# too small to hide the scene's smallest object.  Nothing is cut, so nothing
+# goes under the minimum"): at the first picture, a voxel of the unseen space
+# or of a shadow that the minimum boxel size keeps whole while the picture
+# shows part of it is dropped as seen when no cube of the scene's least
+# object side (hide_side), standing on the table wholly inside the voxel, is
+# wholly out of sight: out of the frame, or behind a block the picture shows
+# (Hani, 11 Dec 2026: "does a whole cube fit inside A's strip? No, because
+# 2 cm is less than 3 cm.  So A counts as seen").  Its whole box is then
+# neither a hidden region nor part of the first picture's free space ("just
+# exclcude the entire bb from shaodw and free before the first
+# reboxelize").  Otherwise it is kept whole as before.  Wholly unseen
+# voxels, voxels above the table, later pictures and the looks are not
+# touched.  False (the default): every such voxel is kept whole; True: the
+# rule is on.  test_full_pipeline.main() sets it every run from --seen-rule
+# (Hani, 11 Dec 2026: "my seen rule for boels").
+SEEN_WHEN_NO_ROOM = False
 # A piece of an unseen region with a side under this is dropped: it holds no
 # target, and the box arithmetic leaves such slivers where faces meet.
 UNSEEN_MIN_SIDE_M = 0.001
@@ -371,8 +399,81 @@ def frame_planes(camera_pose: np.ndarray, margin_px: float = FRAME_MARGIN_PX
     return a, b
 
 
+def hide_side(scene_config) -> Optional[float]:
+    """The side of the cube the seen rule (SEEN_WHEN_NO_ROOM) hides: the
+    least side any object of the scene can be drawn with, as the scene
+    declares it (SceneConfig.least_extent: 3 cm times SB_SCENE_SCALE for
+    random pairs), a prior from the task, never a drawn body's size.  None
+    when the rule is off or the scene declares no size (the default and the
+    mixed scene, a SceneConfig of its own, or none, as the bridge passes):
+    every voxel the minimum keeps whole is then kept whole, as before."""
+    if not SEEN_WHEN_NO_ROOM:
+        return None
+    side = getattr(scene_config, 'least_extent', None)
+    return None if side is None else float(side)
+
+
+class SeenRule:
+    """The seen rule (SEEN_WHEN_NO_ROOM) on the first picture: its camera,
+    its frame with the margin (as unseen_pieces moves it in by the touch),
+    the side of the cube, the table top the cube stands on and the window it
+    stays in (the unseen space's, x_range and y_range).  test(blocks, kind)
+    is the test split_mixed takes (seen_whole) for the voxels of one split
+    among these blocks (world/free_space.seen_when_no_room); dropped counts,
+    per kind ('unseen' or 'shadow'), the voxels it counted as seen."""
+
+    def __init__(self, camera_pose: np.ndarray, side: float, table_z: float,
+                 x_range: Sequence[float], y_range: Sequence[float],
+                 margin_px: float = FRAME_MARGIN_PX):
+        a, b = frame_planes(camera_pose, margin_px)
+        self.frame = (a, b - _TOUCH_M)
+        self.camera = np.asarray(camera_pose, dtype=float)[:3, 3].copy()
+        self.side = float(side)
+        self.table_z = float(table_z)
+        self.window = ((float(x_range[0]), float(x_range[1])),
+                       (float(y_range[0]), float(y_range[1])))
+        self.dropped = {'unseen': 0, 'shadow': 0}
+        # Hani, 11 Dec 2026 ("just exclcude the entire bb from shaodw and
+        # free before the first reboxelize"): the whole box of every voxel the
+        # rule drops, with its kind; world_setup.first_observation makes the
+        # first free space with these boxes as obstacles, so such a voxel is
+        # neither a hidden region nor free space there.
+        self.excluded: List[Tuple[np.ndarray, np.ndarray, str]] = []
+
+    def test(self, blocks, kind: str):
+        """The test for a split among ``blocks`` (their boxes, lo and hi):
+        True when a node counts as seen; each such node is counted.  Hani's
+        loose test (11 Dec 2026, "does a whole cube fit inside A's strip"):
+        the cube wholly inside the voxel (domain None), not reaching into it
+        from the window; each dropped voxel's box is recorded in
+        ``excluded``."""
+        boxes = [(np.asarray(lo, dtype=float), np.asarray(hi, dtype=float))
+                 for lo, hi in blocks]
+        seen = seen_when_no_room(self.side, self.frame,
+                                 [behind_planes(self.camera, lo, hi) for lo, hi in boxes],
+                                 boxes, self.table_z, None)
+
+        def counted(lo, hi):
+            if not seen(lo, hi):
+                return False
+            self.dropped[kind] += 1
+            self.excluded.append((np.array(lo, dtype=float), np.array(hi, dtype=float), kind))
+            return True
+
+        return counted
+
+
+def seen_rule(camera_pose: np.ndarray, scene_config, table_z: float,
+              x_range: Sequence[float], y_range: Sequence[float]) -> Optional[SeenRule]:
+    """The first picture's seen rule in the window x_range by y_range, or
+    None when the rule is off or the scene declares no object size
+    (hide_side)."""
+    side = hide_side(scene_config)
+    return None if side is None else SeenRule(camera_pose, side, table_z, x_range, y_range)
+
+
 def unseen_pieces(camera_pose: np.ndarray, lo: Sequence[float], hi: Sequence[float],
-                  floor: float, margin_px: float = FRAME_MARGIN_PX
+                  floor: float, margin_px: float = FRAME_MARGIN_PX, seen_whole=None
                   ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """The part of the box [lo, hi] the first image does not show, as octree
     pieces (Hani, 10 Dec 2026: "split just lik boxles but not smaler than
@@ -382,7 +483,9 @@ def unseen_pieces(camera_pose: np.ndarray, lo: Sequence[float], hi: Sequence[flo
     sides over HIDDEN_MAX_SIDE_M halved where ``floor`` allows; any other
     node is halved on every side whose halves stay at least ``floor`` long
     (the minimum boxel size, min_boxel_side), and one that cannot be halved
-    is kept whole, uncut, though the image shows part of it."""
+    is kept whole, uncut, though the image shows part of it, unless
+    ``seen_whole`` (the seen rule, SeenRule.test; None: never) counts it as
+    seen, and then it is dropped whole."""
     a, b = frame_planes(camera_pose, margin_px)
     inside = (a, b - _TOUCH_M)
 
@@ -392,7 +495,7 @@ def unseen_pieces(camera_pose: np.ndarray, lo: Sequence[float], hi: Sequence[flo
     def unseen(n_lo, n_hi):
         return clip_box(n_lo, n_hi, inside) is None
 
-    return split_mixed(lo, hi, seen, unseen, floor, HIDDEN_MAX_SIDE_M)
+    return split_mixed(lo, hi, seen, unseen, floor, HIDDEN_MAX_SIDE_M, seen_whole)
 
 
 def box_minus(lo: Sequence[float], hi: Sequence[float], other_lo: Sequence[float],
@@ -466,7 +569,8 @@ def unseen_regions(camera_pose: np.ndarray, x_range: Sequence[float],
                    floor: float,
                    known: Sequence[BoxelData] = (),
                    margin_px: float = FRAME_MARGIN_PX,
-                   min_side: float = UNSEEN_MIN_SIDE_M
+                   min_side: float = UNSEEN_MIN_SIDE_M,
+                   rule: Optional[SeenRule] = None
                    ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """The part of the window the first image does not show, as that image's
     own cut (PLAN 11.16): the window from the table top to ``height`` above
@@ -479,10 +583,17 @@ def unseen_regions(camera_pose: np.ndarray, x_range: Sequence[float],
     HIDDEN_MAX_SIDE_M (Hani, 10 Dec 2026); a piece ``floor`` keeps whole may
     be longer.  The boxes lie between the table top and ``height`` above it
     (a piece over a known box lower than that starts at the known box's top),
-    in a fixed order, so a seed replays."""
+    in a fixed order, so a seed replays.  With ``rule`` (seen_rule; None:
+    off) a voxel the image shows but for a part that cannot hold the rule's
+    cube wholly is dropped as seen (SeenRule.test); the blocks are the first
+    scan's object boxes."""
     lo = (float(x_range[0]), float(y_range[0]), float(table_z))
     hi = (float(x_range[1]), float(y_range[1]), float(table_z) + float(height))
-    pieces = unseen_pieces(camera_pose, lo, hi, floor, margin_px)
+    seen_whole = None
+    if rule is not None:
+        seen_whole = rule.test([(k.min_corner, k.max_corner) for k in known
+                                if k.boxel_type == BoxelType.OBJECT], 'unseen')
+    pieces = unseen_pieces(camera_pose, lo, hi, floor, margin_px, seen_whole)
     return merge_boxes(minus_known(merge_boxes(pieces), known, min_side))
 
 
@@ -491,14 +602,16 @@ def unseen_boxels(camera_pose: np.ndarray, x_range: Sequence[float],
                   floor: float,
                   known: Sequence[BoxelData] = (),
                   margin_px: float = FRAME_MARGIN_PX,
-                  min_side: float = UNSEEN_MIN_SIDE_M) -> List[BoxelData]:
+                  min_side: float = UNSEEN_MIN_SIDE_M,
+                  rule: Optional[SeenRule] = None) -> List[BoxelData]:
     """unseen_regions as hidden-region boxels named unseen_000, unseen_001, ...
     in the regions' fixed order.  Each carries the table as its surface
     (on_surface 'table'; a piece over a lower known box starts at that box's
     top) and has no parent body: nothing the camera saw casts it, the image
     just ends there."""
     regions = unseen_regions(camera_pose, x_range, y_range, table_z, height, floor=floor,
-                             known=known, margin_px=margin_px, min_side=min_side)
+                             known=known, margin_px=margin_px, min_side=min_side,
+                             rule=rule)
     return [BoxelData(id=f"unseen_{i:03d}", boxel_type=BoxelType.SHADOW,
                       min_corner=lo, max_corner=hi,
                       on_surface='table', surface_z=float(table_z))

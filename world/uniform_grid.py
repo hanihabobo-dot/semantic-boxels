@@ -20,6 +20,7 @@ single-cube placements, coarse enough that the cell count stays bounded.
 import numpy as np
 from typing import Dict, List, Optional, Tuple
 
+from sensing.perception import SENSE_MARGINAL_BLOCKED_FRACTION
 from world.boxel_data import BoxelData, BoxelType
 
 # Hani 8 Dec 2026 (after the meeting): with --grid-scope all the grid covers
@@ -100,6 +101,26 @@ def configure_cell(cm) -> None:
     if not 0.5 <= v <= 50.0:
         raise ValueError(f"--grid-cell-cm must be between 0.5 and 50, got {cm!r}")
     CELL_M = v / 100.0
+
+
+# Hani 11 Dec 2026 (--grid-hidden-rule, "5% and any for the grid"): when a
+# cell of the grid of cells only is unknown.  None (the default, 'any'): when it
+# shares volume with a hidden region (CELL_OVERLAP_EPS).  A share ('5pct'):
+# only when more than that share of its volume lies in hidden regions; a cell
+# hidden by no more counts as seen, so it can be free.  The share is the look's
+# own tolerance (sensing/perception.py SENSE_MARGINAL_BLOCKED_FRACTION: a look
+# counts a region seen when at most that share of each slice's points is
+# hidden), here of the cell's volume.
+HIDDEN_SHARE = None
+
+
+def configure_hidden_rule(rule) -> None:
+    """--grid-hidden-rule: 'any' (default) or '5pct'."""
+    global HIDDEN_SHARE
+    r = str(rule if rule is not None else 'any').strip().lower()
+    if r not in ('any', '5pct'):
+        raise ValueError(f"--grid-hidden-rule must be any or 5pct, got {rule!r}")
+    HIDDEN_SHARE = None if r == 'any' else SENSE_MARGINAL_BLOCKED_FRACTION
 
 
 def configure(scope) -> None:
@@ -314,8 +335,17 @@ class UniformGridGenerator:
         cell that shares volume with any region, the whole cell (CELL_INSET
         smaller), named cell_name.  Its caster is the region's that shares
         the most volume with it (none for a region nothing casts: the part
-        the first image misses).  In lattice order."""
+        the first image misses).  In lattice order.  With --grid-hidden-rule
+        5pct (HIDDEN_SHARE) a cell is unknown only when the regions hold more
+        than that share of its volume.  Their volumes in a cell add up: the
+        regions are carved against each other (audit #68: a shadow against
+        the earlier casters' fragments, world/shadow_calculator.py
+        _subtract_aabb; the unseen part against every shadow and block,
+        sensing/arm_eye.py minus_known), so each part of the hidden space
+        counts once, but for slivers of at most the carve's 1 mm, which make
+        a cell count as more hidden, never less."""
         best: Dict[Tuple[int, int, int], Tuple[float, BoxelData]] = {}
+        hidden: Dict[Tuple[int, int, int], float] = {}
         for r in regions:
             rlo = np.asarray(r.min_corner, dtype=float)
             rhi = np.asarray(r.max_corner, dtype=float)
@@ -323,8 +353,13 @@ class UniformGridGenerator:
                 clo, chi = self.cell_box(idx)
                 vol = float(np.prod(np.clip(np.minimum(rhi, chi)
                                             - np.maximum(rlo, clo), 0.0, None)))
+                hidden[idx] = hidden.get(idx, 0.0) + vol
                 if idx not in best or vol > best[idx][0]:
                     best[idx] = (vol, r)
+        if HIDDEN_SHARE is not None:
+            cell_vol = float(self.cell_size) ** 3
+            best = {idx: v for idx, v in best.items()
+                    if hidden[idx] > HIDDEN_SHARE * cell_vol}
         table_z = float(self.ws_min[2])
         out: List[BoxelData] = []
         for idx in sorted(best):

@@ -396,12 +396,13 @@ def test_with_the_arm_camera_the_unseen_regions_join_the_first_scan_before_free_
         'st.setup.eye_camera_pose', 'env._SAFE_TABLE_X_RANGE', 'env._SAFE_TABLE_Y_RANGE',
         'env.table_surface_height', 'arm_eye.unseen_height(env)']
     assert [(k.arg, ast.unparse(k.value)) for k in call.keywords] == [
-        ('floor', 'arm_eye.min_boxel_side(env)'), ('known', 'all_known')]
+        ('floor', 'arm_eye.min_boxel_side(env)'), ('known', 'all_known'), ('rule', '_rule')]
     (scan,) = [n for n in _assigns(MAIN, 'all_known') if ast.unparse(n.value) == 'obs.boxels']
     (join,) = [n for n in _assigns(MAIN, 'all_known')
                if ast.unparse(n.value) == 'all_known + _unseen']
     (free,) = _calls(MAIN, 'generate_free_space')
-    assert id(join) in arm and ast.unparse(free.args[0]) == 'all_known'
+    # The seen rule's boxes (an empty list with the rule off) are the first free space's extra obstacles.
+    assert id(join) in arm and ast.unparse(free.args[0]) == 'all_known + _excluded'
     # The four stand in one function, so their lines give their order.
     assert _holder(scan) is _holder(call) is _holder(join) is _holder(free)
     assert scan.lineno < call.lineno < join.lineno < free.lineno

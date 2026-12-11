@@ -3401,6 +3401,8 @@ def main(gui=True, run_logger=None, scene_config=None,
     # so an unknown name is refused here, before anything runs.
     from acting import slip_fixes
     slip_fixes.configure(getattr(args, 'slip_fixes', ''))
+    # The pick's arrival check (execution.PICK_ARRIVAL_CHECK), set every run.
+    execution.PICK_ARRIVAL_CHECK = getattr(args, 'pick_arrival_check', 'on') == 'on'
     # BF#65 option 1 (D6, model tweak M2): the hiding region under a cover
     # whose class declares a cavity (interior_regions.py), off unless the
     # run says --interior-regions on.  Set every run; it also clears the
@@ -3422,6 +3424,11 @@ def main(gui=True, run_logger=None, scene_config=None,
     uniform_grid.configure_cell(getattr(args, 'grid_cell_cm', None))
     if uniform_grid.CELL_M is not None and uniform_grid.SCOPE != 'cells':
         raise SystemExit("--grid-cell-cm needs --grid-scope cells")
+    # Hani 11 Dec: --grid-hidden-rule, when a cell of the grid of cells only
+    # is unknown (world/uniform_grid.py at HIDDEN_SHARE); set every run.
+    uniform_grid.configure_hidden_rule(getattr(args, 'grid_hidden_rule', 'any'))
+    if uniform_grid.HIDDEN_SHARE is not None and uniform_grid.SCOPE != 'cells':
+        raise SystemExit("--grid-hidden-rule 5pct needs --grid-scope cells")
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
     # BF#78: the pick's contact floor (--pick-floor-mm), set every run so a
@@ -3432,6 +3439,13 @@ def main(gui=True, run_logger=None, scene_config=None,
     _pick_floor_mm = getattr(args, 'pick_floor_mm', None)
     execution.PICK_FLOOR = (execution._FINGER_TIP_DEPTH if _pick_floor_mm is None
                             else float(_pick_floor_mm) / 1000.0)
+    # The seen rule (--seen-rule, arm_eye.SEEN_WHEN_NO_ROOM), set every run so
+    # a previous main() in the same process does not carry over.  Ours only
+    # (Hani, 11 Dec 2026: "my seen rule for boels"; the grid gets a rule of
+    # its own), so with the grid it is refused.
+    if getattr(args, 'seen_rule', 'off') == 'on' and getattr(args, 'baseline', 'semantic') == 'uniform':
+        raise SystemExit("--seen-rule on is ours only: the grid (--baseline uniform) keeps its cells")
+    arm_eye.SEEN_WHEN_NO_ROOM = getattr(args, 'seen_rule', 'off') == 'on'
     check_domain_matches_switches(st)
     # The curated console's header (a no-op without console_ui installed).
     _switch_text = ', '.join(f"{k} {'on' if v else 'off'}"
@@ -3655,6 +3669,7 @@ if __name__ == "__main__":
         "save_screenshots": getattr(args, 'save_screenshots', 'off'),   # BF#50
         "sense_over_region": getattr(args, 'sense_over_region', 'on'),  # BF#52
         "m7": getattr(args, 'm7', 'on'),                                # M7, TB-46
+        "pick_arrival_check": getattr(args, 'pick_arrival_check', 'on'),   # execution.PICK_ARRIVAL_CHECK
         "search_effort_weight": getattr(args, 'search_effort_weight', '1'),          # BF#53
         "search_initial_complexity": getattr(args, 'search_initial_complexity', 3),  # BF#53
         "slip_fixes": slip_fixes.resolve(getattr(args, 'slip_fixes', '')),            # BF#59, BF#62
@@ -3685,6 +3700,8 @@ if __name__ == "__main__":
     run_config["grid_scope"] = getattr(args, 'grid_scope', 'free')        # Hani 8 Dec
     if getattr(args, 'grid_cell_cm', None) is not None:                   # Hani 10 Dec; absent when unset
         run_config["grid_cell_cm"] = float(args.grid_cell_cm)
+    if getattr(args, 'grid_hidden_rule', 'any') != 'any':                  # Hani 11 Dec; absent when any
+        run_config["grid_hidden_rule"] = args.grid_hidden_rule
     from world import world_placement as _wp                               # Hani 8 Dec: crowded scenes
     run_config["object_spacing_m"] = _wp.OBJECT_SPACING_M
     run_config["scene_scale"] = _wp.SCENE_SCALE                            # Hani 8 Dec: smaller blocks
@@ -3698,6 +3715,7 @@ if __name__ == "__main__":
     _pick_floor_mm = getattr(args, 'pick_floor_mm', None)
     run_config["pick_floor_mm"] = (round(_execution._FINGER_TIP_DEPTH * 1000.0, 3)
                                    if _pick_floor_mm is None else float(_pick_floor_mm))
+    run_config["seen_rule"] = getattr(args, 'seen_rule', 'off')   # 'off' is written too
     run_config["lw1"] = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # Plan A; 'off' is written too
     run_config["task_search"] = getattr(args, 'task_search', 'off')   # Plan B; 'off' is written too
     run_config["depth_noise"] = getattr(args, 'depth_noise', 'off')
