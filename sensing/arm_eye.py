@@ -86,9 +86,9 @@ _NOT_TASK_BODIES = ('plane', 'table', 'robot')
 # The longest x or y side the merge of hidden regions (unseen regions, shadow
 # fragments) may make, and the length a wholly hidden piece is halved down to
 # where the minimum boxel size allows: a setting of this setup, chosen by
-# Hani (10 Dec 2026) and disclosed in the report.  The free space's merge has
-# no limit.
-HIDDEN_MAX_SIDE_M = 0.20
+# Hani (10 Dec 2026; doubled to 40 cm on 11 Dec) and disclosed in the report.
+# The free space's merge has no limit.
+HIDDEN_MAX_SIDE_M = 0.40
 # How high the unseen regions reach over the table top (unseen_height):
 # 'minimum', as high as the smallest boxel (min_boxel_side), or 'workspace',
 # up to the top of the free space's workspace (Hani, 10 Dec 2026: "always 3d

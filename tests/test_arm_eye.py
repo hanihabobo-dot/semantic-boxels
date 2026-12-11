@@ -4,9 +4,9 @@ No episode, no planner: a camera pose, the image's frame test, and the part of
 the table the first image does not show as hidden regions: the window split by
 halving only where a node is partly seen, never into a piece with a side under
 the minimum boxel size, a partly seen node that cannot be halved kept whole,
-merged with no x or y side over 20 cm, minus the first scan's boxes (Hani, 10
-Dec 2026; PLAN 11.16, the first image's own cut).  The wired case, on a scene
-of ours, is in tests/test_eye_switch.py.
+merged with no x or y side over 40 cm, minus the first scan's boxes (Hani, 10
+Dec 2026, the limit doubled to 40 cm on 11 Dec; PLAN 11.16, the first image's
+own cut).  The wired case, on a scene of ours, is in tests/test_eye_switch.py.
 """
 import math
 import sys
@@ -254,31 +254,31 @@ def test_the_regions_are_the_pieces_merged_minus_the_known_boxes(pose):
 
 def test_a_window_the_image_does_not_show_is_halved_to_the_limit():
     """A camera that shows none of the window leaves it wholly unseen: its x
-    and y sides are halved until none is over HIDDEN_MAX_SIDE_M (0.8 m: 0.4,
-    then 0.2), its height is not, and the merger joins none of them, so 16
-    regions of 0.2 by 0.2 m tile it."""
+    and y sides are halved until none is over HIDDEN_MAX_SIDE_M (0.8 m: 0.4),
+    its height is not, and the merger joins none of them, so 4 regions of 0.4
+    by 0.4 m tile it."""
     pose = _down(3.0, 3.0, TABLE_Z + HEIGHT + 0.5)
     assert not np.any(_seen(pose, _points(2000, 3)))
     boxes = arm_eye.unseen_regions(pose, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT,
                                    floor=FLOOR)
-    assert len(boxes) == 16
+    assert len(boxes) == 4
     for lo, hi in boxes:
-        assert np.allclose(hi - lo, (0.2, 0.2, HEIGHT))
+        assert np.allclose(hi - lo, (0.4, 0.4, HEIGHT))
     assert sum(float(np.prod(hi - lo)) for lo, hi in boxes) == pytest.approx(0.8 * 0.8 * HEIGHT)
     for i, a in enumerate(boxes):
         assert not any(_overlap(a, b) for b in boxes[i + 1:])
 
 
 def test_the_minimum_keeps_a_piece_over_the_limit_whole():
-    """With a minimum of 0.3 m the 0.8 m window halves once (0.4; 0.2 is
-    under the minimum): four regions of 0.4 by 0.4 m, each over
-    HIDDEN_MAX_SIDE_M, none cut."""
+    """With a minimum of 0.45 m the 0.8 m window cannot be halved (0.4 is
+    under the minimum): one region of 0.8 by 0.8 m, over HIDDEN_MAX_SIDE_M,
+    not cut."""
     pose = _down(3.0, 3.0, TABLE_Z + HEIGHT + 0.5)
     boxes = arm_eye.unseen_regions(pose, WORKSPACE[0], WORKSPACE[1], TABLE_Z, HEIGHT,
-                                   floor=0.3)
-    assert len(boxes) == 4
+                                   floor=0.45)
+    assert len(boxes) == 1
     for lo, hi in boxes:
-        assert np.allclose(hi - lo, (0.4, 0.4, HEIGHT))
+        assert np.allclose(hi - lo, (0.8, 0.8, HEIGHT))
 
 
 def test_the_split_halves_each_side_on_its_own_and_never_under_the_minimum():
@@ -302,9 +302,9 @@ def test_the_split_halves_each_side_on_its_own_and_never_under_the_minimum():
 
 def test_the_free_space_merge_keeps_no_limit():
     """The limit is the hidden regions' only: merge_free_space_cells without
-    max_side joins two 0.15 m cells, with HIDDEN_MAX_SIDE_M it does not."""
+    max_side joins two 0.25 m cells, with HIDDEN_MAX_SIDE_M it does not."""
     cells = [BoxelData(boxel_type=BoxelType.FREE_SPACE, min_corner=np.array([x, 0.0, 0.0]),
-                       max_corner=np.array([x + 0.15, 0.1, 0.05])) for x in (0.0, 0.15)]
+                       max_corner=np.array([x + 0.25, 0.1, 0.05])) for x in (0.0, 0.25)]
     assert len(merge_free_space_cells(cells)) == 1
     assert len(merge_free_space_cells(cells, max_side=arm_eye.HIDDEN_MAX_SIDE_M)) == 2
 
