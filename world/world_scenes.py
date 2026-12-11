@@ -28,6 +28,20 @@ from enum import Enum
 SCENE_SCALE = float(os.environ.get('SB_SCENE_SCALE') or 1.0)
 
 
+# Hani 11 Dec 2026: every block and target this module draws has whole-
+# centimetre sides, so the automatic cell size (the biggest object + 1 cm) is a
+# whole number too.  A size is rounded after it is drawn, so every instance
+# keeps the random numbers it had and only its sizes snap.
+def _whole_cm(size_m: float) -> float:
+    """A side length rounded to the nearest whole centimetre (at least 1 cm)."""
+    return max(1.0, float(np.floor(size_m * 100.0 + 0.5))) / 100.0
+
+
+def _whole_cm_up(size_m: float) -> float:
+    """A size bound rounded up to a whole centimetre."""
+    return float(np.ceil(size_m * 100.0 - 1e-6)) / 100.0
+
+
 # ---------------------------------------------------------------------------
 # Scene configuration types
 # ---------------------------------------------------------------------------
@@ -345,8 +359,8 @@ def scalability_scene(n_occluders: int = 3, n_targets: int = 4,
     s = SCENE_SCALE                 # Hani 8 Dec: crowded scenes (1 = as before)
     occluders = []
     for _ in range(n_occluders):
-        xy_half = rng.uniform(0.025, 0.030) * s
-        z_half = rng.uniform(0.050, 0.075) * s
+        xy_half = _whole_cm(2 * rng.uniform(0.025, 0.030) * s) / 2
+        z_half = _whole_cm(2 * rng.uniform(0.050, 0.075) * s) / 2
         occluders.append(
             ObjectSpec(ObjectShape.BOX, [xy_half, xy_half, z_half],
                        mass=0.5)
@@ -355,7 +369,7 @@ def scalability_scene(n_occluders: int = 3, n_targets: int = 4,
     target_half_min = 0.015 * s  # the seen rule: least_extent declares twice this
     targets = [
         ObjectSpec(ObjectShape.BOX,
-                   [rng.uniform(target_half_min, target_half_max)] * 3,
+                   [_whole_cm(2 * rng.uniform(target_half_min, target_half_max)) / 2] * 3,
                    mass=0.1)
         for _ in range(n_targets)
     ]
@@ -406,11 +420,15 @@ def scalability_scene(n_occluders: int = 3, n_targets: int = 4,
         n_hidden_targets=n_hidden,
         constrain_to_reach=True,
         # C-09: without occluders every target is in view, none declared.
-        target_extent=2 * target_half_max if n_occluders else None,
+        # Rounded up to a whole centimetre, so it still bounds every target.
+        target_extent=_whole_cm_up(2 * target_half_max) if n_occluders else None,
         # The seen rule: the least side any object here can be drawn with, the
         # targets' (the blocks are at least 2 x 0.025 x s wide), declared with
         # or without blocks: the first image can miss a target either way.
-        least_extent=2 * target_half_min,
+        # A target's side snaps to the nearest whole centimetre, so it can come
+        # out below 2 x target_half_min (at scale 0.7, 2.1 cm snaps to 2 cm):
+        # the bound is never above the least snapped side (3 cm at scale 1).
+        least_extent=min(2 * target_half_min, _whole_cm(2 * target_half_min)),
     )
 
 

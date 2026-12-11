@@ -674,6 +674,26 @@ def test_a_cell_size_in_the_extra_arguments_is_refused_unless_the_arms_are_c_alo
     assert not (tmp_path / 'o').exists()
 
 
+def test_the_group_look_in_the_extra_arguments_is_refused_unless_the_arms_are_c_alone(tmp_path, monkeypatch):
+    """Hani 11 Dec: --grid-look group, the full grid's group look; the driver refuses it at its
+    start without --grid-scope cells, as it refuses the cell size."""
+    for arms in ('S,C', 'S', 'U', 'G', 'C,T'):
+        for extra in ('--grid-look group', '--grid-look=group', '--grid-l group'):
+            monkeypatch.setattr(sys, 'argv', ['batch.py', '--out', str(tmp_path / 'o'), '--glue', 'x',
+                                              '--arms', arms, '--sb-extra-args=' + extra])
+            with pytest.raises(SystemExit) as e:
+                batch.main()
+            assert 'is the look of arm C alone' in str(e.value) and not (tmp_path / 'o').exists()
+    monkeypatch.setattr(sys, 'argv', ['batch.py', '--out', str(tmp_path / 'o'), '--glue', 'x',
+                                      '--arms', 'C', '--sb-extra-args=--grid-look group --grid-cell-cm 5'])
+    seen = []
+    monkeypatch.setattr(batch, 'preflight', lambda a, arms: seen.append(list(arms)) or ['stop here'])
+    with pytest.raises(SystemExit) as e:
+        batch.main()
+    assert str(e.value) == 'nothing started, missing: stop here' and seen == [['C']]
+    assert not (tmp_path / 'o').exists()
+
+
 def test_a_planner_run_found_at_the_next_start_without_a_row_keeps_our_runs_target(tmp_path, monkeypatch, capsys):
     log = []
     fake_s, fake_t = _fake_episodes(log)

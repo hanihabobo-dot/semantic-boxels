@@ -33,7 +33,7 @@ meanings are in the help text):
     Plan B's search         --task-search
     free space and the      --baseline  --grid-scope  --grid-cell-cm
       camera's segmentation --grid-hidden-rule  --depth-noise  --truth-tripwire
-                            --uniform-cell-size  --min-boxel-size
+                            --uniform-cell-size  --min-boxel-size  --grid-look
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
                             --telemetry-period  --telemetry-heartbeat
     time limit              --max-plan-time
@@ -569,6 +569,16 @@ def parse_pipeline_args(argv=None):
              "more counts as seen, so a target standing wholly in its hidden "
              "part is not searched (world/uniform_grid.py at HIDDEN_SHARE).  "
              "Refused without --grid-scope cells.")
+    # Hani 11 Dec 2026: the full grid's group look, an arm of its own ("it
+    # runs alongside full grid single voxel look").
+    parser.add_argument(
+        '--grid-look', choices=['cell', 'group'], default='cell',
+        help="With --grid-scope cells: cell (the default) aims each look at "
+             "one unknown cell; group aims it at a group of unknown cells "
+             "that share faces, at most 20 cm in x and y, and keeps a view "
+             "only when it shows every cell of the group; a cell no group "
+             "view shows clear keeps the one-cell aim (sensing/look_views.py). "
+             "The domain is unchanged.  Refused without --grid-scope cells.")
     # cc_segfix (Hani 10 Dec 2026): the method segments its own images.
     parser.add_argument(
         '--depth-noise', choices=['off', 'kinect'], default='off',

@@ -55,14 +55,17 @@ def test_up_to_seven_objects_the_colours_are_those_of_before(blocks, targets):
 
 @pytest.mark.parametrize('blocks, targets, seed', [(10, 3, 33759), (4, 4, 7), (50, 6, 2), (9, 8, 34624)])
 def test_the_colours_draw_nothing_from_the_random_stream(blocks, targets, seed):
-    """The sizes are RandomState(seed)'s draws in the order the scene makes them, as before the colours changed."""
+    """The sizes are RandomState(seed)'s draws in the order the scene makes them, as before the colours changed
+    (each side rounded to whole centimetres after it is drawn, world_scenes._whole_cm, since 11 Dec 2026)."""
     cfg = scalability_scene(n_occluders=blocks, n_targets=targets, n_hidden=0, seed=seed)
     rng, s = np.random.RandomState(seed), world_scenes.SCENE_SCALE
+    whole = world_scenes._whole_cm
     want_occ = []
     for _ in range(blocks):
         xy, z = rng.uniform(0.025, 0.030) * s, rng.uniform(0.050, 0.075) * s
+        xy, z = whole(2 * xy) / 2, whole(2 * z) / 2
         want_occ.append([xy, xy, z])
-    want_tgt = [[rng.uniform(0.015 * s, 0.020 * s)] * 3 for _ in range(targets)]
+    want_tgt = [[whole(2 * rng.uniform(0.015 * s, 0.020 * s)) / 2] * 3 for _ in range(targets)]
     assert [list(o.size) for o in cfg.occluders] == want_occ
     assert [list(t.size) for t in cfg.targets] == want_tgt
 

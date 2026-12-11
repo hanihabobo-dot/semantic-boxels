@@ -3429,6 +3429,11 @@ def main(gui=True, run_logger=None, scene_config=None,
     uniform_grid.configure_hidden_rule(getattr(args, 'grid_hidden_rule', 'any'))
     if uniform_grid.HIDDEN_SHARE is not None and uniform_grid.SCOPE != 'cells':
         raise SystemExit("--grid-hidden-rule 5pct needs --grid-scope cells")
+    # Hani 11 Dec: --grid-look group, the full grid's group look, an arm
+    # beside the one-cell look (sensing/look_views.py); set every run.
+    look_views.configure_grid_look(getattr(args, 'grid_look', 'cell'))
+    if look_views.GRID_LOOK == 'group' and uniform_grid.SCOPE != 'cells':
+        raise SystemExit("--grid-look group needs --grid-scope cells")
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
     # BF#78: the pick's contact floor (--pick-floor-mm), set every run so a
@@ -3702,6 +3707,8 @@ if __name__ == "__main__":
         run_config["grid_cell_cm"] = float(args.grid_cell_cm)
     if getattr(args, 'grid_hidden_rule', 'any') != 'any':                  # Hani 11 Dec; absent when any
         run_config["grid_hidden_rule"] = args.grid_hidden_rule
+    if getattr(args, 'grid_look', 'cell') != 'cell':                      # Hani 11 Dec; absent for cell
+        run_config["grid_look"] = args.grid_look
     from world import world_placement as _wp                               # Hani 8 Dec: crowded scenes
     run_config["object_spacing_m"] = _wp.OBJECT_SPACING_M
     run_config["scene_scale"] = _wp.SCENE_SCALE                            # Hani 8 Dec: smaller blocks

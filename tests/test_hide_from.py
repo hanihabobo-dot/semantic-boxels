@@ -13,6 +13,11 @@ clearance is only exact along a box axis, and from the arm's point the blocks
 stand diagonally).  The arm family's scenes are pinned in
 tests/data/hide_from_arm_scenes.jsonl, written from this code.
 
+On 11 Dec 2026 the blocks and targets got whole-centimetre sizes (Hani), which
+changes the scenes of random pairs: their rows in all three tables were written
+again from that code (the switch off for the fixed family), so from then on
+they pin that code's scenes.  The stack scene's rows are as first written.
+
 No window, no episode, no planner: scenes are built and read (one test runs
 the first-image placement on a stand-in instead).
 """
@@ -40,7 +45,8 @@ TABLE = Path(__file__).resolve().parent / 'data' / 'hide_from_fixed_scenes.json'
 # code which wrote the table, its family, its seeds and each case's builder
 # (CASES below):
 #   SHOWN_TABLE  the fixed family's scenes that show targets, written from the
-#                code just before the switch existed;
+#                code just before the switch existed (the random-pairs rows
+#                written again for whole-centimetre sizes, 11 Dec 2026);
 #   ARM_TABLE    the arm family's scenes, written from this code with the two
 #                counts of each build: pinned, so that an edit which moves a
 #                block or a target of these scenes is noticed.
@@ -168,7 +174,8 @@ def test_an_unknown_viewpoint_is_refused():
 def test_switch_off_every_scene_is_what_it_was():
     """Seeds 0 to 39 against the table written from the stable base's code,
     number for number: the table's floats read back as they were written, and
-    the same draws in the same simulator give the same poses."""
+    the same draws in the same simulator give the same poses.  Since 11 Dec
+    2026 the table holds the scenes of the code with whole-centimetre sizes."""
     with open(TABLE) as f:
         table = json.load(f)['seeds']
     assert sorted(int(s) for s in table) == list(range(40))

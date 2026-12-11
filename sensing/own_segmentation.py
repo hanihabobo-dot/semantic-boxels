@@ -307,14 +307,17 @@ def twins(models: Dict[str, Tuple[np.ndarray, Optional[Sequence[float]]]]
     within JOIN_DIST, its own resolution (the two footprint sides compared
     in sorted order, the heights with each other).  ``models``: name ->
     (chromaticity, the model's size (x, y, z)); a model without a size has
-    no twin.  No pose is read."""
+    no twin.  No pose is read.  A difference of exactly JOIN_DIST is within
+    (twins): the scenes' sizes are whole centimetres (Hani, 11 Dec 2026), so
+    a 1 cm difference is common, and the 1e-9 m keeps float noise from
+    deciding it (|0.04 - 0.03| is 0.010000000000000002 in floats)."""
     sides = {n: np.array(sorted(float(v) for v in s[:2]) + [float(s[2])])
              for n, (_ch, s) in models.items() if s is not None}
     out: Dict[str, List[str]] = {n: [] for n in models}
     for a in sorted(sides):
         for b in sorted(sides):
             if (a != b and same_color(models[a][0], models[b][0])
-                    and bool(np.all(np.abs(sides[a] - sides[b]) <= JOIN_DIST))):
+                    and bool(np.all(np.abs(sides[a] - sides[b]) <= JOIN_DIST + 1e-9))):
                 out[a].append(b)
     return out
 

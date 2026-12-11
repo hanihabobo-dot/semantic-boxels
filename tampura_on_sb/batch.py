@@ -161,7 +161,8 @@ SB_TABLE_FLAGS = ['--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on',
 # Our pipeline's arms and what each adds to the command: S as `run boxels` runs it, U on the
 # driver's uniform free-space grid, G on the same grid over the whole workspace (Hani 8 Dec),
 # C on the grid of cells only (Hani 9 Dec; its cell size, when not the automatic one, is
-# --grid-cell-cm in --sb-extra-args of a batch that runs arm C alone).
+# --grid-cell-cm in --sb-extra-args of a batch that runs arm C alone, and so is its group
+# look, --grid-look group, Hani 11 Dec).
 ARM_FLAGS = {'S': [], 'U': ['--baseline', 'uniform'],
              'G': ['--baseline', 'uniform', '--grid-scope', 'all'],
              'C': ['--baseline', 'uniform', '--grid-scope', 'cells']}
@@ -1033,7 +1034,8 @@ def main():
                          '(for example --sb-extra-args="--grasp-width-outline top" on a snapshot that has '
                          'it; the = form, since the value starts with a dash); the snapshot\'s own '
                          'parser must take them before anything starts, the grid flags (%s) are '
-                         'refused, and --grid-cell-cm is taken only when the arms are C alone; '
+                         'refused, and --grid-cell-cm and --grid-look are taken only when the arms are '
+                         'C alone; '
                          'written into every row' % ', '.join(GRID_FLAGS))
     ap.add_argument('--setup', choices=['c2', 'none'], default='c2',
                     help='arm T: c2 = Hani\'s picks for the comparison on our table (run_planner '
@@ -1079,6 +1081,13 @@ def main():
     if cell and arms != ['C']:
         raise SystemExit('--sb-extra-args: %s is the cell size of arm C alone (the grid of cells only); '
                          'run arm C in a batch of its own, got --arms %s' % (' '.join(cell), a.arms))
+    # The group look (Hani 11 Dec) likewise: the driver refuses --grid-look group without
+    # --grid-scope cells.
+    look = [x for x in sb_extra_args(a) if len(x.split('=')[0]) > 2
+            and '--grid-look'.startswith(x.split('=')[0])]
+    if look and arms != ['C']:
+        raise SystemExit('--sb-extra-args: %s is the look of arm C alone (the grid of cells only); '
+                         'run arm C in a batch of its own, got --arms %s' % (' '.join(look), a.arms))
     given = {}
     if a.targets:
         with open(a.targets, encoding='utf-8') as f:

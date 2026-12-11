@@ -79,7 +79,15 @@ def build_world(st, env):
     # has one (SceneConfig.target_extent), not with a hidden body's own size.
     max_extent = partition_extent(
         env.objects, getattr(st.opts.scene_config, 'target_extent', None))
-    auto_cell = max_extent + 0.01
+    # Hani 11 Dec 2026: the automatic size is a whole number of centimetres:
+    # the largest size + 1 cm, rounded UP to the next whole centimetre, on our
+    # table and on the bridge alike.  The 1e-6 cm keeps float noise from
+    # adding a centimetre: (0.13 + 0.01) * 100 is 14.000000000000002 and stays
+    # 14 cm.  The result is the whole centimetre's own double: 9 cm + 1 cm is
+    # exactly 0.10 (the plain sum 0.09 + 0.01 is 0.09999999999999999), which
+    # meets the octree's 10 cm nodes exactly (world/free_space.py splits a
+    # node only while its longest side is above this size).
+    auto_cell = float(np.ceil((max_extent + 0.01) * 100.0 - 1e-6)) / 100.0
     # Audit #66/#67: a uniform cell smaller than the largest object makes
     # (boxel_fits ?occluder ?cell) ungroundable, so uniform is always
     # clamped to auto_cell.  Semantic free space MERGES (CellMerger), so
@@ -103,7 +111,7 @@ def build_world(st, env):
         effective_cell = st.opts.min_boxel_size
     print(f"  [audit-66/67] Effective minimum boxel size: "
           f"{effective_cell:.3f} m (largest seen or declared object size "
-          f"{max_extent:.3f} m + 0.01 m headroom).")
+          f"{max_extent:.3f} m + 0.01 m headroom, rounded up to a whole cm).")
     if st.opts.baseline != 'uniform' and st.opts.min_boxel_size is not None:
         rel = "below" if st.opts.min_boxel_size < auto_cell else "at/above"
         print(f"  [audit-77] semantic leaf floor set to explicit "

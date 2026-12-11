@@ -30,6 +30,22 @@ The facts, for each certified configuration q inside viewpoint boxel v:
 
 Nothing here reads the executing world: the twin's bodies stand where the
 belief puts them (BoxelTestEnv.sync_to_plan_client with the registry).
+
+The full grid's group look (--grid-scope cells with --grid-look group; Hani 11
+Dec 2026: "for the full grid we need to change look such that it can target
+multiple boxels at the same time", an arm of its own: "it runs alongside full
+grid single voxel look"): every unknown cell is a goal of its own, and a view
+aimed at one small cell from close holds few of its neighbours whole.  So
+before the goals one by one, the unknown cells that share a face are grouped
+(cell_groups: no group wider in x or y than LOOK_GROUP_MAX_SIDE_M, 20 cm), and
+each group is a goal of its own (group_goal):
+the camera aims at the group's centre, from the free cells nearest the height
+that frames it as far as the band allows, and a view counts only when it
+reveals every cell of the group (_certify's ``members``).  A cell some such
+view reveals clear gets no one-cell view of its own, so a plan looks at it
+through a view of its whole group (or another goal's view that shows it too);
+every other cell keeps the one-cell aim.  The facts, the domain and the
+executor are those of every run.
 """
 
 import hashlib
@@ -85,6 +101,25 @@ LOOK_SAME_VIEW_RAD = math.radians(2.0)
 # believed box grown by this, for the pose error; the endpoints behind it are
 # hidden by it as by any other body.  look_action applies the same test.
 LOOK_CONTENT_TOL_M = 0.005
+# --grid-look (Hani 11 Dec 2026), set by configure_grid_look every run: 'cell'
+# (the default) is the one-cell look of every run; 'group' (the full grid
+# only, --grid-scope cells) aims a look at a group of unknown cells (module
+# docstring).  Its views are named look_grp_<first cell>_<boxel>_<digest>, so
+# a run's plan shows them.
+GRID_LOOK = 'cell'
+# Hani 11 Dec 2026, "make it 20": no group wider than this in x or y.
+LOOK_GROUP_MAX_SIDE_M = 0.20
+GROUP_PREFIX = 'grp_'
+
+
+def configure_grid_look(value) -> None:
+    """--grid-look: 'cell' (the default) or 'group'."""
+    global GRID_LOOK
+    v = str(value if value is not None else 'cell').strip().lower()
+    if v not in ('cell', 'group'):
+        raise ValueError(f"--grid-look must be cell or group, got {value!r}")
+    GRID_LOOK = v
+
 
 _FOV_V_HALF_TAN = 240.0 / 525.0              # the wrist camera, robot_utils
 
@@ -151,6 +186,82 @@ def region_goal(boxel) -> LookGoal:
     slices, _ = sense_ray_slices(lo, hi)
     return LookGoal(boxel.id, 'region', lo, hi, [s.points for s in slices],
                     LOOK_TOL_REGION, 0, _corners_and_centre(lo, hi))
+
+
+def group_goal(members: Sequence[LookGoal]) -> LookGoal:
+    """The aim of a group of cells (the full grid): the box around them, with
+    every cell's ray endpoints as its slices, so the worst cell decides as the
+    worst slice decides for one cell; the box's corners and centre as its
+    probe.  Named grp_<first cell>."""
+    lo = np.min([g.lo for g in members], axis=0)
+    hi = np.max([g.hi for g in members], axis=0)
+    return LookGoal(GROUP_PREFIX + members[0].id, 'region', lo, hi,
+                    [s for g in members for s in g.slices], members[0].tol, 0,
+                    _corners_and_centre(lo, hi))
+
+
+_FACES = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
+
+
+def cell_groups(goals: Sequence[LookGoal], max_side: float) -> List[List[LookGoal]]:
+    """The groups of the unknown cells among ``goals`` (the region goals named
+    cell_<ix>_<iy>_<iz>, uniform_grid.UniformGridGenerator.cell_name): the
+    cells that share a face with each other.  A group wider than ``max_side``
+    in x or y is cut into blocks of the most whole cells that fit in it,
+    counted from the group's own lowest index, so a group within the limit is
+    never cut; a block that falls apart is one group per piece.  A lattice
+    whose cell is itself wider than ``max_side`` has no groups.  A group of
+    one cell is left out: its look is the one-cell aim.  The groups come in
+    the order of their first cells' names, the blocks of a cut group in block
+    order; a group's cells in the order of their names."""
+    idx: Dict[str, tuple] = {}
+    for g in goals:
+        if g.kind != 'region':
+            continue
+        i = uniform_grid.UniformGridGenerator.index_of_name(g.id)
+        if i is not None and len(i) == 3:
+            idx[g.id] = tuple(int(a) for a in i)
+    by_index = {i: gid for gid, i in idx.items()}
+    goal_by_id = {g.id: g for g in goals}
+
+    def pieces(ids) -> List[List[str]]:
+        left = set(ids)
+        out = []
+        for start in sorted(ids):
+            if start not in left:
+                continue
+            left.discard(start)
+            piece, stack = [start], [start]
+            while stack:
+                ix, iy, iz = idx[stack.pop()]
+                for dx, dy, dz in _FACES:
+                    n = by_index.get((ix + dx, iy + dy, iz + dz))
+                    if n is not None and n in left:
+                        left.discard(n)
+                        piece.append(n)
+                        stack.append(n)
+            out.append(sorted(piece))
+        return out
+
+    groups: List[List[LookGoal]] = []
+    for piece in pieces(idx):
+        # The lattice step: an unknown cell is its lattice cell inset by
+        # uniform_grid.CELL_INSET on every side.
+        g0 = goal_by_id[piece[0]]
+        step = (g0.hi - g0.lo)[:2] + 2.0 * uniform_grid.CELL_INSET
+        k = [int(math.floor(max_side / float(step[a]) + 1e-6)) for a in (0, 1)]
+        if min(k) < 1:
+            continue
+        i0 = [min(idx[c][a] for c in piece) for a in (0, 1)]
+        blocks: Dict[tuple, List[str]] = {}
+        for c in piece:
+            blocks.setdefault(((idx[c][0] - i0[0]) // k[0], (idx[c][1] - i0[1]) // k[1]),
+                              []).append(c)
+        for key in sorted(blocks):
+            for part in pieces(blocks[key]):
+                if len(part) > 1:
+                    groups.append([goal_by_id[c] for c in part])
+    return groups
 
 
 def object_goal(boxel) -> LookGoal:
@@ -528,11 +639,15 @@ class LookViews:
         return out
 
     def _certify(self, cam, goal: LookGoal, v, goals, movable, registry,
-                 require_clear: bool = False) -> Optional[Cert]:
+                 require_clear: bool = False,
+                 members: Optional[Sequence[LookGoal]] = None) -> Optional[Cert]:
         """Stage 2 for one candidate pose: IK, collision, one render.
         ``require_clear``: the goal already has a clear view, so a further
         viewpoint is only worth having if it is clear too.  The
-        configuration is named after its joints (config_name)."""
+        configuration is named after its joints (config_name).
+        ``members``: the cells of a group (the full grid; ``goal`` is then
+        its group_goal): the render must reveal every one of them, and with
+        ``require_clear`` every one clear."""
         ee = cam @ np.linalg.inv(self.views._ee_to_camera())
         if self.reachable is not None and not self.reachable(ee[:3, 3]):
             self.last_stats['unreachable'] += 1
@@ -553,8 +668,9 @@ class LookViews:
             return None
         reveals = self._statuses(goals, render, movable, registry)
         self._withdraw(reveals, cam_real)
-        if not reveals[goal.id].revealed or (
-                require_clear and reveals[goal.id].total_frac > goal.tol):
+        if any(not reveals[g.id].revealed or (
+                require_clear and reveals[g.id].total_frac > g.tol)
+               for g in (members or (goal,))):
             self.last_stats['render_rejected'] += 1
             return None
         return Cert(RobotConfig(joint_positions=np.asarray(q),
@@ -571,11 +687,20 @@ class LookViews:
             out.append(b)
         return out
 
-    def _rank(self, goal: LookGoal, free, used: set):
+    def _rank(self, goal: LookGoal, free, used: set, height: Optional[float] = None):
+        # ``height`` (the full grid's group look, _group_views): among the
+        # boxels at the same horizontal distance, the one whose height range
+        # lies nearest that camera height first.  The full grid's free space
+        # is single cells, so without it the boxels tried are the lowest
+        # cells of the column over the centre, too low to frame a group.
         def key(b):
             lo, hi = np.asarray(b.min_corner), np.asarray(b.max_corner)
             d = np.maximum(np.maximum(lo[:2] - goal.centre[:2], goal.centre[:2] - hi[:2]), 0.0)
             vol = float(np.prod(hi - lo))
+            if height is not None:
+                gap = max(float(lo[2]) - height, height - float(hi[2]), 0.0)
+                return (round(float(np.hypot(d[0], d[1])), 3), round(gap, 3),
+                        -round(vol, 6), b.id)
             return (round(float(np.hypot(d[0], d[1])), 3), -round(vol, 6), b.id)
         return sorted((b for b in free if b.id not in used), key=key)
 
@@ -595,7 +720,8 @@ class LookViews:
                            'left_boxel': 0, 'render_rejected': 0, 'refuted': 0,
                            'stage1': 0,
                            'goals': 0, 'certified': 0, 'no_view': [],
-                           'placement_facts': 0, 'build_s': 0.0}
+                           'placement_facts': 0, 'build_s': 0.0,
+                           'groups': 0, 'group_views': 0, 'group_cells': 0}
         t_start = time.perf_counter()
         table_z = float(self.env.table_surface_height)
         goals: List[LookGoal] = ([region_goal(b) for b in sorted(regions, key=lambda b: b.id)]
@@ -614,7 +740,14 @@ class LookViews:
             cur = self._certify_current(current_config, free, goals, movable, registry)
             if cur is not None:
                 certs.append(cur)
+            # The full grid: the groups of cells first; a cell a group view
+            # reveals clear needs no one-cell view (module docstring).
+            covered = (self._group_views(certs, goals, free, boxes, movable, registry,
+                                         here_cam, ee_inv, table_z)
+                       if GRID_LOOK == 'group' and uniform_grid.cells_only(self.env) else set())
             for goal in goals:
+                if goal.id in covered:
+                    continue
                 def clear_boxels(goal=goal):
                     return {c.boxel for c in certs
                             if c.reveals[goal.id].revealed
@@ -656,6 +789,75 @@ class LookViews:
                                extent_classes or {}, place_cells or [])
         self.last_stats['build_s'] = time.perf_counter() - t_start
         return facts, self.last_stats
+
+    def _group_views(self, certs: List[Cert], goals, free, boxes, movable, registry,
+                     here_cam, ee_inv, table_z: float) -> set:
+        """The full grid's group looks (module docstring), by the one-goal
+        rule of facts() with the group in place of the goal: viewpoint boxels
+        ranked by distance to the group's centre and then by how near their
+        height lies to the camera height that frames the group (_rank's
+        ``height``), at most LOOK_BOXELS_RANKED of them tried until
+        LOOK_BOXELS_PER_GOAL give a view that reveals every cell clear, the
+        best LOOK_TRIES candidates of each through stage 2, where the render
+        must reveal every cell (_certify's ``members``).  The views go into
+        ``certs``.  Returns the cells that a view revealing their whole group
+        reveals clear."""
+        covered: set = set()
+        groups = cell_groups(goals, LOOK_GROUP_MAX_SIDE_M)
+        self.last_stats['groups'] = len(groups)
+        for members in groups:
+            aim = group_goal(members)
+            tol = {g.id: g.tol for g in members}
+
+            def whole(c, clear=False, tol=tol):
+                return all(c.reveals[i].revealed
+                           and (not clear or c.reveals[i].total_frac <= t)
+                           for i, t in tol.items())
+
+            used = {c.boxel for c in certs if whole(c)}
+            others = [g for g in goals if g.id not in tol]
+            # The camera height that frames the group, where _positions can
+            # put it: over the bodies near the centre by the band's clearance,
+            # under the band's top.
+            height = float(np.clip(float(aim.hi[2]) + self._ideal_height(aim),
+                                   self._floor_at(aim.centre[:2], boxes, table_z)
+                                   + LOOK_BAND_CLEARANCE_M,
+                                   table_z + LOOK_BAND_TOP_M))
+            tried = 0
+            for v in self._rank(aim, free, used, height):
+                clear = {c.boxel for c in certs if whole(c, True)}
+                if len(clear) >= LOOK_BOXELS_PER_GOAL or tried >= LOOK_BOXELS_RANKED:
+                    break
+                tried += 1
+                require_clear = bool(clear)
+                cands = self._candidates(aim, v, boxes, table_z)
+                self.last_stats['stage1'] += len(cands)
+                scored = []
+                for i, cam in enumerate(cands):
+                    if not self._reachable_cam(cam, ee_inv):
+                        self.last_stats['unreachable'] += 1     # never reaches stage 2
+                        continue
+                    # The group's own frame first: a pose that cannot hold
+                    # every cell needs no score against the other goals.
+                    view, proj = robot_utils.wrist_camera_matrices(cam)
+                    if self._probe(aim, cam[:3, 3], view, proj, boxes, True)[0] > aim.tol:
+                        continue
+                    key, ok = self._score(cam, aim, others, boxes, here_cam)
+                    if ok and (key[1] or not require_clear):
+                        scored.append((key, i))
+                scored.sort(key=lambda t: t[0], reverse=True)   # stable: ties keep order
+                for _key, i in scored[:LOOK_TRIES]:
+                    got = self._certify(cands[i], aim, v, goals, movable, registry,
+                                        require_clear, members)
+                    if got is not None:
+                        certs.append(got)
+                        self.last_stats['group_views'] += 1
+                        break
+            for c in certs:
+                if whole(c):
+                    covered.update(i for i, t in tol.items() if c.reveals[i].total_frac <= t)
+        self.last_stats['group_cells'] = len(covered)
+        return covered
 
     def _camera_pose_at(self, q) -> np.ndarray:
         saved = self.views._arm()
