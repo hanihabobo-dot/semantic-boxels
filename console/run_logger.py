@@ -58,6 +58,25 @@ from pipeline_args import parse_pipeline_args
 if TYPE_CHECKING:
     from world.boxel_data import BoxelRegistry
 
+
+def _own_seg_stats() -> dict:
+    """cc_segfix: this run's own segmentation counts.  The mode is what the
+    images used: 'own', or 'oracle (env opts out)' when only an environment
+    that opts out of the own segmentation (the find_dice bridge) took
+    images, which are then the simulator's mask."""
+    from sensing import own_segmentation
+    stats = dict(own_segmentation.RUN_STATS)
+    oracle_images = stats.pop('oracle_images', 0)
+    mode = 'oracle (env opts out)' if oracle_images and not stats.get('images') else 'own'
+    return {'mode': mode, 'depth_noise': own_segmentation.DEPTH_NOISE, **stats}
+
+
+def _truth_reads() -> dict:
+    """This run's reads of simulator truth by label (console/truth_tripwire.py);
+    {'mode': 'off'} when the tripwire did not run."""
+    from console import truth_tripwire
+    return truth_tripwire.summary()
+
 QUIET = logging.WARNING
 NORMAL = logging.INFO
 VERBOSE = logging.DEBUG
@@ -740,6 +759,11 @@ def report_run_outcome(
                 # executed across all replans (any outcome).
                 "n_sense_actions": sense_count,
                 **({"m8": m8_stats} if m8_stats is not None else {}),
+                # cc_segfix: the own segmentation's counts (images, clusters
+                # by naming rule, unnamed clusters, table plane fits).
+                "own_segmentation": _own_seg_stats(),
+                # --truth-tripwire: the reads of simulator truth, by label.
+                "truth_reads": _truth_reads(),
                 "total_planning_time_s": round(total_plan_time, 3),
                 "per_call_planning_time_s": [round(t, 3) for t in plan_times],
                 # Audit #40: structured physics-vs-symbolic failure log

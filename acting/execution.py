@@ -37,13 +37,14 @@ import os
 import time
 from collections import namedtuple
 from dataclasses import dataclass
-from typing import Optional, Set, Tuple
+from typing import Dict, Optional, Set, Tuple
 
 import numpy as np
 import pybullet as p
 
 from console import telemetry          # #P1 F17 world telemetry (no-op unless armed)
 from world import world_eye          # textual world/belief/camera snapshots (no-op unless armed)
+from world import own_eye            # cc_segfix: own segmentation on or off
 from world.boxel_data import BoxelData, BoxelType
 from console.run_logger import ledger_event, provenance, provenance_channel
 from sensing.perception import (DETECTION_MIN_PIXELS, DETECTION_SUPPORT_SNAP,
@@ -274,7 +275,8 @@ def sense_shadow_from_render(shadow_boxel, target_pybullet_id,
             interceptor_counts.get(hit_obj_id, 0) + 1
         if hit_obj_id == target_pybullet_id:
             return "found_target", 0.0, set(), None, interceptor_counts
-        if hit_obj_id in occ_set:
+        # An unidentified surface (own segmentation) blocks like an occluder.
+        if hit_obj_id in occ_set or hit_obj_id == own_eye.UNIDENTIFIED:
             occluder_hits += 1
             blocked_targets.append((ray_tos[i], ray_slice[i]))
             blocked_per_slice[ray_slice[i]] += 1
@@ -1197,6 +1199,15 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     # the gripper").  obj_id already resolved at the top of
     # execute_pick (for the AABB read that drives contact_z and the
     # close_gripper target).
+    if own_eye.uses_own(env):
+        # cc_segfix: the held body is the one both pads touch (physical
+        # contact, simulator side), not the body bound to the planned name:
+        # a pick aimed by a wrong belief holds whatever it closed on.
+        _pad_body = held_body_from_pads(robot_id, _static_ids)
+        if _pad_body is not None and _pad_body != obj_id:
+            print(f"    [segfix] the pads closed on body {_pad_body}, not the "
+                  f"body bound to {obj_name} ({obj_id}): holding body {_pad_body}")
+            obj_id = _pad_body
     grip_contacts = p.getContactPoints(bodyA=robot_id, bodyB=obj_id)
     pad_links = {c[3] for c in grip_contacts
                  if c[3] in robot_model().finger_joints}
@@ -1318,6 +1329,20 @@ def execute_pick(robot_id, env, obj_name, obj_pos, grasp, config, gui,
     final_config = RobotConfig(joint_positions=actual_joints,
                                name="post_pick_contact")
     return PickResult(obj_id, final_config, frozenset())
+
+
+def held_body_from_pads(robot_id, static_ids) -> Optional[int]:
+    """cc_segfix: the body both finger pads touch (most pad normal force),
+    None if no body touches both.  Simulator side: a contact query."""
+    pads = set(robot_model().finger_joints)
+    seen: Dict[int, Tuple[set, float]] = {}
+    for c in p.getContactPoints(bodyA=robot_id):
+        if c[3] in pads and c[2] != robot_id and c[2] not in static_ids:
+            links, nf = seen.get(c[2], (set(), 0.0))
+            links.add(c[3])
+            seen[c[2]] = (links, nf + float(c[9]))
+    both = [(nf, b) for b, (links, nf) in seen.items() if links == pads]
+    return max(both)[1] if both else None
 
 
 def pick_contact_floor(env) -> float:
@@ -1521,13 +1546,15 @@ def execute_place(robot_id, env, obj_name, place_pos, grasp, config,
     # and plan_motion certifies trajectories through where it actually
     # sits.  #P1 WP2c: the mirror is the BELIEF — the release
     # observation's centre when the camera saw the placed object, else
-    # the intended destination (cell centre, bottom on the table).
-    if held_body_id is not None and held_body_id in env._gui_to_plan:
+    # the intended destination (cell centre, bottom on the table).  The
+    # twin moved is the placed name's model, whichever body the pads held.
+    _twin = env.objects[obj_name].object_id if obj_name in env.objects else held_body_id
+    if held_body_id is not None and _twin in env._gui_to_plan:
         _mirror = (_obs_centre if _obs_centre is not None
                    else np.array([place_pos[0], place_pos[1],
                                   table_z + float(rigid_ext[2]) / 2.0]))
         p.resetBasePositionAndOrientation(
-            env._gui_to_plan[held_body_id], [float(v) for v in _mirror],
+            env._gui_to_plan[_twin], [float(v) for v in _mirror],
             [0.0, 0.0, 0.0, 1.0], physicsClientId=env.plan_client_id)
 
     # Read actual joint state to prevent drift accumulation (audit #86).
@@ -1780,12 +1807,14 @@ def execute_stack(robot_id, env, obj_name, on_obj_name, grasp, config,
     # certify trajectories straight through the new tower.
     # #P1 WP2c: the mirror is the BELIEF — the release observation's
     # centre when the camera saw the stacked object, else the intended
-    # destination on the support's estimated top.
-    if held_body_id in env._gui_to_plan:
+    # destination on the support's estimated top.  The twin moved is the
+    # stacked name's model, whichever body the pads held.
+    _twin = env.objects[obj_name].object_id if obj_name in env.objects else held_body_id
+    if _twin in env._gui_to_plan:
         _mirror = (_obs_centre if _obs_centre is not None
                    else np.array([sup_cx, sup_cy, target_obj_z]))
         p.resetBasePositionAndOrientation(
-            env._gui_to_plan[held_body_id], [float(v) for v in _mirror],
+            env._gui_to_plan[_twin], [float(v) for v in _mirror],
             [0.0, 0.0, 0.0, 1.0], physicsClientId=env.plan_client_id)
 
     actual_joints = np.array(

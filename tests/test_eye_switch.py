@@ -127,17 +127,20 @@ def test_without_the_switch_the_camera_is_the_bases(env):
 
 def test_the_first_image_is_the_wrist_render_at_the_start_configuration(env):
     """Pixel for pixel: the env's own render path, with the switched
-    attributes, and the look's wrist render give one image."""
+    attributes, and the look's wrist render give one depth image.  The env's
+    label image is the own segmentation's (cc_segfix: no simulator mask is
+    asked for, test_own_segmentation): it has the image's shape and shows
+    the scene."""
     robot = env.objects['robot'].object_id
     assert arm_eye.place_arm(env, START)
     cam = arm_eye.use_start_view(env)
     assert np.allclose(cam['camera_pose'], robot_utils.wrist_camera_pose(robot, env.client_id))
     _dets, _rgb, depth_buffer, seg = env.detect_objects()
-    wcam, wbuf, wdepth_m, wseg, wview, wproj = observe_views.wrist_render(env.client_id, robot)
+    wcam, wbuf, wdepth_m, _wseg, wview, wproj = observe_views.wrist_render(env.client_id, robot)
     assert env._view_and_projection_matrices() == (wview, wproj)
     assert depth_buffer.shape == (robot_utils.WRIST_CAMERA_HEIGHT, robot_utils.WRIST_CAMERA_WIDTH)
     assert np.array_equal(depth_buffer, wbuf)
-    assert np.array_equal(seg, wseg)
+    assert seg.shape == depth_buffer.shape
     assert np.allclose(env._depth_buffer_to_meters(depth_buffer), wdepth_m, rtol=0, atol=1e-12)
     assert (seg >= 0).any(), 'the image shows nothing of the scene'
     assert np.allclose(wcam, cam['camera_pose'])

@@ -10,6 +10,7 @@ from sensing import arm_eye
 from sensing import pose_belief
 from world.boxel_data import BoxelType
 from sensing.perception import DETECTION_MIN_PIXELS, first_surface_interceptors
+from world.own_eye import UNIDENTIFIED
 
 
 def _observe_release(env, dropped_name, expected_top_z=None, rigid_ext=None,
@@ -111,16 +112,16 @@ def frame_judgement(view, bd, det) -> str:
 def detection_complete(env, box_min, box_max, det, render) -> bool:
     """M8 A: a COMPLETE detection has at least DETECTION_MIN_PIXELS, its
     box lattice (3 x 3 x 3) all in view, and no lattice point hidden by
-    the robot or by another registered body (the seg-mask id of the
-    surface in front, the identity map's ids)."""
+    the robot, by another registered body or by an unidentified surface
+    (the label image's id of the surface in front)."""
     if render is None or det is None or det.pixel_count < DETECTION_MIN_PIXELS:
         return False
     g = [np.linspace(float(box_min[k]), float(box_max[k]), 3) for k in range(3)]
     pts = np.array([[x, y, z] for x in g[0] for y in g[1] for z in g[2]])
     icp, hids, in_view = first_surface_interceptors(pts, render[0], render[1],
                                                     render[2], render[3])
-    others = {info.object_id for n, info in env.objects.items()
-              if n not in ("plane", "table")} - {int(det.body_id)}
+    others = ({info.object_id for n, info in env.objects.items()
+               if n not in ("plane", "table")} - {int(det.body_id)}) | {UNIDENTIFIED}
     return bool(np.all(in_view) and not np.any(icp & np.isin(hids, list(others))))
 
 

@@ -13,6 +13,7 @@ from sensing import look_views
 from sensing import observe_views
 from sensing import pose_belief
 from acting import robot_utils
+from world import own_eye
 from world.boxel_data import BoxelData, BoxelRegistry, BoxelType
 
 OCC = dict(centre=(0.10, 0.0), half=(0.05, 0.05, 0.075))
@@ -44,9 +45,13 @@ def world():
     die = _box(cid, DIE['centre'], DIE['half'])
     objs = {n: SimpleNamespace(object_id=b) for n, b in
             (('plane', plane), ('robot', robot), ('occluder', occ), ('die', die))}
+    # _urdf_loads: the robot's load as BoxelTestEnv records it, from which the
+    # own segmentation's self filter loads the robot alone (own_eye.SelfFilterModel).
     env = SimpleNamespace(client_id=cid, plan_client_id=cid, plan_robot_id=robot,
                           objects=objs,
                           _gui_to_plan={b: b for b in (plane, robot, occ, die)},
+                          _urdf_loads={robot: (('franka_panda/panda.urdf', [-0.4, 0.0, 0.0]),
+                                               {'useFixedBase': True})},
                           table_surface_height=0.0)
     saved = dict(pose_belief.SWITCHES)
     pose_belief.SWITCHES.update({k: True for k in saved})
@@ -73,6 +78,7 @@ def world():
                           lv=look_views.LookViews(views))
     pose_belief.SWITCHES.clear()
     pose_belief.SWITCHES.update(saved)
+    own_eye.close(env)
     p.disconnect(cid)
 
 

@@ -12,8 +12,10 @@ the stack above it, and whether its view and projection matrices are the
 wrist camera's at the forward kinematics of that client's robot at that
 moment (G20's wrist clause, tampura_bridge/gate_hooks.py _make_camera, with
 its tolerance GateConfig.camera_tol).  The robots are the env's own in
-env.client_id and the plan twin's in env.plan_client_id; a render in any
-other client has no robot and fails.
+env.client_id, the plan twin's in env.plan_client_id and the own
+segmentation's robot model in the eye's own client (its self filter renders
+the robot alone with the image's matrices); a render in any other client
+has no robot and fails.
 
 Writes renders.tsv (one row per render) and summary.json into --out, prints
 every render that is not the wrist camera at its FK pose, and exits 1 when
@@ -95,16 +97,27 @@ class RenderLog:
         self.rows = []
         self.robots = {}
         self.sides = {}
+        self.envs = []
         self._real = None
 
     def watch(self, env):
         """The robots of an env: its own in env.client_id, the plan twin's
-        in env.plan_client_id."""
+        in env.plan_client_id, and the own segmentation's robot model in the
+        eye's own client (world/own_eye.SelfFilterModel, made at the first image:
+        looked up at each render)."""
         self.robots[env.client_id] = env.objects['robot'].object_id
         self.sides[env.client_id] = 'executing'
         if getattr(env, 'plan_robot_id', None) is not None:
             self.robots[env.plan_client_id] = env.plan_robot_id
             self.sides[env.plan_client_id] = 'plan twin'
+        self.envs.append(env)
+
+    def _robot_and_side(self, client):
+        for env in self.envs:
+            model = getattr(env, '_own_robot_model', None)
+            if model is not None and model.client == client:
+                return model.body, 'self filter'
+        return self.robots.get(client), self.sides.get(client, 'other')
 
     def install(self):
         real = self._real = pybullet.getCameraImage
@@ -114,11 +127,11 @@ class RenderLog:
             client = kwargs.get('physicsClientId', 0)
             view = _arg(args, kwargs, 2, 'viewMatrix')
             proj = _arg(args, kwargs, 3, 'projectionMatrix')
-            robot = log.robots.get(client)
+            robot, side = log._robot_and_side(client)
             eye = (arm_eye.view_pose(view)[:3, 3].round(4).tolist()
                    if view is not None else None)
             log.rows.append({'k': len(log.rows), 'client': client,
-                             'side': log.sides.get(client, 'other'),
+                             'side': side,
                              'wrist': wrist_rule(view, proj, robot, client),
                              'eye': eye, 'callers': _callers()})
             return real(*args, **kwargs)

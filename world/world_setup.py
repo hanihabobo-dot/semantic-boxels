@@ -268,6 +268,14 @@ def build_registry(st, env, overlay_bodies):
     st.setup.registry = BoxelRegistry()
     for bd in st.setup.all_boxels:
         st.setup.registry.add_boxel(bd)
+    # cc_segfix: the own segmentation associates clusters with the belief's
+    # object boxels, and knows the held object by the name the plan picked.
+    from world import own_eye
+    _eye = own_eye.eye_of(env)
+    _eye.belief_boxes = lambda: {
+        b.id: (np.asarray(b.min_corner, dtype=float), np.asarray(b.max_corner, dtype=float))
+        for b in st.setup.registry.get_object_boxels()}
+    _eye.held_name = lambda: getattr(getattr(st, 'hand', None), 'held_name', None)
     # M8 A: the initial registrations' pose radius (no-op, no render,
     # while every switch is OFF).
     record_initial_detections(env, st.setup.registry)

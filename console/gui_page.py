@@ -72,6 +72,9 @@ MASK_COLOURS = (
     (210, 245, 60), (250, 190, 212), (0, 128, 128), (220, 190, 255),
     (170, 110, 40), (255, 250, 200), (128, 0, 0), (170, 255, 195),
     (128, 128, 0), (255, 215, 180), (0, 0, 128), (169, 169, 169))
+# The label of what the method sees but cannot name (its own segmentation),
+# drawn white.  Also world/own_eye.UNIDENTIFIED; they must stay equal.
+UNIDENTIFIED = -3
 
 _page = None               # the started Page; None means no page (the default)
 last_error = None          # why start() gave None
@@ -218,6 +221,7 @@ def _mask_picture(seg):
     table = np.array(MASK_COLOURS, dtype=np.uint8)
     out = table[np.mod(seg, len(table))]
     out[seg < 0] = 0
+    out[seg == UNIDENTIFIED] = 255          # seen, not named: white
     return out
 
 
@@ -299,15 +303,20 @@ class Page:
 
     # ----- handed over by the run's main thread ------------------------------
 
-    def offer_render(self, width, height, rgb, depth, seg, near, far, kind):
+    def offer_render(self, width, height, rgb, depth, seg, near, far, kind,
+                     own_segmentation=False):
         """The latest render of the robot's camera, for the page's three
         pictures: getCameraImage's pixel arrays as they came (rgb with its
-        alpha, the raw depth buffer, the body ids) and the camera's near and
+        alpha, the raw depth buffer), `seg` (below) and the camera's near and
         far planes.  `kind` says what the render was: 'observation' (the
         robot's own detection render) or 'display' (the render a window run
         makes for show after a plan or a step).  Copies are kept, the
         caller's arrays are not touched, and a failure here never reaches
         the run: the page keeps its last pictures.
+
+        `own_segmentation` says what `seg` is, and with it the third
+        picture's caption: True, the method's own label image
+        (world/own_eye.py); False (the default), the simulator's id mask.
 
         The same moments (after a plan, after a step, every observation) are
         when the page looks at the registry it follows once more
@@ -322,6 +331,7 @@ class Page:
                 'seg': np.array(seg, dtype=np.int32).reshape(h, w),
                 'near': float(near), 'far': float(far),
                 'kind': str(kind), 'size': [w, h],
+                'own_segmentation': bool(own_segmentation),
                 'clock': time.strftime('%H:%M:%S'), 'wall': time.time(),
                 'plan': None, 'step': None, 'action': None,
             }
@@ -459,7 +469,7 @@ class Page:
             if 'depth_m' not in cam:
                 cam['depth_m'] = _depth_span(cam['depth'], cam['near'], cam['far'])
             meta = {k: cam[k] for k in ('version', 'kind', 'size', 'clock', 'plan',
-                                        'step', 'action', 'depth_m')}
+                                        'step', 'action', 'depth_m', 'own_segmentation')}
             meta['age_s'] = round(time.time() - cam['wall'], 1)
         if snap is not None:
             self._served = (time.monotonic(), int(snap.get('seq', 0)))
@@ -775,7 +785,7 @@ body.bigbox main { grid-template-rows: auto minmax(0, 1fr); }
     <div class="camrow" id="camrow">
       <figure><img class="shot" id="cam-rgb" alt=""><figcaption>colour</figcaption></figure>
       <figure><img class="shot" id="cam-depth" alt=""><figcaption id="cap-depth">depth, near is bright</figcaption></figure>
-      <figure><img class="shot" id="cam-mask" alt=""><figcaption>mask, one colour for each body</figcaption></figure>
+      <figure><img class="shot" id="cam-mask" alt=""><figcaption id="cap-mask">mask, one colour for each body</figcaption></figure>
     </div>
   </section>
   <section id="boxels" aria-label="the world as boxels">
@@ -867,6 +877,7 @@ function startOver() {
   for (const name of ['rgb', 'depth', 'mask']) $('cam-' + name).src = BLANK;
   empty('camline', "The robot's camera: no picture yet");
   empty('cap-depth', 'depth, near is bright');
+  empty('cap-mask', 'mask, one colour for each body');
   for (const id of ['log', 'art', 'head', 'info', 'status', 'counts', 'boxnews', 'boxtip', 'shadowlog']) empty(id);
   bx.version = -1; bx.meta = null; bx.boxes = new Map(); bx.ghosts = []; bx.ground = null; bx.news = null;
   bx.hover = null; bx.view = null; bx.dirty = true;
@@ -941,6 +952,9 @@ function show(s) {
     $('cap-depth').textContent = m.depth_m
       ? 'depth, near is bright (' + m.depth_m[0].toFixed(2) + ' to ' + m.depth_m[1].toFixed(2) + ' m)'
       : 'depth, near is bright';
+    $('cap-mask').textContent = m.own_segmentation
+      ? 'our segmentation, last picture taken'
+      : 'mask, one colour for each body';
   }
   if (m) { cam = m; camAt = performance.now() - m.age_s * 1000; }
   // the boxels are fetched only when the run says they changed

@@ -100,7 +100,7 @@ class SetupState:
                  'goal', 'shadow_occluder_map', 'boxel_to_pybullet',
                  'object_body_ids', 'planner_support_body_ids',
                  'support_body_ids', 'body_id_to_name', 'belief', 'planner',
-                 'planner_target_objects', 'boxel_centers', '_target_body_id',
+                 'planner_target_objects', 'boxel_centers',
                  'pick_blockers')
 
     # bound by: EpisodeState (the parameter of main), modes_from_args
@@ -241,9 +241,6 @@ class SetupState:
     # read by: _integrity_after, plan_or_stop, do_move, do_sense, do_observe,
     #   do_look, do_pick, do_place, do_stack
     boxel_centers: object
-    # bound by: main
-    # read by: _loop_done
-    _target_body_id: object
     # bound by: modes_from_args (Part A of PLAN_BLOCKED_PICK.md, True with
     #   --pick-blockers on)
     # read by: modes_from_args, check_domain_matches_switches, build_planner,
@@ -296,7 +293,8 @@ class Counts:
 
 class Hand:
     """What the gripper holds, as the dispatcher verified it."""
-    __slots__ = ('held_body_id', 'held_object_boxel_id', 'held_grasp_xy')
+    __slots__ = ('held_body_id', 'held_object_boxel_id', 'held_grasp_xy',
+                 'held_name')
 
     # bound by: start_loop, do_move, do_pick, do_place, do_stack
     # read by: _readback_config, _integrity_after, _loop_done, plan_or_stop,
@@ -309,6 +307,12 @@ class Hand:
     # bound by: start_loop, do_pick
     # read by: _readback_config
     held_grasp_xy: object
+    # The held object's name: the name the plan picked (the belief's);
+    # held_body_id stays the simulator side's handle.
+    # bound by: start_loop, do_move, do_pick, do_place, do_stack
+    # read by: _readback_config, _integrity_after, _loop_done, plan_or_stop,
+    #   dispatch_step, do_move, do_pick, report_episode
+    held_name: object
 
 
 class Arm:

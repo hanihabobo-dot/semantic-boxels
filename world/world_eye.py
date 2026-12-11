@@ -23,9 +23,11 @@ before every executed action, every sense observation, and the final
 state), not per simulation step — the F17 telemetry stream already covers
 physics at frame rate.  Cost: a few milliseconds per snapshot without a
 camera view; one TinyRenderer pass (~0.2 s) when a view is requested and
-no render is supplied.  Ground truth (true poses, the segmentation mask)
-is read here ONLY for logging: nothing in this module feeds the registry,
-the belief or the planner (same contract as telemetry.py).
+no render is supplied.  Ground truth (true poses, and the simulator's
+segmentation mask where the environment opts out of the own
+segmentation) is read here ONLY for logging: nothing in this module
+feeds the registry, the belief or the planner (same contract as
+telemetry.py).
 
 Module API mirrors telemetry.py: ``enable`` / ``disable`` / ``snapshot`` /
 ``is_active``; every call is a no-op while disabled.
@@ -43,6 +45,7 @@ import numpy as np
 import pybullet as p
 
 from console import telemetry
+from world import own_eye
 from world.boxel_data import BoxelType
 from sensing.perception import first_surface_interceptors
 from acting.robot_utils import robot_model   # #P4 B3(a): indices by name
@@ -346,7 +349,8 @@ class WorldEye:
                     _, _, rgba, _, _ = p.getCameraImage(
                         width=w, height=h, viewMatrix=view_m,
                         projectionMatrix=proj_m,
-                        renderer=p.ER_BULLET_HARDWARE_OPENGL)
+                        renderer=p.ER_BULLET_HARDWARE_OPENGL,
+                        **own_eye.render_flags(self.env))
                     img = Image.fromarray(
                         np.asarray(rgba, dtype=np.uint8).reshape(h, w, 4)[:, :, :3])
                     if w > 960:
@@ -392,7 +396,11 @@ class WorldEye:
             seg = render[1]
         elif with_view or save_image:
             try:
-                dets, rgb_img, depth_buf, seg = self.env.detect_objects()
+                # The method's own look, taken for this log only: no_trace
+                # puts the eye's state back after it, so the images the
+                # method takes later are those of a run without this log.
+                with own_eye.no_trace(self.env):
+                    dets, rgb_img, depth_buf, seg = self.env.detect_objects()
                 if detections is None:
                     detections = dets
                 if rgb is None:

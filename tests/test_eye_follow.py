@@ -336,9 +336,12 @@ def test_after_the_first_image_every_env_render_is_the_wrist_where_the_arm_stand
     pose = robot_utils.wrist_camera_pose(robot, env.client_id)
     wview, wproj = robot_utils.wrist_camera_matrices(pose)
     sview, _ = robot_utils.wrist_camera_matrices(start['camera_pose'])
-    assert len(renders) == 2                                     # DIRECT: no GUI pane
+    # DIRECT: no GUI pane.  Each image, then the own segmentation's self
+    # filter: the robot's model alone, with the image's matrices, in the
+    # eye's own client (world/own_eye.py).
+    model = env._own_robot_model
+    assert [client for _, _, client in renders] == [env.client_id, model.client] * 2
     for view, proj, client in renders:
-        assert client == env.client_id
         assert np.allclose(view, wview, rtol=0, atol=1e-6)
         assert np.allclose(proj, wproj, rtol=0, atol=1e-6)
         assert not np.allclose(view, sview, rtol=0, atol=1e-3)   # not the start view
@@ -721,10 +724,13 @@ def test_the_audit_hook_records_each_render_with_its_verdict(env):
         p.getCameraImage(32, 24, sview, sproj, physicsClientId=env.client_id)
     finally:
         log.uninstall()
+    # The image, the own segmentation's self filter (the robot's model at the
+    # robot's joints, in the eye's own client), the start view.
     assert [(r['side'], r['wrist']) for r in log.rows] == [('executing', True),
+                                                          ('self filter', True),
                                                           ('executing', False)]
     assert 'detect_objects' in log.rows[0]['callers']
-    assert [r['k'] for r in log.bad()] == [1]
+    assert [r['k'] for r in log.bad()] == [2]
 
 
 def test_the_audit_runs_the_scene_run_boxels_builds():
