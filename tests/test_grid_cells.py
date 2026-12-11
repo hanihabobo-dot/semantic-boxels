@@ -399,7 +399,10 @@ def test_the_cell_size_is_a_parameter_in_cm():
     assert ug.CELL_M == pytest.approx(0.02)
     ug.configure_cell(None)
     assert ug.CELL_M is None
-    for bad in (0, -3, 80):
+    ug.configure_cell(80)                                # the size series' largest cell
+    assert ug.CELL_M == pytest.approx(0.80)
+    ug.configure_cell(None)
+    for bad in (0, -3, 81):
         with pytest.raises(ValueError):
             ug.configure_cell(bad)
 

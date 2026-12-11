@@ -98,8 +98,8 @@ def configure_cell(cm) -> None:
         CELL_M = None
         return
     v = float(cm)
-    if not 0.5 <= v <= 50.0:
-        raise ValueError(f"--grid-cell-cm must be between 0.5 and 50, got {cm!r}")
+    if not 0.5 <= v <= 80.0:
+        raise ValueError(f"--grid-cell-cm must be between 0.5 and 80, got {cm!r}")
     CELL_M = v / 100.0
 
 
