@@ -63,7 +63,7 @@ def test_contact_target_is_the_executors_rule(world):
     cell = _cell('free_near', BASE[0] + 0.45, -0.2)
     s = _streams(cid, robot, [cup, cell])
     g = _grasp()
-    # A pick: the cup's own top minus 5 mm (above the 35 mm floor).
+    # A pick: the cup's own top minus 5 mm (above the default floor).
     pick = s.contact_target('cup', cup, g)
     assert pick[2] == pytest.approx(CUP[1] - 0.005)
     assert pick[:2] == pytest.approx(cup.center[:2])

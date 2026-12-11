@@ -3424,6 +3424,14 @@ def main(gui=True, run_logger=None, scene_config=None,
         raise SystemExit("--grid-cell-cm needs --grid-scope cells")
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
+    # BF#78: the pick's contact floor (--pick-floor-mm), set every run so a
+    # previous main() in the same process does not carry over; not given,
+    # the default execution._FINGER_TIP_DEPTH.  A scene's own floor (D8)
+    # still wins (execution.pick_contact_floor), and build_planner hands the
+    # same floor to the kin stream's contact check.
+    _pick_floor_mm = getattr(args, 'pick_floor_mm', None)
+    execution.PICK_FLOOR = (execution._FINGER_TIP_DEPTH if _pick_floor_mm is None
+                            else float(_pick_floor_mm) / 1000.0)
     check_domain_matches_switches(st)
     # The curated console's header (a no-op without console_ui installed).
     _switch_text = ', '.join(f"{k} {'on' if v else 'off'}"
@@ -3684,6 +3692,12 @@ if __name__ == "__main__":
     # --eye-start-tilt, only when given (the joints above are its joints).
     if getattr(args, 'eye_start_tilt', None) is not None:
         run_config["eye_start_tilt"] = args.eye_start_tilt
+    # BF#78: the run's pick contact floor in mm, the value main() sets: the one
+    # given, or not given the default (execution._FINGER_TIP_DEPTH).
+    from acting import execution as _execution
+    _pick_floor_mm = getattr(args, 'pick_floor_mm', None)
+    run_config["pick_floor_mm"] = (round(_execution._FINGER_TIP_DEPTH * 1000.0, 3)
+                                   if _pick_floor_mm is None else float(_pick_floor_mm))
     run_config["lw1"] = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # Plan A; 'off' is written too
     run_config["task_search"] = getattr(args, 'task_search', 'off')   # Plan B; 'off' is written too
     run_config["depth_noise"] = getattr(args, 'depth_noise', 'off')
