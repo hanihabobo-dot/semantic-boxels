@@ -135,8 +135,6 @@ from acting import robot_utils
 from acting import slip_fixes
 from world import interior_regions   # BF#65 option 1 (D6, M2): the region under a cover
 from world import uniform_grid       # --grid-scope all (Hani 8 Dec): the grid over the whole workspace
-from world import shadow_calculator  # --hidden-min-side-mm (Hani 9 Dec): the smallest side of a hidden region
-from world import hidden_grow        # --hidden-min-side-mm, grow: the minimum's check before each plan call
 
 # BF#59 carry_trapezoid (proposals/carry_motion.md 2.2, with loss_dynamics'
 # carry_accel_limit merged into it by both reviews; STATE.md candidate 5).
@@ -1576,18 +1574,6 @@ def plan_or_stop(st, env, execution):
                   f"{len(st.setup.registry.get_free_space_boxels())} free, "
                   f"{len(st.setup.registry.get_shadow_boxels())} unknown, "
                   f"{len(_occ)} occupied")
-        if hidden_grow.active(env):
-            # --hidden-min-side-mm, grow: the minimum's proof on what this
-            # plan call sees (the smallest side, shared and free volume).
-            _chk = hidden_grow.check(st.setup.registry)
-            st.counts.boxel_counts_per_replan[-1]["hidden_min_side"] = _chk
-            print(f"  [hidden-min-side] plan {st.counts.plan_count}: "
-                  f"{_chk['n_lateral_hidden']} lateral hidden regions, smallest x or y side "
-                  f"{(_chk['smallest_side_m'] or 0.0) * 100:.1f} cm (minimum "
-                  f"{_chk['hidden_min_side_m'] * 100:.1f}), under it {_chk['under_min']}; "
-                  f"hidden {_chk['hidden_l']:.2f} l; in two hidden regions "
-                  f"{_chk['shared_by_two_hidden_l']:.4f} l; in free boxels "
-                  f"{_chk['hidden_in_free_l']:.4f} l")
     except Exception as e:
         print(f"  WARNING: could not snapshot per-replan boxel counts: {e}")
 
@@ -2228,10 +2214,12 @@ def do_observe(st, env, params):
 def do_look(st, env, params):
     # LOOK (path 9, --look on): one wrist render from a viewpoint
     # boxel.  handle_look_action checks what the PDDL
-    # precondition names and writes what its effects name and
-    # nothing else (look_action.LOOK_SPEC); the strikes are this
-    # loop's rules.  The plan goes on when the unconditional
-    # effects hold in the belief, else the loop replans.
+    # precondition names and writes what its effects name
+    # (look_action.LOOK_SPEC), and clears the regions the plan did
+    # not name that the render shows completely (its 'sweep'
+    # monitor rule); the strikes are this loop's rules.
+    # The plan goes on when the unconditional effects hold in the
+    # belief, else the loop replans.
     st.counts.look_count += 1
     obj_str = str(params[0])
     look_q = params[2] if st.setup.look_mode == 'centred' else params[3]
@@ -2271,6 +2259,7 @@ def do_look(st, env, params):
                  registered=look_result.registered,
                  blocked=look_result.blocked,
                  shrunk=look_result.shrunk,
+                 swept=look_result.swept,
                  parked=look_result.parked)
     if look_result.stale:
         dispatch_end('stale_precondition')
@@ -3378,16 +3367,6 @@ def main(gui=True, run_logger=None, scene_config=None,
     uniform_grid.configure_cell(getattr(args, 'grid_cell_cm', None))
     if uniform_grid.CELL_M is not None and uniform_grid.SCOPE != 'cells':
         raise SystemExit("--grid-cell-cm needs --grid-scope cells")
-    # Hani 9 Dec: --hidden-min-side-mm, the smallest side a hidden region may
-    # have (world/shadow_calculator.py); set every run.  'grid': build_world
-    # sets it to the grid arm's cell size once that is known.
-    _min_side_mm = getattr(args, 'hidden_min_side_mm', None)
-    shadow_calculator.HIDDEN_MIN_SIDE_FROM_GRID = _min_side_mm == 'grid'
-    shadow_calculator.HIDDEN_MIN_SIDE_AXES = (
-        3 if getattr(args, 'hidden_min_side_axes', 'xy') == 'xyz' else 2)
-    shadow_calculator.HIDDEN_MIN_SIDE_MODE = getattr(args, 'hidden_min_side_mode', 'grow')
-    shadow_calculator.HIDDEN_MIN_SIDE_M = (None if _min_side_mm in (None, 'grid')
-                                           else float(_min_side_mm) / 1000.0)
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
     check_domain_matches_switches(st)
@@ -3639,9 +3618,6 @@ if __name__ == "__main__":
     run_config["grid_scope"] = getattr(args, 'grid_scope', 'free')        # Hani 8 Dec
     if getattr(args, 'grid_cell_cm', None) is not None:                   # Hani 10 Dec; absent when unset
         run_config["grid_cell_cm"] = float(args.grid_cell_cm)
-    run_config["hidden_min_side_mm"] = getattr(args, 'hidden_min_side_mm', None)   # Hani 9 Dec
-    run_config["hidden_min_side_axes"] = getattr(args, 'hidden_min_side_axes', 'xy')
-    run_config["hidden_min_side_mode"] = getattr(args, 'hidden_min_side_mode', 'grow')
     from world import world_placement as _wp                               # Hani 8 Dec: crowded scenes
     run_config["object_spacing_m"] = _wp.OBJECT_SPACING_M
     run_config["scene_scale"] = _wp.SCENE_SCALE                            # Hani 8 Dec: smaller blocks

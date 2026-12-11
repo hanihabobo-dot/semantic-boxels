@@ -62,7 +62,7 @@ CELL_PREFIX = 'cell_'
 CELL_OVERLAP_EPS = 1e-3
 # Unknown cells go in this much smaller on every side, so the free cells next
 # to them (which only touch them) stay free under generate()'s inclusive test
-# (the same 1e-6 m as sensing/arm_eye.merge_cells).
+# (the same 1e-6 m as sensing/arm_eye._TOUCH_M).
 CELL_INSET = 1e-6
 # generate() tests a block of cells against every obstacle at once; a block is
 # this many cell-obstacle pairs at most (memory: 6 bytes a pair).

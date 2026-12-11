@@ -10,6 +10,8 @@ import numpy as np
 import pybullet as p
 from typing import List, Optional
 from world.boxel_data import BoxelData, BoxelType
+from world.cell_merger import merge_free_space_cells
+from world.free_space import clip_box, split_mixed
 
 
 # #P1 F21 (2026-09-18): two AABBs intersect only when they overlap by MORE
@@ -25,20 +27,75 @@ from world.boxel_data import BoxelData, BoxelType
 # (MIN_EXTENT is 1 mm half-extent; targets are >= 3 cm).
 AABB_OVERLAP_EPS = 1e-3
 
-# --hidden-min-side-mm (Hani, 2026-12-09): a hidden piece with an x or y side
-# under this is dropped, a shadow fragment here and an unseen piece in
-# sensing/arm_eye.py (there after its merge).  None: the rules as they were
-# (2 mm here, 1 mm there).  Set every run by test_full_pipeline.main.
-# FROM_GRID ('--hidden-min-side-mm grid'): world_setup.build_world sets the
-# minimum to the cell size of grid + bounding boxels of the scene.
-# AXES ('--hidden-min-side-axes'): 2 tests the x and y sides, 3 the height too.
-# MODE ('--hidden-min-side-mode'): 'grow' makes a piece under the minimum
-# bigger instead (world/hidden_grow.py, at the first observation) and nothing
-# is dropped here; 'drop' is the rule above.
-HIDDEN_MIN_SIDE_M = None
-HIDDEN_MIN_SIDE_FROM_GRID = False
-HIDDEN_MIN_SIDE_AXES = 2
-HIDDEN_MIN_SIDE_MODE = 'grow'
+
+def behind_planes(camera, lo, hi):
+    """The shadow rule (Hani, 10 Dec 2026: built like the unseen space): the
+    space the box [lo, hi] hides from a camera outside it, as half-spaces
+    a @ p + b >= 0 with unit normals, or None when the camera is inside the
+    box.  A point lies in all of them when the ray from the camera to it
+    passes through the box first: beyond every face the camera sees, and
+    inside the planes through the camera and each edge of the box's outline
+    (an edge between a face the camera sees and one it does not).  The
+    rays-from-the-camera idea of calculate_shadow_boxel, for every ray at
+    once."""
+    c = np.asarray(camera, dtype=float)
+    lo = np.asarray(lo, dtype=float)
+    hi = np.asarray(hi, dtype=float)
+    faces, rows, offs = set(), [], []
+    for ax in range(3):
+        if c[ax] < lo[ax]:
+            faces.add((ax, 0))
+            rows.append(np.eye(3)[ax])
+            offs.append(-lo[ax])
+        elif c[ax] > hi[ax]:
+            faces.add((ax, 1))
+            rows.append(-np.eye(3)[ax])
+            offs.append(hi[ax])
+    if not faces:
+        return None
+    centre = (lo + hi) / 2.0
+    ends = (lo, hi)
+    for a1, a2 in ((0, 1), (0, 2), (1, 2)):
+        a3 = 3 - a1 - a2
+        for s1 in (0, 1):
+            for s2 in (0, 1):
+                if ((a1, s1) in faces) == ((a2, s2) in faces):
+                    continue
+                p0 = np.empty(3)
+                p0[a1], p0[a2], p0[a3] = ends[s1][a1], ends[s2][a2], lo[a3]
+                p1 = p0.copy()
+                p1[a3] = hi[a3]
+                n = np.cross(p0 - c, p1 - c)
+                if np.linalg.norm(n) < 1e-12:
+                    continue
+                n /= np.linalg.norm(n)
+                if n @ (centre - c) < 0.0:
+                    n = -n
+                rows.append(n)
+                offs.append(-float(n @ c))
+    return np.array(rows), np.array(offs)
+
+
+def behind_pieces(planes, lo, hi, min_side, max_side):
+    """The shadow rule: the part of the box [lo, hi] behind the caster (planes:
+    behind_planes) in octree pieces (world/free_space.split_mixed, as the
+    unseen space): a node with no volume behind the caster is dropped, a node
+    wholly behind it is kept (an x or y side over max_side halved where the
+    minimum allows), any other node is halved on every side whose halves
+    stay at least min_side long, and one that cannot be halved is kept whole,
+    though the camera sees part of it."""
+    a, b = planes
+    inner = (a, b - 1e-6)
+
+    def nothing_behind(n_lo, n_hi):
+        return clip_box(n_lo, n_hi, inner) is None
+
+    def all_behind(n_lo, n_hi):
+        corners = np.array([[x, y, z] for x in (n_lo[0], n_hi[0])
+                            for y in (n_lo[1], n_hi[1]) for z in (n_lo[2], n_hi[2])])
+        return bool(np.all(corners @ a.T + b >= -1e-9))
+
+    return split_mixed(lo, hi, nothing_behind, all_behind, min_side, max_side)
 
 
 class ShadowCalculator:
@@ -68,11 +125,19 @@ class ShadowCalculator:
         self.table_y_min, self.table_y_max = table_y_range
         # Path 9 (PLAN 11.12): the longest side in x and y a returned fragment
         # may have.  None (the default): the fragments are returned as they
-        # are.  No run mode sets it: the cap was made for a look, which can
-        # only be planned for a region one arm-camera image holds
-        # (observe_views.look_cell_side()); only tests/test_look_cells.py
-        # sets it.
+        # are.  A run with the arm camera sets it to arm_eye.HIDDEN_MAX_SIDE_M
+        # (world_setup.build_world; Hani, 10 Dec 2026);
+        # tests/test_look_cells.py sets it too.
         self.max_fragment_side: Optional[float] = None
+        # The shadow rule (Hani, 10 Dec 2026: built like the unseen space).
+        # None (the default): one box per shadow as the rays make it, cut by
+        # _cap_fragments.  A length, the run's minimum boxel size
+        # (world_setup.build_world sets it with the arm camera): each shadow
+        # box is split where its caster hides only part of it, never into a
+        # piece with a side under this length (behind_pieces), and the pieces
+        # merge with no x or y side over max_fragment_side (_merged), before
+        # the obstacles are taken out and again after.
+        self.split_min_side: Optional[float] = None
 
     def _cap_fragments(self, fragments: List[BoxelData]) -> List[BoxelData]:
         """Cut every fragment longer than max_fragment_side in x or y into
@@ -105,6 +170,28 @@ class ShadowCalculator:
                         surface_z=fr.surface_z,
                     ))
         return out
+
+    def _behind_only(self, shadows: List[BoxelData], obj_boxel: BoxelData) -> List[BoxelData]:
+        """The shadow rule: each box as the octree pieces that hold a part of
+        it behind the caster (behind_pieces), merged under the cap (_merged)."""
+        planes = behind_planes(self.camera_position, obj_boxel.min_corner,
+                               obj_boxel.max_corner)
+        if planes is None:
+            return shadows
+        pieces = [pc for s in shadows
+                  for pc in behind_pieces(planes, s.min_corner, s.max_corner,
+                                          self.split_min_side, self.max_fragment_side)]
+        return self._merged(pieces, obj_boxel.object_name)
+
+    def _merged(self, boxes, caster) -> List[BoxelData]:
+        """Boxes merged by the table's merger (world/cell_merger.py) with no
+        x or y side over max_fragment_side, as this caster's SHADOW boxels."""
+        cells = [BoxelData(boxel_type=BoxelType.FREE_SPACE,
+                           min_corner=np.asarray(lo, dtype=float),
+                           max_corner=np.asarray(hi, dtype=float)) for lo, hi in boxes]
+        return [BoxelData(boxel_type=BoxelType.SHADOW, min_corner=c.min_corner,
+                          max_corner=c.max_corner, created_by_object=caster)
+                for c in merge_free_space_cells(cells, max_side=self.max_fragment_side)]
 
     def calculate_shadow_boxel(self, obj_boxel: BoxelData,
                                obstacles: List[BoxelData],
@@ -365,6 +452,11 @@ class ShadowCalculator:
                     created_by_object=obj_boxel.object_name,
                 ))
 
+        # The shadow rule: only the octree pieces that hold a part the caster
+        # hides from the camera, merged under the cap (_behind_only).
+        if self.split_min_side is not None:
+            initial_shadows = self._behind_only(initial_shadows, obj_boxel)
+
         # --- Step 3: Handle Obstacles (Splitting) ---
         active_shadows = initial_shadows
         
@@ -378,6 +470,11 @@ class ShadowCalculator:
                     next_active.append(shadow)
             active_shadows = next_active
 
+        if self.split_min_side is not None:
+            # The shadow rule: merged again after the obstacles.  No cut to
+            # the cap: a piece the minimum keeps whole may be longer than it.
+            return self._merged([(s.min_corner, s.max_corner) for s in active_shadows],
+                                obj_boxel.object_name)
         return self._cap_fragments(active_shadows)
 
     def _check_aabb_intersection(self, b1: BoxelData, b2: BoxelData) -> bool:
@@ -513,11 +610,6 @@ class ShadowCalculator:
         # 1 mm minimum — reject degenerate slivers from clipping arithmetic.
         MIN_EXTENT = 0.001
         if np.any(extent <= 0) or np.any(extent < MIN_EXTENT):
-            return None
-        # --hidden-min-side-mm: the run's own minimum, on x and y (the height
-        # too under --hidden-min-side-axes xyz; an unseen piece is 4 cm high).
-        if HIDDEN_MIN_SIDE_M is not None and HIDDEN_MIN_SIDE_MODE == 'drop' and np.any(
-                extent[:HIDDEN_MIN_SIDE_AXES] < HIDDEN_MIN_SIDE_M / 2.0 - 1e-9):
             return None
 
         return BoxelData(

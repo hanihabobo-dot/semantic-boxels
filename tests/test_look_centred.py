@@ -134,7 +134,7 @@ def test_every_spec_entry_says_what_python_does():
         assert text, key
     for key, (kind, text) in c['eff'].items():
         assert kind == 'write' and text, key
-    assert set(c['monitor']) == {'M-1'}
+    assert set(c['monitor']) == {'M-1', 'sweep'}
 
 
 # ----- PDDLStream plans with it ------------------------------------------------

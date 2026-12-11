@@ -25,12 +25,16 @@ plan names the one hypothesis ?h and nothing else, so only ?h (a region or the
 object's own boxel) and ?o are written.  CENTRED_SPEC is its contract.
 
 What the action does NOT write (the sense and observe of the tag did): the
-other fragments a render clears beyond the named ones, the re-pose of bodies
-the plan did not name, the free space partition, the strike counters, the lost verdict.  Strikes are loop
-rules (the dispatcher), the lost verdict belongs to the integrity monitor, and
-a body the render shows that has no boxel goes through register_new_detections,
-the function that runs after every action that renders (monitor rule M-1, a
-log row of its own).
+re-pose of bodies the plan did not name, the free space partition, the strike
+counters, the lost verdict.  Strikes are loop rules (the dispatcher), the lost
+verdict belongs to the integrity monitor, and a body the render shows that has
+no boxel goes through register_new_detections, the function that runs after
+every action that renders (monitor rule M-1, a log row of its own).  The
+regions the plan did not name are judged on the same render (Hani, 10 Dec
+2026: "a look should have cleared more than one grid. or made it known or
+free"; monitor rule 'sweep', sweep_unnamed): one the render shows completely,
+without the target, leaves the world model as a named one does; one it shows
+in part stays as it is, whole and unknown (only a named region is cut).
 """
 
 from dataclasses import dataclass, field
@@ -93,9 +97,12 @@ LOOK_SPEC = {
                      "pose_belief.record_detection (wrist), the box re-posed"),
     },
     'eff_cond': {'look_clear', 'Obj'},
-    # Not part of the action: the shared rule run after every render.
+    # Not part of the action: the shared rules run after every render.
     'monitor': {'M-1': "register_new_detections for a body the render shows "
-                       "that has no boxel"},
+                       "that has no boxel",
+                'sweep': "sweep_unnamed: a region the plan did not name "
+                         "that the render shows completely, without the target, "
+                         "leaves the world model; one shown in part stays"},
 }
 
 
@@ -129,7 +136,10 @@ CENTRED_SPEC = {
     },
     'eff_cond': set(),
     'monitor': {'M-1': "register_new_detections for a body the render shows "
-                       "that has no boxel"},
+                       "that has no boxel",
+                'sweep': "sweep_unnamed: a region the plan did not name "
+                         "that the render shows completely, without the target, "
+                         "leaves the world model; one shown in part stays"},
 }
 
 SPECS = {'boxel': LOOK_SPEC, 'centred': CENTRED_SPEC}
@@ -149,6 +159,7 @@ class LookResult:
     parked: List[str] = field(default_factory=list)          # regions parked by strikes
     blocked: List[str] = field(default_factory=list)         # named regions still blocked
     shrunk: List[str] = field(default_factory=list)          # of those, cut to their unseen part
+    swept: List[str] = field(default_factory=list)           # not named, shown completely: cleared
     pose_known: Optional[bool] = None
 
     @property
@@ -309,17 +320,19 @@ def _hidden(region, render, occluder_ids, content, robot_id):
 
 
 def _judge(region, target_pid, render, registry, env, robot_id, supports):
-    """One named region against the look's one render: the outcome of
-    sense_shadow_from_render, and one rule more (PLAN.md 11.14).  The sense
-    takes every surface of a body standing in or at the region for the body
-    in it, and ignores the surface of a support (a tray, in ``supports``)
-    altogether; the look counts the endpoints behind such a body, outside its
-    box, as hidden, so a region the render does not show beyond the sense
-    tolerance is still_blocked (a strike), not contains_nontarget or
-    clear_but_empty (removed).  Only a region with such a body is counted
-    again, on the same render.  Returns the sense's five values, except that
-    a still_blocked region's box is the look's own unseen box (_hidden), the
-    box the handler cuts the region to."""
+    """One region against the look's one render: the outcome of
+    sense_shadow_from_render, counted again with the look's own count
+    (PLAN.md 11.14; Hani, 10 Dec 2026).  The sense takes every surface of a
+    body standing in or at the region for the body in it, ignores the surface
+    of a support (a tray, in ``supports``) altogether, and counts the
+    endpoints outside the image only when a hider hides one of the region's
+    endpoints; the look counts every endpoint outside the image, and every
+    one behind such a body and outside its box, as hidden (_hidden), so a
+    region the render does not show beyond the sense tolerance is
+    still_blocked (a strike when the plan named it), never contains_nontarget
+    or clear_but_empty (removed).  Returns the sense's five values, except
+    that a still_blocked region's box is the look's own unseen box (_hidden),
+    the box the handler cuts a named region to."""
     depth_m, seg, view, proj = render
     occ = _occluder_ids(registry, region, env)
     outcome, frac, bodies, bbox, counts = sense_shadow_from_render(
@@ -327,15 +340,14 @@ def _judge(region, target_pid, render, registry, env, robot_id, supports):
         robot_id=robot_id, support_body_ids=supports)
     if outcome in ('contains_nontarget', 'clear_but_empty', 'still_blocked'):
         content = _content_boxes(registry, region, env)
-        if outcome == 'still_blocked' or content:
-            hidden, box = _hidden(region, render, occ, content, robot_id)
-            if outcome == 'still_blocked':
-                # The look's own unseen box, not the sense's: the sense does
-                # not count the points behind a body standing in or at the
-                # region (a cell's caster), and those were not seen either.
-                return 'still_blocked', frac, set(), box, counts
-            if hidden > SENSE_MARGINAL_BLOCKED_FRACTION:
-                return 'still_blocked', hidden, set(), box, counts
+        hidden, box = _hidden(region, render, occ, content, robot_id)
+        if outcome == 'still_blocked':
+            # The look's own unseen box, not the sense's: the sense does
+            # not count the points behind a body standing in or at the
+            # region (a cell's caster), and those were not seen either.
+            return 'still_blocked', frac, set(), box, counts
+        if hidden > SENSE_MARGINAL_BLOCKED_FRACTION:
+            return 'still_blocked', hidden, set(), box, counts
     return outcome, frac, bodies, bbox, counts
 
 
@@ -359,6 +371,48 @@ def _remove_fragment(sid, registry, belief, viz, shadows, shadow_occluder_map,
     caster = registry.get_boxel(caster_id) if caster_id else None
     if caster is not None and sid in getattr(caster, 'shadow_boxel_ids', []):
         caster.shadow_boxel_ids.remove(sid)
+
+
+@provenance_channel('look_sweep_render')
+def sweep_unnamed(judged, *, tname, target_pid, dets, render, env, registry, belief,
+                  viz, robot_id, supports, shadows, shadow_occluder_map, boxel_centers):
+    """Hani, 10 Dec 2026: "a look should have cleared more than one grid. or
+    made it known or free".  Every hidden region and grid cell the
+    plan did not name (not in ``judged``) is judged on the look's one render
+    with the look's own count (_judge).  One the render shows completely
+    (every slice loses at most SENSE_MARGINAL_BLOCKED_FRACTION of its
+    endpoints; outside the image is unseen) and without the target leaves
+    the world model as a named one does (_remove_fragment); one with a body
+    in it only when that body can be registered, as for a named one.  One
+    shown only in part stays as it is: whole, unknown, no strike.  A region
+    the target's detection overlaps or touches is left to M-1 and the next
+    plan.  Its rows carry the channel look_sweep_render (gate G5).  Returns
+    the cleared ids."""
+    t_det = dets.get(tname)
+    cleared = []
+    for region in list(registry.get_shadow_boxels()):
+        sid = str(region.id)
+        if sid in judged:
+            continue
+        if t_det is not None and _overlaps(np.asarray(t_det.est_min, dtype=float),
+                                           np.asarray(t_det.est_max, dtype=float),
+                                           region.min_corner, region.max_corner):
+            continue
+        outcome, _frac, bodies, _box, _counts = _judge(
+            region, target_pid, render, registry, env, robot_id, supports)
+        if outcome == 'contains_nontarget':
+            names = {n for n, info in env.objects.items() if info.object_id in bodies}
+            if any(n not in dets and registry.get_boxel(n) is None for n in names):
+                continue
+        elif outcome != 'clear_but_empty':
+            continue
+        _remove_fragment(sid, registry, belief, viz, shadows, shadow_occluder_map,
+                         boxel_centers)
+        cleared.append(sid)
+    if cleared:
+        print(f"    look: {len(cleared)} region(s) the plan did not name shown "
+              f"completely and empty, cleared: {cleared}")
+    return cleared
 
 
 def _register_target(obj, det, env, registry, viz, render, boxel_centers,
@@ -518,6 +572,13 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
         det = dets.get(pid)
         if det is not None and _repose(bd, det, env, registry, viz, render):
             res.reposed.append(pid)
+
+    # Monitor rule 'sweep': the regions the plan did not name.
+    res.swept = sweep_unnamed(
+        set(regions), tname=tname, target_pid=target_pid, dets=dets, render=render,
+        env=env, registry=registry, belief=belief, viz=viz, robot_id=robot_id,
+        supports=supports, shadows=shadows, shadow_occluder_map=shadow_occluder_map,
+        boxel_centers=boxel_centers)
 
     # Monitor rule M-1: a body the render shows that has no boxel.
     res.registered = register_new_detections(

@@ -55,7 +55,7 @@ def test_every_spec_entry_says_what_python_does():
         assert text, key
     for key, (kind, text) in look_action.LOOK_SPEC['eff'].items():
         assert kind == 'write' and text, key
-    assert set(look_action.LOOK_SPEC['monitor']) == {'M-1'}
+    assert set(look_action.LOOK_SPEC['monitor']) == {'M-1', 'sweep'}
 
 
 def test_the_checks_named_in_the_spec_exist_in_the_handler():

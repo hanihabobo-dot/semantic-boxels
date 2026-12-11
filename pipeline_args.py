@@ -61,11 +61,6 @@ import sys
 # Moved from run_logger.py (readable migration P8): "here" now means this file.
 
 
-def _mm_or_grid(text):
-    """--hidden-min-side-mm: a number of millimetres, or the word 'grid'."""
-    return 'grid' if text == 'grid' else float(text)
-
-
 def parse_pipeline_args(argv=None):
     """Parse the pipeline CLI args and return the validated Namespace.
 
@@ -91,32 +86,6 @@ def parse_pipeline_args(argv=None):
         action='store_true',
         help='Build the scene and the boxels, draw them, and stop before any '
              'planning; with the GUI the window stays open for 30 minutes',
-    )
-    parser.add_argument(
-        '--hidden-min-side-mm',
-        type=_mm_or_grid,
-        default=None,
-        help='A hidden region (a shadow fragment, an unseen piece) with an x '
-             'or y side under this many millimetres is too small (grown or '
-             'dropped: --hidden-min-side-mode).  "grid": the cell size of grid '
-             '+ bounding boxels on this scene (the largest object side plus '
-             '1 cm).  Not given: the rules as they were (2 mm for a shadow '
-             'fragment, 1 mm for an unseen piece)',
-    )
-    parser.add_argument(
-        '--hidden-min-side-axes',
-        choices=['xy', 'xyz'],
-        default='xy',
-        help='The sides --hidden-min-side-mm tests: x and y (default), or '
-             'the height too',
-    )
-    parser.add_argument(
-        '--hidden-min-side-mode',
-        choices=['grow', 'drop'],
-        default='grow',
-        help='What --hidden-min-side-mm does with a hidden region under the '
-             'minimum: grow (default) makes it the lattice columns of that '
-             'side it touches, at the first observation; drop removes it',
     )
     parser.add_argument('--log-level',
                         choices=['smart', 'normal', 'quiet', 'verbose'],

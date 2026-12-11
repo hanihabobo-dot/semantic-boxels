@@ -57,7 +57,6 @@ from acting import slip_fixes
 from sensing import arm_eye            # path 9, --eye arm: the arm camera's frame rule (step 3)
 from world import interior_regions   # BF#65 option 1 (D6, M2): the region under a cover
 from world import uniform_grid       # --grid-scope all (Hani 8 Dec): hidden regions as whole cells
-from world import hidden_grow        # --hidden-min-side-mm, grow (Hani 9 Dec): the minimum after the first scan
 from acting.robot_utils import (robot_model, solve_ik,
                          move_robot_smooth, open_gripper, close_gripper,
                          close_gripper_until_contact, pinch_axis,
@@ -2333,9 +2332,6 @@ def _shrink_shadow_fragment(registry, shadow_bd, blocked_min, blocked_max,
     # the F3 shadow-construction guards).
     if np.any(new_max - new_min <= 1e-3):
         return False
-    # --hidden-min-side-mm, grow: the cut is no smaller than the run's
-    # minimum (as it comes on any other run).
-    new_min, new_max = hidden_grow.hold_min_side(shadow_bd, new_min, new_max)
     old_ext = shadow_bd.max_corner - shadow_bd.min_corner
     new_ext = new_max - new_min
     # Only rewrite geometry for a meaningful reveal (> 2 mm on some
@@ -2610,12 +2606,6 @@ def register_new_detections(*, env, registry, belief, viz, detections,
             # --grid-scope all: the new fragments as the whole unknown cells
             # that are not unknown yet (no-op on any other grid).
             shadow_parts = uniform_grid.new_unknown_cells(env, registry, shadow_parts)
-            # --hidden-min-side-mm, grow: a small new fragment as the lattice
-            # columns it touches (no-op on any other run).
-            shadow_parts = hidden_grow.grow_new(
-                shadow_parts, name, env=env, registry=registry, belief=belief,
-                viz=viz, shadows=shadows, shadow_occluder_map=shadow_occluder_map,
-                boxel_centers=boxel_centers)
             for sp in shadow_parts:
                 sp.created_by_boxel_id = name
                 sp.created_by_object = name
@@ -3620,11 +3610,6 @@ def _register_discovered_bodies(
             table_z = env.table_surface_height
             # --grid-scope all: as in register_new_detections.
             shadow_parts = uniform_grid.new_unknown_cells(env, registry, shadow_parts)
-            # --hidden-min-side-mm, grow: as in register_new_detections.
-            shadow_parts = hidden_grow.grow_new(
-                shadow_parts, obj_name, env=env, registry=registry, belief=belief,
-                viz=viz, shadows=shadows, shadow_occluder_map=shadow_occluder_map,
-                boxel_centers=boxel_centers)
             for sp in shadow_parts:
                 sp.created_by_boxel_id = obj_name
                 sp.created_by_object = obj_name

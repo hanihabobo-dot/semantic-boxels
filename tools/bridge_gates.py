@@ -160,9 +160,9 @@ for _scene, _seeds in (('1747173590', (1, 2, 3, 4, 8, 14, 15, 18)),
 G5_CHANNELS = ('planned_sense_render', 'sweep_render', 'lost_caster_render',
                'strike_park', 'observed_before_placement',
                'planned_look_render',       # path 9: a look's named regions only
-               'suspension_over',           # M7: back to unknown after an F9 park only
-               'hidden_min_side_grow')      # --hidden-min-side-mm: a region taken whole into a
-                                            # grown column, which stays unknown (hidden_grow.grow_new)
+               'look_sweep_render',         # path 9: a look's regions the plan did not name,
+                                            # shown completely (look_action.sweep_unnamed)
+               'suspension_over')           # M7: back to unknown after an F9 park only
 G5_UNRENDERED = 'superseded_unrendered'
 # M7's own channel in the audit's G5 text.  M7 as built (TB-46) has no
 # render test of its own: the F16 sweep tests the old fragments on the same

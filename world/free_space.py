@@ -6,6 +6,9 @@ using an octree-based breadth-first subdivision algorithm, and provides
 AABB-subtraction splitting for free-space boxels after object placement.
 """
 
+import collections
+import itertools
+
 import numpy as np
 import pybullet as p
 import time
@@ -32,9 +35,12 @@ class FreeSpaceGenerator:
         
         Args:
             table_surface_height: Z height of the table surface
-            min_resolution: Minimum boxel size in meters.  0.035 m (3.5 cm) is
-                half the target object size (0.08 m) — fine enough to place
-                targets between objects, coarse enough to keep the octree small.
+            min_resolution: The octree's floor in metres: a node whose longest
+                side is at most this is not split again, so a leaf can be
+                shorter than it (default 3.5 cm).  A parameter each caller
+                sets for its own use, tied to no target size (targets differ
+                from task to task): the table's free space takes the scene's
+                automatic cell or --min-boxel-size (world_setup.build_world).
             table_x_range: (min, max) X bounds of the table surface
             table_y_range: (min, max) Y bounds of the table surface
         """
@@ -269,3 +275,74 @@ def _append_if_valid(fragments: List[BoxelData],
         min_corner=slab_min.copy(),
         max_corner=slab_max.copy(),
     ))
+
+
+# The six faces of an axis-aligned box as half-spaces a @ p + b >= 0 (their
+# b's are -lo and hi): the first six planes of clip_box.
+_BOX_FACES = np.vstack([np.eye(3), -np.eye(3)])
+
+
+def clip_box(lo, hi, planes):
+    """The box around the part of the box [lo, hi] that lies in every
+    half-space a @ p + b >= 0 of ``planes`` (a: k x 3, b: k), or None when
+    that part is empty.  Exact: the part is a convex polytope, so its box is
+    the box of its corners, and each corner is where three of the planes
+    (the box's six faces and the k) meet."""
+    lo = np.asarray(lo, dtype=float)
+    hi = np.asarray(hi, dtype=float)
+    a = np.vstack([_BOX_FACES, planes[0]])
+    b = np.concatenate([-lo, hi, planes[1]])
+    trip = np.array(list(itertools.combinations(range(len(a)), 3)))
+    m = a[trip]
+    ok = np.abs(np.linalg.det(m)) > 1e-12
+    pts = np.linalg.solve(m[ok], -b[trip[ok]][..., None])[..., 0]
+    pts = pts[np.all(pts @ a.T + b >= -1e-9, axis=1)]
+    if not len(pts):
+        return None
+    return np.maximum(pts.min(axis=0), lo), np.minimum(pts.max(axis=0), hi)
+
+
+def split_mixed(lo, hi, empty, full, min_side, max_side=None):
+    """The box [lo, hi] split by halving, breadth first, only where it is
+    mixed (Hani, 10 Dec 2026: "we only split if it is unhomogenoius") and
+    never below the minimum boxel size ("split just lik boxles but not smaler
+    than minimum"): a side is halved only when both halves stay at least
+    ``min_side`` long, each side on its own.  A node that ``empty(lo, hi)``
+    says holds none of the set is dropped.  A node that ``full(lo, hi)`` says
+    lies wholly in the set is kept whole, after its x and y sides longer than
+    ``max_side`` (None: any length) are halved where the minimum allows.  Any
+    other node is halved on every side the minimum allows, and one that no
+    side of can be halved is kept whole, uncut.  FreeSpaceGenerator's octree
+    halves all three sides while the longest is over its floor, so its leaves
+    can be shorter than the floor; here no halving makes a side shorter than
+    ``min_side``.  Returns (lo, hi) pairs in a fixed order, so a seed
+    replays."""
+    if min_side <= 0.0:
+        raise ValueError(f"split_mixed needs a minimum side over 0, got {min_side!r}")
+    queue = collections.deque([(np.asarray(lo, dtype=float), np.asarray(hi, dtype=float))])
+    out = []
+    while queue:
+        n_lo, n_hi = queue.popleft()
+        if empty(n_lo, n_hi):
+            continue
+        side = n_hi - n_lo
+        halve = side / 2.0 >= min_side - 1e-9
+        if full(n_lo, n_hi):
+            halve[2] = False
+            if max_side is None:
+                halve[:2] = False
+            else:
+                halve[:2] &= side[:2] > max_side + 1e-9
+        if not np.any(halve):
+            out.append((n_lo, n_hi))
+            continue
+        mid = (n_lo + n_hi) / 2.0
+        for pick in itertools.product(*[(0, 1) if h else (0,) for h in halve]):
+            c_lo, c_hi = n_lo.copy(), n_hi.copy()
+            for ax in np.flatnonzero(halve):
+                if pick[ax]:
+                    c_lo[ax] = mid[ax]
+                else:
+                    c_hi[ax] = mid[ax]
+            queue.append((c_lo, c_hi))
+    return out

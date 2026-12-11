@@ -134,9 +134,10 @@ class ConsoleNarration:
                 self._found_region = row.get('region')
             elif (kind == 'belief' and row.get('op') == 'status'
                   and row.get('status') == 'not_here'
-                  and row.get('channel') == 'planned_look_render'):
+                  and row.get('channel') in ('planned_look_render', 'look_sweep_render')):
                 # a look saw this region without the target: a space searched
-                # (the look takes it off the list the summary's count is made from)
+                # (the look takes it off the list the summary's count is made from),
+                # named in the plan or not (look_action.sweep_unnamed)
                 self._looked.add(row.get('region'))
         except Exception:
             pass

@@ -38,18 +38,25 @@ image taken where the arm stands and judged only on what it holds wholly.
   view_pose          the camera pose a render's view matrix was made from;
   in_frame           whether boxes lie wholly in a render's image: what a
                      check after an action may judge;
-  unseen_fine_cells  the window tiled into fine cells, and which of them the
-                     first image does not show: a cell is seen only when its
-                     whole volume (up to the hidden target's height) is inside
-                     the image.  Bodies inside the image hide what is behind
-                     them; that part is the shadow code's, unchanged;
-  merge_cells        marked fine cells boxelized as the table's free space
-                     is: its octree, then its merger, called as they are;
+  min_boxel_side     the smallest boxel side of the env's free space: the
+                     minimum the hidden regions' split stops at too;
+  unseen_height      how high the unseen regions reach over the table top;
+  frame_planes       the image's frame with the margin as five half-spaces:
+                     box_in_frame's test, as planes;
+  unseen_pieces      the part of a box the first image does not show, as
+                     octree pieces: a node is split only where it is partly
+                     seen (its whole volume is not inside the image), never
+                     into a piece with a side under the minimum boxel size,
+                     and a partly seen node that cannot be halved is kept
+                     whole.  Bodies inside the image hide what is behind
+                     them; that part is the shadow code's;
   box_minus          a plain axis-aligned box difference;
   minus_known        boxes minus what the first scan's boxes claim;
-  unseen_regions     the first image's own cut (PLAN 11.16): the unseen fine
-                     cells merged, minus the first scan's boxes, cut to no
-                     look's size;
+  merge_boxes        boxes merged by the table's own merger, with no x or y
+                     side over HIDDEN_MAX_SIDE_M;
+  unseen_regions     the first image's own cut (PLAN 11.16): the unseen
+                     pieces merged, minus the first scan's boxes, merged
+                     again;
   unseen_boxels      those regions as hidden-region boxels with fixed names:
                      what test_full_pipeline.main adds to the first scan.
 """
@@ -60,10 +67,9 @@ import numpy as np
 import pybullet as p
 
 from acting import robot_utils
-from world import shadow_calculator
 from world.boxel_data import BoxelData, BoxelType
 from world.cell_merger import merge_free_space_cells
-from world.free_space import FreeSpaceGenerator
+from world.free_space import clip_box, split_mixed
 
 EYE_MODES = ('fixed', 'arm')
 # The env attributes every fixed-camera path reads: boxel_env's
@@ -77,12 +83,24 @@ CAMERA_ATTRIBUTES = ('camera_position', 'camera_target', 'camera_up', 'fov',
 ARM_HOLD_FORCE = 240
 _NOT_TASK_BODIES = ('plane', 'table', 'robot')
 
-# Seen and unseen are told apart on fine cells of at most this side, the
-# window tiled from its corner (PLAN 11.16).
-UNSEEN_FINE_SIDE_M = 0.05
+# The longest x or y side the merge of hidden regions (unseen regions, shadow
+# fragments) may make, and the length a wholly hidden piece is halved down to
+# where the minimum boxel size allows: a setting of this setup, chosen by
+# Hani (10 Dec 2026) and disclosed in the report.  The free space's merge has
+# no limit.
+HIDDEN_MAX_SIDE_M = 0.20
+# How high the unseen regions reach over the table top (unseen_height):
+# 'minimum', as high as the smallest boxel (min_boxel_side), or 'workspace',
+# up to the top of the free space's workspace (Hani, 10 Dec 2026: "always 3d
+# objects").
+UNSEEN_TOP = 'minimum'
 # A piece of an unseen region with a side under this is dropped: it holds no
 # target, and the box arithmetic leaves such slivers where faces meet.
 UNSEEN_MIN_SIDE_M = 0.001
+# Boxes that only touch share no volume: the frame's planes are moved this
+# far before a node is found to have no volume in the image, so a face that
+# lies on a plane counts as outside it.
+_TOUCH_M = 1e-6
 # The frame margin of the look's own certification (observe_views: every
 # lattice point in the frame "with 8 px to spare").  Step 3's checks after an
 # action take the same margin (in_frame).
@@ -314,57 +332,67 @@ def in_frame(view, *boxes, margin_px: float = FRAME_MARGIN_PX) -> bool:
     return all(box_in_frame(pose, lo, hi, margin_px) for lo, hi in boxes)
 
 
-def _tiles(lo: float, hi: float, max_side: float) -> List[Tuple[float, float]]:
-    n = max(1, int(math.ceil((hi - lo) / max_side - 1e-9)))
-    step = (hi - lo) / n
-    return [(lo + i * step, lo + (i + 1) * step) for i in range(n)]
+def min_boxel_side(env) -> float:
+    """The smallest boxel side of this env's free space (world_setup.build_world
+    sets it): the grid's cell when the grid runs, else the octree's floor (the
+    scene's automatic cell or --min-boxel-size).  The hidden regions' split
+    stops there too (Hani, 10 Dec 2026: "not smaler than minimum")."""
+    if getattr(env, 'use_uniform_grid', False):
+        return float(env.uniform_grid_generator.cell_size)
+    return float(env.free_space_generator.min_resolution)
 
 
-def unseen_fine_cells(camera_pose: np.ndarray, x_range: Sequence[float],
-                      y_range: Sequence[float], table_z: float, height: float,
-                      fine_side: float = UNSEEN_FINE_SIDE_M,
-                      margin_px: float = FRAME_MARGIN_PX
-                      ) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float]],
-                                 List[List[bool]]]:
-    """The window tiled into equal fine cells no longer than ``fine_side``
-    and which of them the first image does not show: (x tiles, y tiles,
-    unseen), unseen[i][j] for x tile i and y tile j.  A cell is seen only
-    when its whole box, from the table top to ``height`` above it, is inside
-    the image with ``margin_px`` to spare (box_in_frame); a cell the image's
-    edge cuts counts as unseen (the cautious side)."""
-    xs = _tiles(float(x_range[0]), float(x_range[1]), fine_side)
-    ys = _tiles(float(y_range[0]), float(y_range[1]), fine_side)
-    top = float(table_z) + float(height)
-    unseen = [[not box_in_frame(camera_pose, (x0, y0, table_z), (x1, y1, top), margin_px)
-               for y0, y1 in ys]
-              for x0, x1 in xs]
-    return xs, ys, unseen
+def unseen_height(env) -> float:
+    """How high the unseen regions reach over the table top (UNSEEN_TOP): as
+    high as the smallest boxel, or up to the top of the free space's
+    workspace."""
+    if UNSEEN_TOP == 'workspace':
+        return float(env.free_space_generator.ws_max[2]) - float(env.table_surface_height)
+    return min_boxel_side(env)
 
 
-def merge_cells(xs: Sequence[Tuple[float, float]], ys: Sequence[Tuple[float, float]],
-                marked: Sequence[Sequence[bool]], table_z: float, height: float
-                ) -> List[Tuple[np.ndarray, np.ndarray]]:
-    """The marked fine cells boxelized as the table's free space is (Hani,
-    2026-12-08: "just reuse our boxelization on all unseen regions"): the
-    octree of world/free_space.py (FreeSpaceGenerator with its own minimum
-    size) over the window from the table top to ``height`` above it, every
-    cell not marked a known box, then the merger of world/cell_merger.py
-    (merge_free_space_cells), both called as they are.  A known cell goes in
-    1e-6 m smaller in x and y: the octree counts a node that only touches a
-    known box as not free, and would drop the marked cells next to it.  The
-    order is the merger's, so the same cells give the same list."""
-    bottom = float(table_z)
-    top = float(table_z) + float(height)
-    octree = FreeSpaceGenerator(bottom, table_x_range=(xs[0][0], xs[-1][1]),
-                                table_y_range=(ys[0][0], ys[-1][1]))
-    octree.ws_max[2] = top
-    known = [BoxelData(boxel_type=BoxelType.OBJECT,
-                       min_corner=np.array([x0 + 1e-6, y0 + 1e-6, bottom]),
-                       max_corner=np.array([x1 - 1e-6, y1 - 1e-6, top]))
-             for i, (x0, x1) in enumerate(xs) for j, (y0, y1) in enumerate(ys)
-             if not marked[i][j]]
-    return [(b.min_corner, b.max_corner)
-            for b in merge_free_space_cells(octree.generate(known))]
+def frame_planes(camera_pose: np.ndarray, margin_px: float = FRAME_MARGIN_PX
+                 ) -> Tuple[np.ndarray, np.ndarray]:
+    """The image's frame with ``margin_px`` to spare as five half-spaces
+    a @ p + b >= 0 in world coordinates, with unit normals: the four planes
+    through the camera and the frame's sides (box_in_frame's pixel tests)
+    and the near plane (its depth test).  A point is in the frame when it is
+    in all five; a box is when its eight corners are."""
+    pose = np.asarray(camera_pose, dtype=float)
+    f = _focal_px()
+    tx = (robot_utils.WRIST_CAMERA_WIDTH / 2.0 - margin_px) / f
+    ty = (robot_utils.WRIST_CAMERA_HEIGHT / 2.0 - margin_px) / f
+    k = np.array([[1.0, 0.0, tx], [-1.0, 0.0, tx], [0.0, 1.0, ty], [0.0, -1.0, ty],
+                  [0.0, 0.0, 1.0]])
+    a = k @ pose[:3, :3].T
+    a /= np.linalg.norm(a, axis=1, keepdims=True)
+    b = -(a @ pose[:3, 3])
+    b[4] -= robot_utils.WRIST_CAMERA_NEAR
+    return a, b
+
+
+def unseen_pieces(camera_pose: np.ndarray, lo: Sequence[float], hi: Sequence[float],
+                  floor: float, margin_px: float = FRAME_MARGIN_PX
+                  ) -> List[Tuple[np.ndarray, np.ndarray]]:
+    """The part of the box [lo, hi] the first image does not show, as octree
+    pieces (Hani, 10 Dec 2026: "split just lik boxles but not smaler than
+    minimum"; world/free_space.split_mixed).  A node the image holds whole
+    (box_in_frame, the first image's test as before) is seen and dropped; a
+    node with no volume in the frame is unseen and kept whole, its x and y
+    sides over HIDDEN_MAX_SIDE_M halved where ``floor`` allows; any other
+    node is halved on every side whose halves stay at least ``floor`` long
+    (the minimum boxel size, min_boxel_side), and one that cannot be halved
+    is kept whole, uncut, though the image shows part of it."""
+    a, b = frame_planes(camera_pose, margin_px)
+    inside = (a, b - _TOUCH_M)
+
+    def seen(n_lo, n_hi):
+        return box_in_frame(camera_pose, n_lo, n_hi, margin_px)
+
+    def unseen(n_lo, n_hi):
+        return clip_box(n_lo, n_hi, inside) is None
+
+    return split_mixed(lo, hi, seen, unseen, floor, HIDDEN_MAX_SIDE_M)
 
 
 def box_minus(lo: Sequence[float], hi: Sequence[float], other_lo: Sequence[float],
@@ -417,52 +445,51 @@ def minus_known(boxes: Sequence[Tuple[np.ndarray, np.ndarray]],
     return out
 
 
-def merge_boxes(boxes: Sequence[Tuple[np.ndarray, np.ndarray]]
+def merge_boxes(boxes: Sequence[Tuple[np.ndarray, np.ndarray]],
+                max_side: Optional[float] = HIDDEN_MAX_SIDE_M
                 ) -> List[Tuple[np.ndarray, np.ndarray]]:
-    """The boxes merged again after the cut (Hani, 2026-12-09: "just merge the
-    same we always merge"): the merger of world/cell_merger.py
-    (merge_free_space_cells) called as it is, so two pieces become one only
-    when they match on two axes and touch on the third.  A merged box is the
-    exact union of its pieces, so it claims nothing minus_known took away."""
+    """The boxes merged (Hani, 2026-12-09: "just merge the same we always
+    merge"): the merger of world/cell_merger.py (merge_free_space_cells), so
+    two pieces become one only when they match on two axes and touch on the
+    third, and never into a box with an x or y side over ``max_side`` (Hani,
+    10 Dec 2026: the hidden regions' merge only, never the free space's).  A
+    merged box is the exact union of its pieces, so it claims nothing
+    minus_known took away."""
     cells = [BoxelData(boxel_type=BoxelType.FREE_SPACE, min_corner=lo, max_corner=hi)
              for lo, hi in boxes]
-    return [(b.min_corner, b.max_corner) for b in merge_free_space_cells(cells)]
+    return [(b.min_corner, b.max_corner)
+            for b in merge_free_space_cells(cells, max_side=max_side)]
 
 
 def unseen_regions(camera_pose: np.ndarray, x_range: Sequence[float],
                    y_range: Sequence[float], table_z: float, height: float, *,
+                   floor: float,
                    known: Sequence[BoxelData] = (),
-                   fine_side: float = UNSEEN_FINE_SIDE_M,
                    margin_px: float = FRAME_MARGIN_PX,
                    min_side: float = UNSEEN_MIN_SIDE_M
                    ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """The part of the window the first image does not show, as that image's
-    own cut (PLAN 11.16): the unseen fine cells merged into boxes
-    (merge_cells), each minus what an object box or a shadow fragment of the
-    first scan claims (minus_known), and the pieces merged again
-    (merge_boxes); under --hidden-min-side-mm a merged box with an x or y side
-    below it is dropped.  No box is cut to a look's size (PLAN
-    11.16: a region is cut only by what an image saw).  The boxes lie between
-    the table top and ``height`` above it (a piece over a known box lower than
-    that starts at the known box's top), in a fixed order, so a seed replays."""
-    xs, ys, unseen = unseen_fine_cells(camera_pose, x_range, y_range, table_z, height,
-                                       fine_side, margin_px)
-    boxes = merge_boxes(
-        minus_known(merge_cells(xs, ys, unseen, table_z, height), known, min_side))
-    # --hidden-min-side-mm (Hani, 2026-12-09): after the merge, a box with an
-    # x or y side under the run's minimum is dropped (the height is tested
-    # only under --hidden-min-side-axes xyz).
-    floor = shadow_calculator.HIDDEN_MIN_SIDE_M
-    if floor is None or shadow_calculator.HIDDEN_MIN_SIDE_MODE != 'drop':
-        return boxes
-    axes = shadow_calculator.HIDDEN_MIN_SIDE_AXES
-    return [(lo, hi) for lo, hi in boxes if np.all((hi - lo)[:axes] >= floor - 1e-9)]
+    own cut (PLAN 11.16): the window from the table top to ``height`` above
+    it in unseen pieces (unseen_pieces: no halving makes a side shorter than
+    ``floor``, the minimum boxel size), merged (merge_boxes), each minus what
+    an object box or a shadow fragment of the first scan claims (minus_known:
+    a remainder with a side under ``min_side`` is dropped, one shorter than
+    ``floor`` stays, the minimum being the split's), and the pieces merged
+    again (merge_boxes).  No merge makes an x or y side over
+    HIDDEN_MAX_SIDE_M (Hani, 10 Dec 2026); a piece ``floor`` keeps whole may
+    be longer.  The boxes lie between the table top and ``height`` above it
+    (a piece over a known box lower than that starts at the known box's top),
+    in a fixed order, so a seed replays."""
+    lo = (float(x_range[0]), float(y_range[0]), float(table_z))
+    hi = (float(x_range[1]), float(y_range[1]), float(table_z) + float(height))
+    pieces = unseen_pieces(camera_pose, lo, hi, floor, margin_px)
+    return merge_boxes(minus_known(merge_boxes(pieces), known, min_side))
 
 
 def unseen_boxels(camera_pose: np.ndarray, x_range: Sequence[float],
                   y_range: Sequence[float], table_z: float, height: float, *,
+                  floor: float,
                   known: Sequence[BoxelData] = (),
-                  fine_side: float = UNSEEN_FINE_SIDE_M,
                   margin_px: float = FRAME_MARGIN_PX,
                   min_side: float = UNSEEN_MIN_SIDE_M) -> List[BoxelData]:
     """unseen_regions as hidden-region boxels named unseen_000, unseen_001, ...
@@ -470,8 +497,8 @@ def unseen_boxels(camera_pose: np.ndarray, x_range: Sequence[float],
     (on_surface 'table'; a piece over a lower known box starts at that box's
     top) and has no parent body: nothing the camera saw casts it, the image
     just ends there."""
-    regions = unseen_regions(camera_pose, x_range, y_range, table_z, height, known=known,
-                             fine_side=fine_side, margin_px=margin_px, min_side=min_side)
+    regions = unseen_regions(camera_pose, x_range, y_range, table_z, height, floor=floor,
+                             known=known, margin_px=margin_px, min_side=min_side)
     return [BoxelData(id=f"unseen_{i:03d}", boxel_type=BoxelType.SHADOW,
                       min_corner=lo, max_corner=hi,
                       on_surface='table', surface_z=float(table_z))

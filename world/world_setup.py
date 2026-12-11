@@ -12,11 +12,8 @@ import numpy as np
 
 from sensing import arm_eye
 from console import gui_page
-from world import hidden_grow
 from world import interior_regions
-from world import shadow_calculator
 from world import uniform_grid
-from planning import streams
 from world.boxel_data import BoxelRegistry, BoxelType
 from world.cell_merger import merge_free_space_cells
 from acting.execution import record_initial_detections
@@ -112,11 +109,6 @@ def build_world(st, env):
         print(f"  [audit-77] semantic leaf floor set to explicit "
               f"--min-boxel-size {st.opts.min_boxel_size:.3f} m "
               f"({rel} auto_cell {auto_cell:.3f} m).")
-    # --hidden-min-side-mm grid (Hani 9 Dec): the minimum x and y side of a
-    # hidden region is the cell grid + bounding boxels has on this scene.
-    if shadow_calculator.HIDDEN_MIN_SIDE_FROM_GRID:
-        shadow_calculator.HIDDEN_MIN_SIDE_M = max(st.opts.uniform_cell_size, auto_cell)
-        print(f"  [hidden-min-side] grid: {shadow_calculator.HIDDEN_MIN_SIDE_M:.3f} m")
 
     if st.opts.baseline == 'uniform':
         env.use_uniform_grid = True
@@ -135,8 +127,6 @@ def build_world(st, env):
     # serialises this same dict later, so the mutation propagates.
     if st.opts.run_config is not None:
         st.opts.run_config["effective_min_boxel_size"] = round(effective_cell, 4)
-        if shadow_calculator.HIDDEN_MIN_SIDE_M is not None:   # --hidden-min-side-mm: the value in use
-            st.opts.run_config["hidden_min_side_used_m"] = round(shadow_calculator.HIDDEN_MIN_SIDE_M, 4)
         if "hide_from" in st.opts.run_config:   # our own table scene: how often its draw was repeated (world/hide_from.py)
             st.opts.run_config["hide_from_redraws"] = int(getattr(env, 'hide_from_redraws', 0))
             st.opts.run_config["hide_from_seen_refused"] = int(getattr(env, 'hide_from_seen_refused', 0))
@@ -158,6 +148,12 @@ def build_world(st, env):
         print(f"  [eye] the overview camera is the arm camera at the start "
               f"configuration: {np.round(_cam['camera_position'], 3).tolist()}")
         arm_eye.follow_arm(env)
+        # The hidden regions' rules for the shadows (Hani, 10 Dec 2026): split
+        # where the caster hides only part of the box, never into a piece
+        # under the minimum boxel size, and merged with no x or y side over
+        # the limit (world/shadow_calculator.py).
+        env.shadow_calculator.split_min_side = arm_eye.min_boxel_side(env)
+        env.shadow_calculator.max_fragment_side = arm_eye.HIDDEN_MAX_SIDE_M
 
     # Audit #29: single-shot sanity log.  Placement in
     # ``_hidden_xy_positions`` already uses 8-corner raycasts against
@@ -215,34 +211,23 @@ def first_observation(st, env):
     if st.setup.eye == 'arm':
         # Path 9, --eye arm (PLAN 11.16): the part of the safe window the
         # first image does not show joins the known boxels as hidden regions,
-        # as tall as the planner's prior for a hidden target, so free space at
-        # the table top is made only where the image showed the table.
+        # as high as arm_eye.unseen_height says and split no finer than the
+        # minimum boxel size, so free space at the table top is made only
+        # where the image showed the table.
         _unseen = arm_eye.unseen_boxels(
             st.setup.eye_camera_pose, env._SAFE_TABLE_X_RANGE, env._SAFE_TABLE_Y_RANGE,
-            env.table_surface_height, float(streams.NOMINAL_HIDDEN_EXTENTS[2]),
-            known=all_known)
+            env.table_surface_height, arm_eye.unseen_height(env),
+            floor=arm_eye.min_boxel_side(env), known=all_known)
         all_known = all_known + _unseen
         print(f"  [eye] {len(_unseen)} unseen regions: the part of the table "
               f"the first image does not show")
-    if hidden_grow.active(env):
-        # Hani 9 Dec: --hidden-min-side-mm, grow.  A hidden region under the
-        # minimum becomes the lattice columns it touches (world/hidden_grow.py),
-        # inside the window; the whole grid below makes its cells of every
-        # region anyway.
-        _n_hidden = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
-        _before = hidden_grow._corners(hidden_grow._lateral(all_known))
-        all_known = hidden_grow.grow_small(
-            all_known, shadow_calculator.HIDDEN_MIN_SIDE_M,
-            (env._SAFE_TABLE_X_RANGE[0], env._SAFE_TABLE_Y_RANGE[0]),
-            (env._SAFE_TABLE_X_RANGE[1], env._SAFE_TABLE_Y_RANGE[1]),
-            shadow_calculator.HIDDEN_MIN_SIDE_AXES)
-        _n_grown = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
-        _after = hidden_grow._corners(hidden_grow._lateral(all_known))
-        print(f"  [hidden-min-side] grow: {_n_hidden} hidden regions -> {_n_grown} "
-              f"with no x or y side under {shadow_calculator.HIDDEN_MIN_SIDE_M:.3f} m; "
-              f"hidden {hidden_grow._volume(_before) * 1000:.2f} l -> "
-              f"{hidden_grow._volume(_after) * 1000:.2f} l, "
-              f"lost {hidden_grow.lost_volume(_before, _after) * 1000:.4f} l")
+        _long = [b.id for b in all_known if b.boxel_type == BoxelType.SHADOW
+                 and np.any((np.asarray(b.max_corner) - np.asarray(b.min_corner))[:2]
+                            > arm_eye.HIDDEN_MAX_SIDE_M + 1e-9)]
+        if _long:
+            print(f"  [eye] over the {arm_eye.HIDDEN_MAX_SIDE_M * 100:.0f} cm limit and kept "
+                  f"whole (the minimum boxel size, "
+                  f"{arm_eye.min_boxel_side(env) * 100:.1f} cm, allows no halving): {_long}")
     if uniform_grid.whole(env):
         # Hani 8 Dec: --grid-scope all.  Every hidden region (shadows and the
         # part the first image misses) becomes the whole lattice cells it

@@ -19,7 +19,7 @@ class CellMerger:
     that share a common face and have compatible dimensions.
     """
 
-    def __init__(self, tolerance: float = 1e-4):
+    def __init__(self, tolerance: float = 1e-4, max_side: Optional[float] = None):
         """
         Initialize the cell merger.
 
@@ -27,8 +27,13 @@ class CellMerger:
             tolerance: Floating point tolerance for face-alignment checks.
                 1e-4 m (0.1 mm) matches the shadow calculator's downstream
                 tolerance; tighter values cause missed merges due to FP noise.
+            max_side: None (the free space: no limit), or the longest x and
+                y side a merged boxel may have: a merge that would make a
+                longer one is not made (the hidden regions' limit,
+                sensing/arm_eye.HIDDEN_MAX_SIDE_M, Hani 10 Dec 2026).
         """
         self.tolerance = tolerance
+        self.max_side = max_side
 
     def merge_free_space(self, free_boxels: List[BoxelData],
                          max_iterations: int = 100, rng=None) -> List[BoxelData]:
@@ -137,6 +142,7 @@ class CellMerger:
         1. They share a common face (adjacent with touching boundaries)
         2. The shared face has the same dimensions
         3. They are aligned on the non-merge axes
+        4. With max_side, the merged boxel has no x or y side over it
 
         Args:
             boxel_a: First boxel
@@ -147,6 +153,12 @@ class CellMerger:
         """
         a_min, a_max = boxel_a.min_corner, boxel_a.max_corner
         b_min, b_max = boxel_b.min_corner, boxel_b.max_corner
+        # A merge is the two boxels' union: one with an x or y side over
+        # max_side is not made.
+        if self.max_side is not None and np.any(
+                (np.maximum(a_max, b_max) - np.minimum(a_min, b_min))[:2]
+                > self.max_side + 1e-9):
+            return None
 
         for axis in range(3):
             other_axes = [i for i in range(3) if i != axis]
@@ -199,7 +211,8 @@ class CellMerger:
 
 
 def merge_free_space_cells(free_boxels: List[BoxelData], tolerance: float = 1e-4,
-                           max_iterations: int = 100, rng=None) -> List[BoxelData]:
+                           max_iterations: int = 100, rng=None,
+                           max_side: Optional[float] = None) -> List[BoxelData]:
     """
     Convenience function to merge free space cells.
 
@@ -207,9 +220,11 @@ def merge_free_space_cells(free_boxels: List[BoxelData], tolerance: float = 1e-4
         free_boxels: List of FREE_SPACE BoxelData to merge.
         tolerance: Floating point tolerance for dimension comparisons.
         max_iterations: Maximum number of merge passes.
+        max_side: None (the free space), or the longest x and y side of a
+            merged boxel (the hidden regions; CellMerger).
 
     Returns:
         List of merged FREE_SPACE BoxelData (with empty IDs).
     """
-    merger = CellMerger(tolerance=tolerance)
+    merger = CellMerger(tolerance=tolerance, max_side=max_side)
     return merger.merge_free_space(free_boxels, max_iterations=max_iterations, rng=rng)

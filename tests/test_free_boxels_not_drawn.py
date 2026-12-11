@@ -55,11 +55,8 @@ def test_the_default_draws_no_free_boxel():
     assert visualization.BoxelVisualizer(phantoms=False)._show_free is False
 
 
-def test_a_region_the_first_image_did_not_show_is_not_drawn_either(client):
-    # unseen_NNN (sensing/arm_eye.py) is typed SHADOW but lies flat on the table like free space
+def test_a_region_the_first_image_did_not_show_is_drawn_with_the_shadows(client):
+    # unseen_NNN (sensing/arm_eye.py) is typed SHADOW: a hidden region, drawn as the shadows are
     viz = BoxelVisualizer(phantoms=False)
     viz.draw_boxel_data(_box('unseen_004', BoxelType.SHADOW))
-    assert not viz.tracks_boxel('unseen_004')
-    shown = BoxelVisualizer(phantoms=False, show_free=True)
-    shown.draw_boxel_data(_box('unseen_004', BoxelType.SHADOW))
-    assert shown.tracks_boxel('unseen_004')
+    assert viz.tracks_boxel('unseen_004')

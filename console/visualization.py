@@ -157,12 +157,12 @@ def _label_for_boxel(bd: BoxelData) -> str:
 
 
 def _free_looking(bd) -> bool:
-    """A free-space boxel, or a region the first image did not show (unseen_NNN,
-    sensing/arm_eye.py: typed SHADOW, a flat slab on the table that reads as free
-    space in the window).  Neither is drawn in the window without --show-free (Hani,
-    27 Nov: "draw boxles is just shadow and bb"); the page shows them all."""
-    return (bd.boxel_type == BoxelType.FREE_SPACE
-            or str(getattr(bd, 'id', '') or '').startswith('unseen_'))
+    """A free-space boxel: not drawn in the window without --show-free (Hani,
+    27 Nov: "draw boxles is just shadow and bb"); the page shows them all.  A
+    region the first image did not show (unseen_NNN, sensing/arm_eye.py) is a
+    hidden region and is drawn whenever the shadows are (Hani, 10 Dec 2026:
+    "they are one type")."""
+    return bd.boxel_type == BoxelType.FREE_SPACE
 
 
 class BoxelVisualizer:

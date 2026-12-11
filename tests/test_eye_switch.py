@@ -280,7 +280,8 @@ def test_the_unseen_regions_after_the_first_scan(env, joints):
     to 0.3, none taller than 0.075 m): none of the start configurations touches a
     body in it.  Main()'s steps up to free space: the arm at the start
     configuration, the settle, the arm camera, the first scan, the unseen
-    regions over the safe window at the planner's prior height."""
+    regions over the safe window, as high as the smallest boxel and split
+    no finer than it."""
     assert arm_eye.place_arm(env, joints)
     env.step_simulation(50)
     env.update_object_positions()
@@ -289,10 +290,11 @@ def test_the_unseen_regions_after_the_first_scan(env, joints):
     if joints == THEIR_HOME:
         assert known, 'blocks of this scene stand in the home view'
     table_z = env.table_surface_height
-    height = float(streams.NOMINAL_HIDDEN_EXTENTS[2])
+    height = arm_eye.unseen_height(env)
     (x_lo, x_hi), (y_lo, y_hi) = env._SAFE_TABLE_X_RANGE, env._SAFE_TABLE_Y_RANGE
     unseen = arm_eye.unseen_boxels(cam['camera_pose'], env._SAFE_TABLE_X_RANGE,
-                                   env._SAFE_TABLE_Y_RANGE, table_z, height, known=known)
+                                   env._SAFE_TABLE_Y_RANGE, table_z, height,
+                                   floor=arm_eye.min_boxel_side(env), known=known)
     assert unseen, 'the window is larger than the start view'
     assert [u.id for u in unseen] == [f"unseen_{i:03d}" for i in range(len(unseen))]
     eps = 1e-9
@@ -389,8 +391,9 @@ def test_with_the_arm_camera_the_unseen_regions_join_the_first_scan_before_free_
     assert id(call) in arm
     assert [ast.unparse(a) for a in call.args] == [
         'st.setup.eye_camera_pose', 'env._SAFE_TABLE_X_RANGE', 'env._SAFE_TABLE_Y_RANGE',
-        'env.table_surface_height', 'float(streams.NOMINAL_HIDDEN_EXTENTS[2])']
-    assert [(k.arg, ast.unparse(k.value)) for k in call.keywords] == [('known', 'all_known')]
+        'env.table_surface_height', 'arm_eye.unseen_height(env)']
+    assert [(k.arg, ast.unparse(k.value)) for k in call.keywords] == [
+        ('floor', 'arm_eye.min_boxel_side(env)'), ('known', 'all_known')]
     (scan,) = [n for n in _assigns(MAIN, 'all_known') if ast.unparse(n.value) == 'obs.boxels']
     (join,) = [n for n in _assigns(MAIN, 'all_known')
                if ast.unparse(n.value) == 'all_known + _unseen']
@@ -406,13 +409,12 @@ def test_with_the_arm_camera_the_unseen_regions_join_the_first_scan_before_free_
     assert id(pose) in arm and ast.unparse(pose.value) == "_cam['camera_pose']"
     assert _holder(start_view) is _holder(pose) and start_view.lineno < pose.lineno
     assert _runs_before_in_main(_holder(pose), _holder(scan))
-    # streams is imported, by that name, in the file that holds the call.
-    assert any(isinstance(n, ast.ImportFrom) and n.module == 'planning'      # from planning import streams
-               and [(a.name, a.asname) for a in n.names] == [('streams', None)]
-               for n in _FILE_OF[_holder(call)].body)
-    # main() cuts no region to a look's cell side (PLAN 11.16).
+    # main() cuts no region to a look's cell side (PLAN 11.16); the cap it
+    # sets is the hidden regions' limit (arm_eye.HIDDEN_MAX_SIDE_M).
     text = ast.unparse(MAIN)
-    assert 'max_fragment_side' not in text and 'look_cell_side' not in text
+    assert 'look_cell_side' not in text
+    (cap,) = _assigns(MAIN, 'env.shadow_calculator.max_fragment_side')
+    assert ast.unparse(cap.value) == 'arm_eye.HIDDEN_MAX_SIDE_M' and id(cap) in arm
 
 
 def test_with_the_fixed_camera_main_makes_no_unseen_region_and_the_record_names_every_switch():
