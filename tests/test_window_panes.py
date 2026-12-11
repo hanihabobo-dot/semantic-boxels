@@ -1,7 +1,9 @@
 """Hani, 2026-11-21: "Fix how the three look in our env."  Our own window
-(BoxelTestEnv(gui=True), `run boxels`) and PyBullet's three camera panes in
-it: all three fit in full, they are filled when the window opens, and no
-render made for them shows the boxel overlay's bodies (TB-48).
+(BoxelTestEnv(gui=True), `run boxels`) and PyBullet's camera panes in it
+(RGB and depth; the segmentation mask pane is off, world/boxel_env.py):
+the window is high enough for all three, the panes are filled when it
+opens, and no render made for them shows the boxel overlay's bodies
+(TB-48).
 
 No test here opens a window (tracks rule 13).  The renders run on a DIRECT
 client, where PyBullet answers a hardware render request with the
@@ -137,9 +139,11 @@ def env():
     e.close()
 
 
-def _recorded(monkeypatch):
+def _recorded(monkeypatch, env):
     """The overlay's two calls and every render, in the order they happen.
-    The renders are made for real."""
+    The renders are made for real.  The own segmentation's self filter
+    renders the robot's model alone in the eye's own client (world/own_eye.py),
+    where no overlay is: 'the self filter'."""
     log = []
     monkeypatch.setattr(boxel_env, 'conceal_overlay_for_observation',
                         lambda: log.append('overlay out of view'))
@@ -148,8 +152,12 @@ def _recorded(monkeypatch):
     real = p.getCameraImage
 
     def render(*args, **kwargs):
-        log.append('TinyRenderer' if kwargs['renderer'] == p.ER_TINY_RENDERER
-                   else 'hardware')
+        model = getattr(env, '_own_robot_model', None)
+        if model is not None and kwargs.get('physicsClientId') == model.client:
+            log.append('the self filter')
+        else:
+            log.append('TinyRenderer' if kwargs['renderer'] == p.ER_TINY_RENDERER
+                       else 'hardware')
         return real(*args, **kwargs)
 
     monkeypatch.setattr(boxel_env.p, 'getCameraImage', render)
@@ -157,26 +165,26 @@ def _recorded(monkeypatch):
 
 
 def test_a_headless_env_renders_nothing_for_the_panes(env, monkeypatch):
-    log = _recorded(monkeypatch)
+    log = _recorded(monkeypatch, env)
     env.refresh_debug_camera_views()
     assert log == []
     env.get_camera_observation()
-    assert log == ['overlay out of view', 'TinyRenderer', 'overlay back']
+    assert log == ['overlay out of view', 'TinyRenderer', 'overlay back', 'the self filter']
 
 
 def test_the_pane_refresh_renders_with_the_overlay_out_of_view(env, monkeypatch):
     env._gui = True                     # what the window sets
-    log = _recorded(monkeypatch)
+    log = _recorded(monkeypatch, env)
     env.refresh_debug_camera_views()
     assert log == ['overlay out of view', 'hardware', 'overlay back']
 
 
 def test_the_pane_render_of_an_observation_has_the_overlay_out_of_view(env, monkeypatch):
     env._gui = True
-    log = _recorded(monkeypatch)
+    log = _recorded(monkeypatch, env)
     env.get_camera_observation()
     assert log == ['overlay out of view', 'hardware', 'overlay back',
-                   'overlay out of view', 'TinyRenderer', 'overlay back']
+                   'overlay out of view', 'TinyRenderer', 'overlay back', 'the self filter']
 
 
 def test_the_overlay_comes_back_when_a_pane_render_fails(env, monkeypatch):

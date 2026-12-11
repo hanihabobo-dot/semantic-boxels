@@ -72,7 +72,7 @@ def one_scene(seed, k, hidden):
         eye = OwnEye(env)
         goal = cfg.targets[0].name or "target_1"
         t0 = time.perf_counter()
-        own_mask = eye.label(rgb, buf, seg, view, proj)
+        own_mask = eye.label(rgb, buf, view, proj)
         t_label = time.perf_counter() - t0
         cam_xy = env.camera_position[:2]
         d_or = detect_objects_from_render(seg, buf, view, proj, names, cam_xy,

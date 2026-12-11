@@ -78,6 +78,29 @@ def test_without_the_gui_neither_view_is_rendered(tmp_path, monkeypatch):
     assert names == ['eye_001_camera.png']
 
 
+def test_the_window_screenshot_asks_for_no_mask_where_the_own_segmentation_runs(
+        tmp_path, monkeypatch):
+    """The user's view is a render of the executing world: where the own
+    segmentation runs it asks PyBullet for no id mask, as the method's own
+    renders do (own_eye.render_flags); an environment that opts out (the
+    find_dice bridge) renders it as it always did."""
+    asked = []
+    monkeypatch.setattr(world_eye.p, 'getDebugVisualizerCamera',
+                        lambda *a, **k: (8, 6, [0.0] * 16, [0.0] * 16))
+
+    def render(*args, **kwargs):
+        asked.append(dict(kwargs))
+        return 8, 6, np.zeros((6, 8, 4), dtype=np.uint8), None, None
+    monkeypatch.setattr(world_eye.p, 'getCameraImage', render)
+    opts_out = _Env(True, [])
+    opts_out.OWN_SEGMENTATION = False
+    for env in (_Env(True, []), opts_out):
+        assert _saved(tmp_path, env) == ['eye_001_gui.png']
+    own, theirs = asked
+    assert own.pop('flags') == world_eye.p.ER_NO_SEGMENTATION_MASK
+    assert own == theirs and 'flags' not in theirs
+
+
 def test_the_snapshot_reaches_the_image_code_only_when_images_are_wanted():
     """A GUI run without --save-screenshots on makes no render for a picture,
     so none for the panes either: snapshot() calls _save_images in one place,

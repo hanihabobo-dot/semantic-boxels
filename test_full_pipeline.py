@@ -137,6 +137,7 @@ from world import interior_regions   # BF#65 option 1 (D6, M2): the region under
 from world import uniform_grid       # --grid-scope all (Hani 8 Dec): the grid over the whole workspace
 from world import shadow_calculator  # --hidden-min-side-mm (Hani 9 Dec): the smallest side of a hidden region
 from world import hidden_grow        # --hidden-min-side-mm, grow: the minimum's check before each plan call
+from console import truth_tripwire   # --truth-tripwire: which code reads the simulator's true state
 
 # BF#59 carry_trapezoid (proposals/carry_motion.md 2.2, with loss_dynamics'
 # carry_accel_limit merged into it by both reviews; STATE.md candidate 5).
@@ -861,6 +862,21 @@ def choose_target_and_goal(st, env):
     st.setup.physical_failures: list = []           # audit #40 — per-action verifier log
     st.setup.stack_target_objects = []              # populated only for --goal stack
 
+    # cc_segfix (10 Dec 2026): identical objects are dealt with as
+    # identical, so no goal object may have a twin, a model the own
+    # segmentation cannot tell from it (own_eye: OwnEye.twins).  The draws
+    # below choose among the targets without one; a task that names one is
+    # refused at setup.  Nothing of this where the environment opts out.
+    from world import own_eye
+    _twins = ({n: t for n, t in own_eye.eye_of(env).twins().items() if t}
+              if own_eye.uses_own(env) else {})
+
+    def _refuse_twins(subject, names):
+        print(own_eye.twin_refusal(subject, {n: _twins[n] for n in names}),
+              file=sys.stderr)
+        env.close()
+        return EARLY_FALSE
+
     if st.opts.goal_kind == 'holding':
         if st.setup.target_name is not None:
             # #P4 B3(c): the caller names the target symbol; whether its
@@ -879,7 +895,10 @@ def choose_target_and_goal(st, env):
                       f"observation; the robot must search)")
         elif st.setup.hidden_targets_set:
             hidden_targets_ordered = [t for t in all_targets
-                                      if t in st.setup.hidden_targets_set]
+                                      if t in st.setup.hidden_targets_set and t not in _twins]
+            if not hidden_targets_ordered:
+                return _refuse_twins("every hidden target the draw may name",
+                                     sorted(st.setup.hidden_targets_set))
             st.setup.target_name = random.choice(hidden_targets_ordered)
             oracle_hidden_shadow = target_to_shadow.get(st.setup.target_name)
             print(f"  Target: {st.setup.target_name}")
@@ -898,7 +917,9 @@ def choose_target_and_goal(st, env):
             # Pick a random visible target and resolve its boxel ID so the
             # planner can generate a direct move→pick plan without sensing.
             print(f"  No targets hidden — all visible from camera.")
-            st.setup.target_name = random.choice(all_targets)
+            if all_targets and all(t in _twins for t in all_targets):
+                return _refuse_twins("every target the draw may name", all_targets)
+            st.setup.target_name = random.choice([t for t in all_targets if t not in _twins])
             for boxel in st.setup.registry.boxels.values():
                 if boxel.object_name == st.setup.target_name:
                     st.setup.visible_target_locations[st.setup.target_name] = boxel.id
@@ -988,6 +1009,12 @@ def choose_target_and_goal(st, env):
     else:
         raise ValueError(f"Unsupported --goal '{st.opts.goal_kind}'. "
                          "Add a builder before passing it through.")
+    # A goal object with a twin: a holding target given by name, or an
+    # object of a stack or tray-stack goal (chosen as those goals choose).
+    _clauses = st.setup.goal[1:] if st.setup.goal[0] == 'and' else (st.setup.goal,)
+    _named = sorted({a for c in _clauses for a in c[1:] if a in _twins})
+    if _named:
+        return _refuse_twins("a goal object", _named)
 
 
 def map_blockers_and_bodies(st, env):
@@ -1178,6 +1205,7 @@ def start_loop(st):
                                      # place/stack — #P1: the friction
                                      # grasp replaced the constraint id)
     st.hand.held_object_boxel_id = None      # registry boxel ID of the held object
+    st.hand.held_name = None                 # the held object's name: the name the plan picked
     st.ending.exit_reason = None               # tracks why the loop ended for Phase 6
     st.arm.current_config = st.setup.planner.home_config  # robot's last known joint config
     # Detect infinite-replan loops: if sensing the same shadow stays
@@ -1265,13 +1293,14 @@ def _at_home(st, joints) -> bool:
 
 def _readback_config(st, env, joints, name):
     """A readback configuration; while holding (D7 (iv) on) it carries
-        the held body as cargo."""
+        the held object as cargo: the planned name's box and its model in
+        the plan twin."""
     if (st.opts.held_cargo_resolve and st.hand.held_body_id is not None
             and st.hand.held_grasp_xy is not None):
-        _hbd = st.setup.registry.get_boxel(st.setup.body_id_to_name.get(st.hand.held_body_id))
+        _hbd = st.setup.registry.get_boxel(st.hand.held_name)
         if _hbd is not None:
             return held_cargo_config(
-                joints, name, env, st.hand.held_body_id,
+                joints, name, env, env.objects[st.hand.held_name].object_id,
                 (np.asarray(_hbd.min_corner, dtype=float),
                  np.asarray(_hbd.max_corner, dtype=float)),
                 st.hand.held_grasp_xy)
@@ -1300,8 +1329,11 @@ def _integrity_after(st, env, label: str) -> bool:
         release observation and replan absorb it.  Returns True when
         the dispatcher should break out of the plan.
         """
-    _held_name = (st.setup.body_id_to_name.get(st.hand.held_body_id)
+    _held_name = (st.hand.held_name
                   if st.hand.held_body_id is not None else None)
+    # The plan twin's held body: the believed object's model, whichever
+    # body the pads hold (that id stays simulator side).
+    _held_twin = env.objects[_held_name].object_id if _held_name is not None else None
     events, _dets, _render = world_integrity_check(
         env=env, registry=st.setup.registry, belief=st.setup.belief, viz=st.setup.viz,
         shadows=st.setup.shadows, occluders=st.setup.occluders,
@@ -1321,7 +1353,7 @@ def _integrity_after(st, env, label: str) -> bool:
         boxel_centers=st.setup.boxel_centers, boxel_to_pybullet=st.setup.boxel_to_pybullet,
         object_body_ids=st.setup.object_body_ids,
         skip_names=frozenset([_held_name] if _held_name else []),
-        render=_render, held_body_id=st.hand.held_body_id)
+        render=_render, held_body_id=_held_twin)
     for e in events:
         e["plan"] = st.counts.plan_count
     st.counts.integrity_events.extend(events)
@@ -1330,7 +1362,7 @@ def _integrity_after(st, env, label: str) -> bool:
     # The motion planner's world follows the belief at once (the
     # runtime plan_motion re-solve runs before the next sync): a body
     # registered a moment ago was parked below the table until now.
-    env.sync_to_plan_client(held_body_id=st.hand.held_body_id, registry=st.setup.registry)
+    env.sync_to_plan_client(held_body_id=_held_twin, registry=st.setup.registry)
     knocked = {e["object"] for e in events if e["kind"] == "knocked_off_table"}
     critical = knocked & set(st.setup.planner_target_objects)
     if critical:
@@ -1369,14 +1401,16 @@ def _integrity_after(st, env, label: str) -> bool:
 
 
 def _loop_done(st) -> bool:
-    # Holding goals stop when the target body is held; stack goals
-    # stop when every (on a b) clause is satisfied (audit #30).
+    # Holding goals stop when the robot believes it holds the target: a
+    # pick of the target's name whose grip the pads verified (the judge
+    # then says whether the body held is the target); stack goals stop
+    # when every (on a b) clause is satisfied (audit #30).
     # #P4 B3(d), D7 (vi): with a declared goal configuration the
     # goal test also needs the last move to q_home to have passed
     # the at-home test.
     if st.opts.goal_kind == 'holding':
         return (st.hand.held_body_id is not None
-                and st.hand.held_body_id == st.setup._target_body_id
+                and st.hand.held_name == st.setup.target_name
                 and (st.arm.at_home_ok or not st.opts.goal_at_home))
     return goal_satisfied(st.setup.goal, st.setup.on_relations)
 
@@ -1500,7 +1534,7 @@ def plan_or_stop(st, env, execution):
     # the safety-net branch after planner.plan).
     st.round.held_obj_name: Optional[str] = None
     if st.hand.held_body_id is not None:
-        st.round.held_obj_name = st.setup.body_id_to_name.get(st.hand.held_body_id)
+        st.round.held_obj_name = st.hand.held_name
 
     # Ensure the free-space partition is consistent before the planner
     # reads the registry (audit #25).  After a place action,
@@ -1557,8 +1591,12 @@ def plan_or_stop(st, env, execution):
     # stays interactive throughout planning.  The old outer
     # `with RenderingLock(env.client_id):` block was the source of the
     # GUI freeze — it's no longer needed.
-    # #P1 WP2c: the collision world is posed from the belief.
-    env.sync_to_plan_client(held_body_id=st.hand.held_body_id, registry=st.setup.registry)
+    # #P1 WP2c: the collision world is posed from the belief; the held
+    # object's model rides at the hand.
+    env.sync_to_plan_client(
+        held_body_id=(env.objects[st.round.held_obj_name].object_id
+                      if st.round.held_obj_name is not None else None),
+        registry=st.setup.registry)
     plan_t0 = time.perf_counter()
     st.round.plan = st.setup.planner.plan(
         target_objects=st.setup.planner_target_objects,
@@ -1835,7 +1873,7 @@ def dispatch_step(st, env, i, action):
         f"{action_name}("
         f"{', '.join(x for x in params if isinstance(x, str))})",
         registry=st.setup.registry, belief=st.setup.belief, plan_count=st.counts.plan_count,
-        held=(st.setup.body_id_to_name.get(st.hand.held_body_id)
+        held=(st.hand.held_name
               if st.hand.held_body_id is not None else None),
         on_relations=st.setup.on_relations,
         shadow_occluder_map=st.setup.shadow_occluder_map)
@@ -2054,10 +2092,9 @@ def do_move(st, env, i, params):
     # ends as target_lost (reviews/loss_dynamics.md).
     _carry = carry_hold_end(
         st.setup.robot_id, st.hand.held_body_id, _carry0,
-        st.setup.body_id_to_name.get(st.hand.held_body_id), dest_boxel_id, st.opts.gui)
+        st.hand.held_name, dest_boxel_id, st.opts.gui)
     if _carry is not None and not _carry.held:
-        _lost_obj = st.setup.body_id_to_name.get(st.hand.held_body_id,
-                                        str(st.hand.held_body_id))
+        _lost_obj = st.hand.held_name
         st.strikes.transit_loss_counts[_lost_obj] = \
             st.strikes.transit_loss_counts.get(_lost_obj, 0) + 1
         print(f"    transit loss {st.strikes.transit_loss_counts[_lost_obj]}"
@@ -2072,6 +2109,7 @@ def do_move(st, env, i, params):
             st.setup.planner.streams.ungraspable_objects.add(_lost_obj)
             st.strikes.pick_giveup_marked_at[_lost_obj] = st.counts.plan_count
         st.hand.held_body_id = None
+        st.hand.held_name = None
         st.hand.held_object_boxel_id = None
         # The readback just taken carried the lost body as
         # cargo; the same readback without it (the hand is
@@ -2328,7 +2366,7 @@ def do_pick(st, env, params):
     # principle chain pick→pick without an intervening place;
     # double-grasping would silently pinch two bodies.
     if st.hand.held_body_id is not None:
-        held_name = st.setup.body_id_to_name.get(st.hand.held_body_id, str(st.hand.held_body_id))
+        held_name = st.hand.held_name
         print(f"    ERROR: Cannot pick {obj_str} — gripper already "
               f"holds {held_name}. Replanning.")
         dispatch_end('stale_precondition')
@@ -2447,6 +2485,10 @@ def do_pick(st, env, params):
         dispatch_end('pick_failure')
         return True
     st.hand.held_body_id, st.arm.current_config = result.held_body_id, result.config
+    # The held object is the one the plan picked (the belief's name); the
+    # body the pads hold stays a simulator-side handle: grip, carry and
+    # release checks, the collision log, the judge.
+    st.hand.held_name = pick_obj_name
     # #P4 B3(d), D7 (iv): the cargo offset in xy is the plan's
     # grasp; the post-pick readback carries the held body.
     st.hand.held_grasp_xy = np.array(grasp.position[:2], dtype=float)
@@ -2559,6 +2601,7 @@ def do_place(st, env, params):
             st.setup.planner.streams.ungraspable_objects.add(obj_str)
             st.strikes.pick_giveup_marked_at[obj_str] = st.counts.plan_count
         st.hand.held_body_id = None
+        st.hand.held_name = None
         st.hand.held_object_boxel_id = None
         audit_robot_held_state(
             env, st.setup.robot_id, expected_held_body_id=None,
@@ -2598,6 +2641,7 @@ def do_place(st, env, params):
                   f"clearing held state and replanning "
                   f"(audit #79).")
             st.hand.held_body_id = None
+            st.hand.held_name = None
             st.hand.held_object_boxel_id = None
             # Audit #82: before yielding control to the next
             # planner.plan() with (handempty) in init, log
@@ -2625,6 +2669,7 @@ def do_place(st, env, params):
         return True
     st.arm.current_config = place_result
     st.hand.held_body_id = None
+    st.hand.held_name = None
     st.hand.held_object_boxel_id = None
     # Review fix: a delivered place proves transport works —
     # clear the object's transit-loss strikes.
@@ -2853,6 +2898,7 @@ def do_stack(st, env, params):
             st.setup.planner.streams.ungraspable_objects.add(obj_str)
             st.strikes.pick_giveup_marked_at[obj_str] = st.counts.plan_count
         st.hand.held_body_id = None
+        st.hand.held_name = None
         st.hand.held_object_boxel_id = None
         audit_robot_held_state(
             env, st.setup.robot_id, expected_held_body_id=None,
@@ -2901,6 +2947,7 @@ def do_stack(st, env, params):
                       f"attempts — ending the episode honestly "
                       f"(#P2 F28).")
             st.hand.held_body_id = None
+            st.hand.held_name = None
             st.hand.held_object_boxel_id = None
             # Audit #82: mirror of the place branch above —
             # log physical held state at the symbolic-clear
@@ -2927,6 +2974,7 @@ def do_stack(st, env, params):
         return True
     st.arm.current_config = stack_result
     st.hand.held_body_id = None
+    st.hand.held_name = None
     st.hand.held_object_boxel_id = None
     # Review fix: a delivered stack proves transport works —
     # clear the object's transit-loss strikes.
@@ -3116,7 +3164,7 @@ def report_episode(st, execution):
     world_eye.snapshot(
         f"final ({'SUCCESS' if st.ending.success else 'FAILED'}: {st.ending.exit_reason})",
         registry=st.setup.registry, belief=st.setup.belief, plan_count=st.counts.plan_count,
-        held=(st.setup.body_id_to_name.get(st.hand.held_body_id)
+        held=(st.hand.held_name
               if st.hand.held_body_id is not None else None),
         with_view=True, save_image=True, on_relations=st.setup.on_relations,
         shadow_occluder_map=st.setup.shadow_occluder_map,
@@ -3185,6 +3233,7 @@ def close_episode(st, env):
 
     # #P1: nothing to tear down for a held object any more — the grip
     # is a live friction pinch, and env.close() ends the simulation.
+    truth_tripwire.disarm()
     env.close()
 
 
@@ -3289,13 +3338,12 @@ def main(gui=True, run_logger=None, scene_config=None,
         pose_belief.PICK_FIXES[_key] = getattr(args, _flag, 'off') in _values
     from sensing import perception as _perception
     from acting import execution
-    # cc_segfix: own segmentation (default) or the simulator's mask; depth noise.
+    # cc_segfix: the own segmentation's depth noise.
     from sensing import own_segmentation as _own_seg
-    _own_seg.SEGMENTATION = getattr(args, 'segmentation', 'own')
     _own_seg.DEPTH_NOISE = getattr(args, 'depth_noise', 'off')
     _own_seg.seed_noise(args.seed if args.seed is not None else 0)
-    if _own_seg.SEGMENTATION != 'own' or _own_seg.DEPTH_NOISE != 'off':
-        print(f"  segmentation {_own_seg.SEGMENTATION}, depth noise {_own_seg.DEPTH_NOISE}")
+    if _own_seg.DEPTH_NOISE != 'off':
+        print(f"  depth noise {_own_seg.DEPTH_NOISE}")
     _perception.OUTLINE_XY = pose_belief.PICK_FIXES['width_outline']
     # A2: the outline only of the cloud's top slice, the band the pads can
     # touch: execute_pick lowers the grasp point _GRASP_MARGIN_FROM_TOP below
@@ -3371,6 +3419,11 @@ def main(gui=True, run_logger=None, scene_config=None,
                          "and a target_name")
     if env is None:
         env = BoxelTestEnv(gui=gui, scene_config=scene_config)
+    # --truth-tripwire: from here on every read of simulator truth is judged
+    # by the code that makes it (off: nothing is wrapped).
+    from world import own_eye as _own_eye
+    truth_tripwire.arm(env, getattr(args, 'truth_tripwire', 'off'),
+                       own_segmentation=_own_eye.uses_own(env))
 
     build_world(st, env)
 
@@ -3379,6 +3432,7 @@ def main(gui=True, run_logger=None, scene_config=None,
     build_registry(st, env, overlay_bodies)
 
     if choose_target_and_goal(st, env) is EARLY_FALSE:
+        truth_tripwire.disarm()
         return False
 
     map_blockers_and_bodies(st, env)
@@ -3412,13 +3466,11 @@ def main(gui=True, run_logger=None, scene_config=None,
     # a pick that then failed — post-lift grip loss, F8 — used to end the
     # loop at once and the run died physics_mismatch instead of
     # re-planning the pick the audit-#76 registration exists for (A/B
-    # seeds 112 and 117, both arms).  held_body_id is the dispatcher's
-    # own verified held state (set only by a pad-force-verified pick and
-    # cleared on every release/loss path); the belief keeps
-    # target_found_in as the record of WHERE the target was found.
-    st.setup._target_body_id = (env.objects[st.setup.target_name].object_id
-                       if goal_kind == 'holding' and st.setup.target_name in env.objects
-                       else None)
+    # seeds 112 and 117, both arms).  _loop_done reads the dispatcher's
+    # own held state: the planned name of a pick whose grip the pads
+    # verified (set only there, cleared on every release/loss path); the
+    # belief keeps target_found_in as the record of WHERE the target was
+    # found.
 
     while not _loop_done(st):
         if plan_or_stop(st, env, execution):
@@ -3604,8 +3656,8 @@ if __name__ == "__main__":
         run_config["eye_start_tilt"] = args.eye_start_tilt
     run_config["lw1"] = lw1_domain.lw1_form_of(getattr(args, 'lw1', 'off'))   # Plan A; 'off' is written too
     run_config["task_search"] = getattr(args, 'task_search', 'off')   # Plan B; 'off' is written too
-    run_config["segmentation"] = getattr(args, 'segmentation', 'own')   # cc_segfix, Hani 10 Dec
     run_config["depth_noise"] = getattr(args, 'depth_noise', 'off')
+    run_config["truth_tripwire"] = getattr(args, 'truth_tripwire', 'off')   # console/truth_tripwire.py
 
     # RunLogger captures all artefacts (PDDL files, boxel data, logs)
     # regardless of console verbosity for post-mortem analysis.

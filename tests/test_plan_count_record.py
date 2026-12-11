@@ -106,6 +106,7 @@ class _Planner:
     def __init__(self, clock, plans, seconds):
         self.clock, self.plans, self.seconds = clock, list(plans), list(seconds)
         self.goals = []
+        self.held = []                  # the held object each call was told
         self.m8_views = self.last_m8_stats = self.last_init = None
         self.last_look_stats = None            # path 9's per-plan look stats (track/look)
         self.last_no_plan_binding_death = None
@@ -113,6 +114,7 @@ class _Planner:
 
     def plan(self, goal, **kwargs):
         self.goals.append(goal)
+        self.held.append(kwargs.get('held_obj'))
         self.clock.now += self.seconds.pop(0)
         return self.plans.pop(0)
 
@@ -122,7 +124,7 @@ def _ignore(*args, **kwargs):
 
 
 def _run(unknown_shadows, plans, seconds, held_body_id=None, belief=None,
-         clock_now=0.0):
+         clock_now=0.0, held_name=None):
     """The rounds of a holding goal; unknown_shadows is what the belief
     reports at the head of each round, or belief is a real BeliefState (M7's
     suspension) and clock_now the clock at the first head.  Returns the
@@ -164,7 +166,7 @@ def _run(unknown_shadows, plans, seconds, held_body_id=None, belief=None,
             on_relations={}, shadows=['s1', 's2'],
             shadow_occluder_map={}, body_id_to_name={HELD: 'red_object'},
             visible_target_locations={}),
-        hand=types.SimpleNamespace(held_body_id=held_body_id),
+        hand=types.SimpleNamespace(held_body_id=held_body_id, held_name=held_name),
         arm=types.SimpleNamespace(current_config=None),
         round=types.SimpleNamespace())
     names = {
@@ -174,7 +176,10 @@ def _run(unknown_shadows, plans, seconds, held_body_id=None, belief=None,
         # the suspension length in its line
         'provenance': lambda *a, **k: contextlib.nullcontext(),
         'execution': types.SimpleNamespace(M7_SUSPEND_S=120.0),
-        'env': types.SimpleNamespace(sync_to_plan_client=_ignore),
+        'env': types.SimpleNamespace(
+            sync_to_plan_client=_ignore,
+            objects={n: types.SimpleNamespace(object_id=i)
+                     for n, i in (('red_object', HELD), ('blue_object', HELD + 1))}),
         'world_eye': types.SimpleNamespace(snapshot=_ignore),
         'ledger_event': _ignore, 'ledger_plan': _ignore,
         'time': clock, 'Optional': typing.Optional,
@@ -203,7 +208,7 @@ def test_all_searched_files_only_the_rounds_that_planned(capsys):
 def test_no_plan_while_holding_counts_its_last_round():
     # no mission plan (3 s) with an object held, and no disposal (1.25 s)
     st, record, planner = _run([['s1']], [None, None], [3.0, 1.25],
-                               held_body_id=HELD)
+                               held_body_id=HELD, held_name='red_object')
     assert st.ending.exit_reason == 'no_plan_while_holding'
     assert planner.goals == [GOAL, ('handempty',)]
     assert st.counts.plan_times == [4.25]          # both calls of the round
@@ -250,3 +255,28 @@ def test_a_suspension_whose_time_is_up_is_planned_for_again(capsys):
     assert st.ending.exit_reason == 'planner_failed'
     assert ('[M7] s2 is back in the search: its 120 s suspension at the F9 '
             'give-up is over') in capsys.readouterr().out
+
+
+def test_the_planner_holds_the_name_the_plan_picked():
+    # the pads hold body HELD (red_object's body), the pick was of
+    # blue_object: both planner calls are told blue_object
+    st, record, planner = _run([['s1']], [None, None], [3.0, 1.25],
+                               held_body_id=HELD, held_name='blue_object')
+    assert planner.held == ['blue_object', 'blue_object']
+    assert st.ending.exit_reason == 'no_plan_while_holding'
+
+
+def test_a_holding_goal_stops_on_the_planned_name_not_the_body():
+    names = {}
+    exec(compile(ast.Module(body=[_main()['_loop_done']], type_ignores=[]),
+                 str(SOURCE_PATH), 'exec'), names)
+
+    def done(held_body_id, held_name):
+        return names['_loop_done'](types.SimpleNamespace(
+            opts=types.SimpleNamespace(goal_kind='holding', goal_at_home=False),
+            setup=types.SimpleNamespace(target_name=TARGET),
+            hand=types.SimpleNamespace(held_body_id=held_body_id, held_name=held_name),
+            arm=types.SimpleNamespace(at_home_ok=False)))
+    assert done(HELD + 1, TARGET)        # the pads hold another body: the belief decides
+    assert not done(HELD, 'red_object')
+    assert not done(None, None)

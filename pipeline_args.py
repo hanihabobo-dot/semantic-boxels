@@ -28,7 +28,9 @@ meanings are in the help text):
       own window
     FastDownward's search   --planner
     Plan B's search         --task-search
-    free space              --baseline  --grid-scope  --uniform-cell-size  --min-boxel-size
+    free space and the      --baseline  --grid-scope  --depth-noise
+      camera's segmentation --truth-tripwire  --uniform-cell-size
+                            --min-boxel-size
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
                             --telemetry-period  --telemetry-heartbeat
     time limit              --max-plan-time
@@ -517,16 +519,21 @@ def parse_pipeline_args(argv=None):
              "The domain is unchanged.  Refused without --baseline uniform.")
     # cc_segfix (Hani 10 Dec 2026): the method segments its own images.
     parser.add_argument(
-        '--segmentation', choices=['own', 'oracle'], default='own',
-        help="own (the default, the paper): the executing camera's objects "
-             "come from the method's own segmentation of depth and color "
-             "(sensing/own_segmentation.py, world/own_eye.py); oracle: the "
-             "simulator's id mask, kept only for the paired comparison.")
-    parser.add_argument(
         '--depth-noise', choices=['off', 'kinect'], default='off',
         help="kinect: axial noise on the executing camera's depth, sigma = "
              "1.2 mm + 1.9 mm (z - 0.4 m)^2 / m^2 (Kinect v1, Nguyen et al. "
              "2012), seeded by the scene seed.  off: noise-free (default).")
+    # The truth tripwire (console/truth_tripwire.py).
+    parser.add_argument(
+        '--truth-tripwire', choices=['off', 'count', 'strict'], default='off',
+        help="Which code reads the simulator's true state of the executing "
+             "world (console/truth_tripwire.py).  count: every such read is "
+             "counted by label into the run record (truth_reads).  strict: "
+             "a read from code that is not declared simulator side ends the "
+             "run with an error that names the file and the line, and no "
+             "declared image keeps an id mask (refused for an environment "
+             "that opts out of the own segmentation).  off: nothing is "
+             "wrapped (default).")
     parser.add_argument(
         '--uniform-cell-size',
         type=float,

@@ -35,17 +35,26 @@ import pybullet as p
 
 real_connect, real_render, real_switch = p.connect, p.getCameraImage, p.configureDebugVisualizer
 log = []
-SWITCHES = {p.COV_ENABLE_GUI: "PyBullet's panels", p.COV_ENABLE_MOUSE_PICKING: 'mouse picking'}
+SWITCHES = {p.COV_ENABLE_GUI: "PyBullet's panels", p.COV_ENABLE_MOUSE_PICKING: 'mouse picking',
+            p.COV_ENABLE_SEGMENTATION_MARK_PREVIEW: 'the segmentation pane'}
+
+
+def by_the_eye():
+    """A call of the own segmentation's self filter: the robot's model alone,
+    in the eye's own client (world/own_eye.py)."""
+    return sys._getframe(2).f_code.co_filename.endswith('own_eye.py')
 
 
 def connect(mode, *args, **kwargs):
     client = real_connect(p.DIRECT)
-    log.append(['connect', 'window' if mode == p.GUI else 'no window'])
+    log.append(['connect', 'the self filter' if by_the_eye()
+                else 'window' if mode == p.GUI else 'no window'])
     return client
 
 
 def render(*args, **kwargs):
-    log.append(['render', 'TinyRenderer' if kwargs.get('renderer') == p.ER_TINY_RENDERER
+    log.append(['render', 'the self filter' if by_the_eye()
+                else 'TinyRenderer' if kwargs.get('renderer') == p.ER_TINY_RENDERER
                 else 'hardware'])
     return real_render(*args, **kwargs)
 
@@ -61,7 +70,7 @@ from console import gui_page
 
 
 class Page:
-    def offer_render(self, width, height, rgb, depth, seg, near, far, kind):
+    def offer_render(self, width, height, rgb, depth, seg, near, far, kind, own_segmentation=False):
         log.append(['page', kind, width, height, near, far])
 
 
@@ -121,13 +130,16 @@ def paged():
 
 
 def test_without_the_page_the_window_is_todays(plain):
-    """No page started: PyBullet's panels are never switched and no render
+    """No page started: PyBullet's panels stay, but for the segmentation
+    pane (cc_segfix: it can show only the simulator's mask), and no render
     is handed anywhere."""
     assert plain['opening'] == [['connect', 'window'],
                                 ['switch', 'mouse picking', 0],
+                                ['switch', 'the segmentation pane', 0],
                                 ['render', 'hardware'],
                                 ['connect', 'no window']]
-    assert plain['observation'] == [['render', 'hardware'], ['render', 'TinyRenderer']]
+    assert plain['observation'] == [['render', 'hardware'], ['render', 'TinyRenderer'],
+                                    ['connect', 'the self filter'], ['render', 'the self filter']]
     assert plain['refresh'] == [['render', 'hardware']]
     assert plain['own has the page'] is False
 
@@ -147,15 +159,18 @@ def test_with_the_page_the_same_renders_are_made_and_handed_over(plain, paged):
     display render at a refresh; no render is made for the page."""
     assert paged['observation'] == [['render', 'hardware'],
                                     ['render', 'TinyRenderer'],
+                                    ['connect', 'the self filter'],
+                                    ['render', 'the self filter'],
                                     ['page', 'observation', 640, 480, 0.01, 5.0]]
     assert paged['refresh'] == [['render', 'hardware'],
                                 ['page', 'display', 640, 480, 0.01, 5.0]]
 
     def calls(rows):
-        return [row for row in rows if row[0] != 'page' and row[1] != "PyBullet's panels"]
+        return [row for row in rows if row[0] != 'page'
+                and row[1] not in ("PyBullet's panels", 'the segmentation pane')]
 
     for part in ('opening', 'observation', 'refresh'):
-        assert calls(paged[part]) == plain[part], part
+        assert calls(paged[part]) == calls(plain[part]), part
 
 
 def test_a_headless_env_and_an_adopted_world_never_have_the_page(plain, paged):
@@ -164,7 +179,8 @@ def test_a_headless_env_and_an_adopted_world_never_have_the_page(plain, paged):
     adopted world."""
     for seen in (plain, paged):
         assert seen['headless'] == [['connect', 'no window'], ['connect', 'no window'],
-                                    ['render', 'TinyRenderer']]
+                                    ['render', 'TinyRenderer'],
+                                    ['connect', 'the self filter'], ['render', 'the self filter']]
         assert seen['headless has the page'] is False
         assert seen['adopted'] == [['connect', 'no window']]
 
@@ -181,9 +197,11 @@ def env():
 class _Kept:
     def __init__(self):
         self.renders = []
+        self.words = []
 
-    def offer_render(self, width, height, rgb, depth, seg, near, far, kind):
+    def offer_render(self, width, height, rgb, depth, seg, near, far, kind, own_segmentation=False):
         self.renders.append((kind, np.array(rgb), np.array(depth), np.array(seg)))
+        self.words.append((kind, own_segmentation))
 
 
 def test_the_robot_gets_the_same_observation_with_and_without_the_page(env):
@@ -201,6 +219,20 @@ def test_the_robot_gets_the_same_observation_with_and_without_the_page(env):
     assert np.array_equal(seg.reshape(480, 640), paged.seg_mask)
     assert np.allclose(env._depth_buffer_to_meters(depth.reshape(480, 640).astype(float)),
                        paged.depth_image)
+
+
+def test_both_hand_overs_say_whether_the_third_picture_is_the_own_segmentation(env, monkeypatch):
+    """Our table hands the page the own segmentation's label image and says
+    so; an environment that opts out (the find_dice bridge) hands the
+    simulator's mask and says that, so its page keeps the mask's caption."""
+    env._gui, env._page = True, _Kept()
+    env.get_camera_observation()
+    env.refresh_debug_camera_views()
+    monkeypatch.setattr(env, 'OWN_SEGMENTATION', False, raising=False)
+    env.get_camera_observation()
+    env.refresh_debug_camera_views()
+    assert env._page.words == [('observation', True), ('display', True),
+                               ('observation', False), ('display', False)]
 
 
 def test_a_real_page_shows_the_observations_own_picture(env):

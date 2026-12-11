@@ -12,6 +12,7 @@ import pytest
 from planning import m8_domain
 from sensing import observe_views
 from sensing import pose_belief
+from world import own_eye
 from world.boxel_data import BoxelData, BoxelRegistry, BoxelType
 
 HALF = (0.0088, 0.0088, 0.0089)          # a die-class box
@@ -58,14 +59,19 @@ def world():
         basePosition=[BOX_XY[0], BOX_XY[1], HALF[2]], physicsClientId=cid)
     objs = {n: SimpleNamespace(object_id=b) for n, b in
             (('plane', plane), ('robot', robot), ('die', box))}
+    # _urdf_loads: the robot's load as BoxelTestEnv records it, from which the
+    # own segmentation's self filter loads the robot alone (own_eye.SelfFilterModel).
     env = SimpleNamespace(client_id=cid, plan_client_id=cid, plan_robot_id=robot,
                           objects=objs, _gui_to_plan={b: b for b in (plane, robot, box)},
+                          _urdf_loads={robot: (('franka_panda/panda.urdf', [-0.4, 0.0, 0.0]),
+                                               {'useFixedBase': True})},
                           table_surface_height=0.0)
     saved = dict(pose_belief.SWITCHES)
     pose_belief.SWITCHES.update({k: True for k in saved})
     yield SimpleNamespace(cid=cid, robot=robot, box=box, env=env)
     pose_belief.SWITCHES.clear()
     pose_belief.SWITCHES.update(saved)
+    own_eye.close(env)
     p.disconnect(cid)
 
 

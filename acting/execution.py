@@ -276,7 +276,8 @@ def sense_shadow_from_render(shadow_boxel, target_pybullet_id,
             interceptor_counts.get(hit_obj_id, 0) + 1
         if hit_obj_id == target_pybullet_id:
             return "found_target", 0.0, set(), None, interceptor_counts
-        if hit_obj_id in occ_set:
+        # An unidentified surface (own segmentation) blocks like an occluder.
+        if hit_obj_id in occ_set or hit_obj_id == own_eye.UNIDENTIFIED:
             occluder_hits += 1
             blocked_targets.append((ray_tos[i], ray_slice[i]))
             blocked_per_slice[ray_slice[i]] += 1
@@ -1546,13 +1547,15 @@ def execute_place(robot_id, env, obj_name, place_pos, grasp, config,
     # and plan_motion certifies trajectories through where it actually
     # sits.  #P1 WP2c: the mirror is the BELIEF — the release
     # observation's centre when the camera saw the placed object, else
-    # the intended destination (cell centre, bottom on the table).
-    if held_body_id is not None and held_body_id in env._gui_to_plan:
+    # the intended destination (cell centre, bottom on the table).  The
+    # twin moved is the placed name's model, whichever body the pads held.
+    _twin = env.objects[obj_name].object_id if obj_name in env.objects else held_body_id
+    if held_body_id is not None and _twin in env._gui_to_plan:
         _mirror = (_obs_centre if _obs_centre is not None
                    else np.array([place_pos[0], place_pos[1],
                                   table_z + float(rigid_ext[2]) / 2.0]))
         p.resetBasePositionAndOrientation(
-            env._gui_to_plan[held_body_id], [float(v) for v in _mirror],
+            env._gui_to_plan[_twin], [float(v) for v in _mirror],
             [0.0, 0.0, 0.0, 1.0], physicsClientId=env.plan_client_id)
 
     # Read actual joint state to prevent drift accumulation (audit #86).
@@ -1805,12 +1808,14 @@ def execute_stack(robot_id, env, obj_name, on_obj_name, grasp, config,
     # certify trajectories straight through the new tower.
     # #P1 WP2c: the mirror is the BELIEF — the release observation's
     # centre when the camera saw the stacked object, else the intended
-    # destination on the support's estimated top.
-    if held_body_id in env._gui_to_plan:
+    # destination on the support's estimated top.  The twin moved is the
+    # stacked name's model, whichever body the pads held.
+    _twin = env.objects[obj_name].object_id if obj_name in env.objects else held_body_id
+    if _twin in env._gui_to_plan:
         _mirror = (_obs_centre if _obs_centre is not None
                    else np.array([sup_cx, sup_cy, target_obj_z]))
         p.resetBasePositionAndOrientation(
-            env._gui_to_plan[held_body_id], [float(v) for v in _mirror],
+            env._gui_to_plan[_twin], [float(v) for v in _mirror],
             [0.0, 0.0, 0.0, 1.0], physicsClientId=env.plan_client_id)
 
     actual_joints = np.array(

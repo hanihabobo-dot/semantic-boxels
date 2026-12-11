@@ -46,6 +46,7 @@ from world.boxel_data import BoxelData, BoxelType
 from acting.execution import (_shrink_shadow_fragment, detection_complete,
                        register_new_detections, sense_shadow_from_render)
 from sensing.look_views import _overlaps, points_in_box
+from world.own_eye import UNIDENTIFIED
 from sensing.perception import (SENSE_MARGINAL_BLOCKED_FRACTION,
                         first_surface_interceptors, sense_ray_slices)
 from console.run_logger import provenance, provenance_channel
@@ -282,7 +283,9 @@ def _hidden(region, render, occluder_ids, content, robot_id):
     it keeps every point the image did not show (PLAN.md 11.16)."""
     depth_m, seg, view, proj = render
     slices, _ = sense_ray_slices(region.min_corner, region.max_corner)
-    hiders = set(occluder_ids) | ({robot_id} if robot_id is not None else set())
+    # An unidentified surface (own segmentation) hides like an occluder.
+    hiders = (set(occluder_ids) | ({robot_id} if robot_id is not None else set())
+              | {UNIDENTIFIED})
     worst = 0.0
     lows, highs = [], []
     for sl in slices:

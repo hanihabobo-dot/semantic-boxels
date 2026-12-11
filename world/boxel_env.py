@@ -189,7 +189,9 @@ class BoxelTestEnv(WorldPlacement):
                 third pane is pushed up over the depth pane.  When the
                 launcher splits the screen (SB_GUI_WINDOW; a run with
                 the page, so without the panes) its size replaces both
-                (_own_window_size).
+                (_own_window_size).  Our own window has the third pane,
+                the segmentation mask, switched off (below); its height
+                is the one that fits all three.
             adopt_client: An existing physics client to adopt as the
                 executing world (None: build our own scene, as always).
         """
@@ -238,8 +240,10 @@ class BoxelTestEnv(WorldPlacement):
             self.client_id = p.connect(p.GUI, options=f"--width={window_width} --height={window_height}")
             # Disable mouse picking so left-click rotates camera instead of grabbing objects
             p.configureDebugVisualizer(p.COV_ENABLE_MOUSE_PICKING, 0)
-            # The three camera panes (RGB, depth, segmentation mask) stay on,
-            # as PyBullet opens the window (Hani, 2026-11-21).
+            # The RGB and depth panes stay on, as PyBullet opens the window
+            # (Hani, 2026-11-21); the segmentation mask pane goes: it can
+            # show only the simulator's mask, never the method's own
+            # segmentation (the page's third picture shows that).
             # With the page beside the window (gui_page, --gui-page on; Hani,
             # 2026-11-22) PyBullet's own panels go instead: its menu, tabs,
             # Params column, white strip, status bar and grid, and the three
@@ -248,6 +252,8 @@ class BoxelTestEnv(WorldPlacement):
             self._page = gui_page.active()
             if self._page is not None:
                 p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0)
+            else:
+                p.configureDebugVisualizer(p.COV_ENABLE_SEGMENTATION_MARK_PREVIEW, 0)
             # Main view: match fixed semantic camera immediately (before resetSimulation).
             if np.allclose(self.camera_position, _DEFAULT_SEMANTIC_EYE) and np.allclose(
                 self.camera_target, _DEFAULT_SEMANTIC_TARGET
@@ -272,7 +278,7 @@ class BoxelTestEnv(WorldPlacement):
             p.setAdditionalSearchPath(pybullet_data.getDataPath(),
                                       physicsClientId=self.client_id)
         if gui and not self._adopted:
-            # Display only.  PyBullet opens its three camera panes empty (a
+            # Display only.  PyBullet opens its camera panes empty (a
             # white field with a diagonal line) and fills them at the first
             # camera render, which is the first observation, seconds later,
             # once the scene has loaded.  One render of the still empty
@@ -307,6 +313,10 @@ class BoxelTestEnv(WorldPlacement):
         p.setAdditionalSearchPath(pybullet_data.getDataPath(),
                                   physicsClientId=self.plan_client_id)
         self._gui_to_plan: Dict[int, int] = {}
+        # How each URDF was loaded, by the executing body's id: loadURDF's
+        # (args, kwargs).  The own segmentation's self filter loads the
+        # robot's entry into a client of its own (world/own_eye.py).
+        self._urdf_loads: Dict[int, tuple] = {}
         self.plan_robot_id: Optional[int] = None
 
         # Store object information
@@ -420,6 +430,7 @@ class BoxelTestEnv(WorldPlacement):
         gid = p.loadURDF(*args, **kwargs, physicsClientId=self.client_id)
         pid = p.loadURDF(*args, **kwargs, physicsClientId=self.plan_client_id)
         self._gui_to_plan[gid] = pid
+        self._urdf_loads[gid] = (args, dict(kwargs))
         return gid
 
     def _mirror_spawn_object(self, spec: 'ObjectSpec',
@@ -482,6 +493,7 @@ class BoxelTestEnv(WorldPlacement):
         kwargs.pop("physicsClientId", None)
         pid = p.loadURDF(*args, **kwargs, physicsClientId=self.plan_client_id)
         self._gui_to_plan[gui_id] = pid
+        self._urdf_loads[gui_id] = (args, dict(kwargs))
         return pid
 
     def _plan_register_twin(self, gui_id: int, plan_id: int) -> None:
@@ -1214,7 +1226,8 @@ class BoxelTestEnv(WorldPlacement):
         (display only: nothing is returned or kept).
 
         PyBullet copies every camera render on the window's client into the
-        three panes on the left (RGB, depth, segmentation mask), whichever
+        panes on the left (RGB and depth; the segmentation mask too in the
+        bridge's window, while our own window has that pane off), whichever
         renderer made it.  Between observations the panes go stale, so this
         is called after a plan, after an executed action and after
         world_eye's window screenshot (TB-40); and once by __init__ when
@@ -1244,20 +1257,29 @@ class BoxelTestEnv(WorldPlacement):
                 viewMatrix=view_matrix,
                 projectionMatrix=projection_matrix,
                 renderer=p.ER_BULLET_HARDWARE_OPENGL,
+                **own_eye.render_flags(self),
             )
         finally:
             restore_overlay_after_observation()
         if self._page is not None:
+            # The third picture: the method's own segmentation (its last
+            # label image), or the simulator's mask for an environment that
+            # opts out; the page is told which.
+            seg = (own_eye.last_label(self, self.image_height, self.image_width)
+                   if own_eye.uses_own(self) else render[4])
             self._page.offer_render(self.image_width, self.image_height,
-                                    render[2], render[3], render[4],
-                                    self.near_plane, self.far_plane, 'display')
+                                    render[2], render[3], seg,
+                                    self.near_plane, self.far_plane, 'display',
+                                    own_segmentation=own_eye.uses_own(self))
 
     def get_camera_observation(self) -> CameraObservation:
         """
         Capture an observation from the camera.
 
         #P1 step (2): detection is REAL perception now — the fixed camera
-        renders RGB + depth + instance segmentation and
+        renders RGB + depth, own_eye.perceive labels its pixels (the own
+        segmentation; for an environment that opts out, the render's
+        instance segmentation) and
         perception.detect_objects_from_render turns the segmented depth
         pixels into per-object AABB/pose ESTIMATES; boxels (and everything
         the planner sees) are built from those estimates.  The detection
@@ -1288,6 +1310,7 @@ class BoxelTestEnv(WorldPlacement):
                     viewMatrix=view_matrix,
                     projectionMatrix=projection_matrix,
                     renderer=p.ER_BULLET_HARDWARE_OPENGL,
+                    **own_eye.render_flags(self),
                 )
             finally:
                 restore_overlay_after_observation()
@@ -1347,28 +1370,29 @@ class BoxelTestEnv(WorldPlacement):
                 projectionMatrix=projection_matrix,
                 renderer=p.ER_TINY_RENDERER,
                 physicsClientId=self.client_id,
+                **own_eye.render_flags(self),
             )
         finally:
             restore_overlay_after_observation()
-        if self._page is not None:
-            # Display only: a copy of what the robot sees, for the page
-            # beside our own window (it shows what PyBullet's panes showed).
-            self._page.offer_render(self.image_width, self.image_height,
-                                    rgb_array, depth_array, seg_array,
-                                    self.near_plane, self.far_plane, 'observation')
         rgb_image = np.array(rgb_array, dtype=np.uint8).reshape(
             (self.image_height, self.image_width, 4)
         )[:, :, :3]
         depth_buffer = np.asarray(depth_array, dtype=float).reshape(
             (self.image_height, self.image_width))
-        seg_mask = np.asarray(seg_array).reshape(
-            (self.image_height, self.image_width))
         # cc_segfix: the method's own label image replaces the simulator's
         # id mask (and depth noise is added if switched on); every caller
-        # below and downstream reads these two.
+        # below and downstream reads these two.  The render's mask slot is
+        # read only for an environment that opts out (own_eye.perceive).
         depth_buffer, seg_mask = own_eye.perceive(
-            self, rgb_image, depth_buffer, seg_mask, view_matrix,
+            self, rgb_image, depth_buffer, seg_array, view_matrix,
             projection_matrix, self.near_plane, self.far_plane)
+        if self._page is not None:
+            # Display only: what the robot saw, for the page beside our own
+            # window; its third picture is the label image the method reads.
+            self._page.offer_render(self.image_width, self.image_height,
+                                    rgb_array, depth_buffer, seg_mask,
+                                    self.near_plane, self.far_plane, 'observation',
+                                    own_segmentation=own_eye.uses_own(self))
         body_id_to_name = {
             info.object_id: name for name, info in self.objects.items()
             if name not in ("plane", "table", "robot")
@@ -1503,6 +1527,10 @@ class BoxelTestEnv(WorldPlacement):
             print(f"  solver_iters: numSolverIterations {_n} on our world "
                   f"after reset (client {self.client_id})")
         self._gui_to_plan.clear()
+        self._urdf_loads.clear()
+        # The own segmentation's eye (its caches, its robot model) belongs
+        # to the world just cleared; the next image builds it for this one.
+        own_eye.close(self)
         self.plan_robot_id = None
         self.objects.clear()
         self._setup_scene()
@@ -1526,3 +1554,5 @@ class BoxelTestEnv(WorldPlacement):
             p.disconnect(self.plan_client_id)
         except Exception:
             pass
+        # The own segmentation's robot model has a DIRECT client of its own.
+        own_eye.close(self)

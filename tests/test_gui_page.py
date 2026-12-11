@@ -287,6 +287,40 @@ def test_the_mask_colours_are_the_bridge_camera_windows():
     assert [tuple(c) for c in camera_overlay._PALETTE.tolist()] == list(gui_page.MASK_COLOURS)
 
 
+def test_what_the_method_cannot_name_is_drawn_white(page):
+    """The page keeps the label of what the method sees but cannot name as
+    a constant of its own, equal to world/own_eye's, so that it imports no
+    simulator; a pixel of that label is drawn white."""
+    from world import own_eye
+    assert gui_page.UNIDENTIFIED == own_eye.UNIDENTIFIED
+    rgb, depth, seg = _render()
+    seg[4, 4] = gui_page.UNIDENTIFIED
+    page.offer_render(8, 6, rgb, depth, seg, 0.01, 5.0, 'observation')
+    mask = _picture(page, 'mask')
+    assert tuple(mask[4, 4]) == (255, 255, 255) and tuple(mask[0, 0]) == (0, 0, 0)
+
+
+def test_the_third_pictures_caption_says_what_the_env_handed_over(page):
+    """The env says what the third picture is (offer_render's
+    own_segmentation), the page carries it with the picture and its script
+    captions the picture by it: the method's own label image "our
+    segmentation, last picture taken", the simulator's id mask "mask, one
+    colour for each body".  A caller that says nothing hands a mask, and
+    before the first picture the caption is the mask's."""
+    text = _get(page, '/')[2].decode('utf-8')
+    assert '<figcaption id="cap-mask">mask, one colour for each body</figcaption>' in text
+    assert "empty('cap-mask', 'mask, one colour for each body');" in text
+    assert ("$('cap-mask').textContent = m.own_segmentation\n"
+            "      ? 'our segmentation, last picture taken'\n"
+            "      : 'mask, one colour for each body';") in text
+    rgb, depth, seg = _render()
+    said = []
+    for words in ({}, {'own_segmentation': True}, {'own_segmentation': False}):
+        page.offer_render(8, 6, rgb, depth, seg, 0.01, 5.0, 'observation', **words)
+        said.append(json.loads(_get(page, '/state')[2])['camera']['own_segmentation'])
+    assert said == [False, True, False]
+
+
 def test_the_consoles_colours_become_css():
     assert gui_page._css_of('1;38;5;80') == 'font-weight:700;color:#5fd7d7'
     assert gui_page._css_of('2') == 'opacity:.62'
