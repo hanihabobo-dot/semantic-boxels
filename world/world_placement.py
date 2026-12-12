@@ -36,6 +36,68 @@ HIDDEN_SPACING_M = 0.10 * SCENE_SCALE
 # built by this code); unset, it is 0.10.  Hidden targets keep their own
 # window (_hidden_xy_positions' hidden_margin).
 EDGE_MARGIN_M = float(os.environ.get('SB_EDGE_MARGIN') or 0.10)
+# Hani 11 Dec 2026, crowded scenes laid out to do the most damage to free
+# space ("try to place them in a places that do maximum damage to the
+# avaiabitly of free spaces ... force the need for higher res to find a plan
+# at all"): SB_BLOCK_LAYOUT=damage puts the blocks, one at a time, where each
+# takes away the most places to set a block down at the coarse sizes
+# (_damage_xy_positions) instead of drawing them uniformly
+# (_random_xy_positions).  The same value widens the hidden cubes' window to
+# HIDDEN_WINDOW_DAMAGE_M from the workspace's edge, so that blocks near the
+# edges can hide a cube as well; the cubes' spacing (HIDDEN_SPACING_M) stays.
+# Unset or 'uniform': every scene is drawn as before.  Every arm reads it
+# (TAMPURA's scene is built by this code too).  The reasoning and the numbers
+# are in archive/tampura_bridge_plan_2026-12-11_placement/DECISIONS_damage.md.
+# SB_BLOCK_LAYOUT=middle (the coordinator for Hani, 11 Dec 2026 23:0x, after
+# the review's D3): one block near the middle of each 20 cm cell whose place to
+# set a block down is in reach, the tallest blocks first, the rest by the damage
+# rule (_middle_xy_positions); the hidden cubes' window as under damage.
+BLOCK_LAYOUT = (os.environ.get('SB_BLOCK_LAYOUT') or 'uniform').strip().lower()
+if BLOCK_LAYOUT not in ('uniform', 'damage', 'middle'):
+    raise ValueError(f"SB_BLOCK_LAYOUT must be 'uniform', 'damage' or 'middle', got {BLOCK_LAYOUT!r}")
+# The damage layout's sizes, coarsest first: the size series' sizes at which
+# the cells of both arms lie on one lattice, the workspace halved from its
+# corner (ours' free boxels and the full grid's cells alike), so a place to set
+# a block down at such a size is a table cell of that lattice.
+DAMAGE_SIZES_M = (0.20, 0.10, 0.05)
+# A place counts when its cell's centre lies within this distance of the
+# robot base, the planner's set-down reach for a 15 cm block (REACH_LIMIT_M from
+# the reach sphere's centre with the grasp offset, planning/pddlstream_planner.py
+# :1103-1109 and :1147-1150; 0.705 m for a 10 cm block), and a block of
+# DAMAGE_BLOCK_HALF_M centred there stays inside the workspace.
+DAMAGE_SET_DOWN_REACH_M = 0.69
+# Half the widest block (world_scenes: 5 to 6 cm wide): the block a place must
+# hold, the half width the score gives every block, and the damage layout's
+# edge margin (a block may stand anywhere inside the workspace).
+DAMAGE_BLOCK_HALF_M = 0.03
+# Candidate places drawn for each block; the block takes the one that takes
+# away the most places.
+DAMAGE_CANDIDATES = 300
+# Under SB_BLOCK_LAYOUT=damage, the hidden cubes' window margin: half the
+# widest cube, so a cube may stand anywhere inside the workspace.
+HIDDEN_WINDOW_DAMAGE_M = 0.02
+# SB_BLOCK_LAYOUT=middle: the cells whose middles get a block are those of this
+# size (the size series' 20 cm, on the lattice both arms share).  By the full
+# grid's look rule (the reviews' replica of look_views) one block keeps every look
+# from seeing such a cell whole only when it is at least MIDDLE_MIN_HEIGHT_M tall
+# and MIDDLE_MIN_WIDTH_M wide and stands on one of the cell's two centre lines;
+# off both lines the cell is seen whole at 8 % to 73 % of the points of a 1 cm
+# square, by the block's size, and a shorter or narrower block, or one on a
+# corner or a wall, hides nothing of it (the review of the damage diff, part A;
+# the review of the middle layout, M2).  So a block stands within
+# MIDDLE_JITTER_M of its aim along one axis, drawn per block, and on the aim
+# along the other.
+MIDDLE_SIZE_M = 0.20
+MIDDLE_JITTER_M = 0.01
+MIDDLE_MIN_HEIGHT_M = 0.125
+MIDDLE_MIN_WIDTH_M = 0.055
+
+
+def hidden_window_margin(hidden_margin: float) -> float:
+    """The margin of the hidden cubes' window (_hidden_xy_positions):
+    ``hidden_margin``, their spacing, as always; HIDDEN_WINDOW_DAMAGE_M under
+    SB_BLOCK_LAYOUT=damage or middle, where the spacing stays ``hidden_margin``."""
+    return HIDDEN_WINDOW_DAMAGE_M if BLOCK_LAYOUT in ('damage', 'middle') else float(hidden_margin)
 
 # A body's distance from the tray's footprint, beyond the tray's half side:
 # the largest half width of a scene's cubes and blocks (about 0.035 m) and
@@ -149,6 +211,204 @@ class WorldPlacement:
                 f"Could not place {n} objects with margin={margin} m in "
                 f"{bounds_msg}"
             )
+        return positions
+
+    def _block_xy_positions(self, n: int, rng: np.random.RandomState,
+                            constrain_to_reach: bool = False,
+                            reserved_xys: Optional[List[List[float]]] = None,
+                            extents: Optional[List[Tuple[float, float, float]]] = None,
+                            ) -> List[List[float]]:
+        """The blocks' places, first draw and redraws alike: with
+        SB_BLOCK_LAYOUT=damage the damage layout on the reachable table
+        (_damage_xy_positions, whatever ``constrain_to_reach`` says), with
+        SB_BLOCK_LAYOUT=middle the middle layout (_middle_xy_positions; the
+        blocks' full ``extents``, in their order, choose which stand in the
+        middles), otherwise today's uniform draw (_random_xy_positions)."""
+        if BLOCK_LAYOUT == 'middle':
+            return self._middle_xy_positions(n, rng, reserved_xys=reserved_xys, extents=extents)
+        if BLOCK_LAYOUT == 'damage':
+            return self._damage_xy_positions(n, rng, reserved_xys=reserved_xys)
+        return self._random_xy_positions(n, rng, constrain_to_reach=constrain_to_reach,
+                                         reserved_xys=reserved_xys)
+
+    def _damage_places(self) -> List[Tuple[np.ndarray, float]]:
+        """The places to set a block down at each of DAMAGE_SIZES_M: per size
+        the centres of the lattice's table cells (the workspace halved from
+        its corner, _SAFE_TABLE_*) that lie within DAMAGE_SET_DOWN_REACH_M of
+        the robot base and hold a block of DAMAGE_BLOCK_HALF_M inside the
+        workspace, and the half width of what stands on such a place (the
+        cell, or the block when the block is the wider)."""
+        x_lo, x_hi = self._SAFE_TABLE_X_RANGE
+        y_lo, y_hi = self._SAFE_TABLE_Y_RANGE
+        bx, by = self._ROBOT_BASE_XY
+        h = DAMAGE_BLOCK_HALF_M
+        out = []
+        for c in DAMAGE_SIZES_M:
+            cx = x_lo + c * (np.arange(int(round((x_hi - x_lo) / c))) + 0.5)
+            cy = y_lo + c * (np.arange(int(round((y_hi - y_lo) / c))) + 0.5)
+            cen = np.array([[x, y] for x in cx for y in cy
+                            if np.hypot(x - bx, y - by) <= DAMAGE_SET_DOWN_REACH_M
+                            and x_lo + h - 1e-9 <= x <= x_hi - h + 1e-9
+                            and y_lo + h - 1e-9 <= y <= y_hi - h + 1e-9], dtype=float).reshape(-1, 2)
+            out.append((cen, max(c, 2.0 * h) / 2.0))
+        return out
+
+    def _damage_xy_positions(self, n: int, rng: np.random.RandomState,
+                             margin: float = OBJECT_SPACING_M,
+                             edge_margin: float = DAMAGE_BLOCK_HALF_M,
+                             reserved_xys: Optional[List[List[float]]] = None,
+                             placed: Optional[List[List[float]]] = None,
+                             label: str = 'damage layout',
+                             ) -> List[List[float]]:
+        """The blocks' places under SB_BLOCK_LAYOUT=damage, one block at a
+        time: of DAMAGE_CANDIDATES places drawn as today's draw draws them
+        (uniform in the reachable window: _SAFE_TABLE_* inset by
+        ``edge_margin``, within _PANDA_REACH_RADIUS of the base, clear of the
+        tray, at least ``margin`` from the blocks placed and from
+        ``reserved_xys``), the block takes the one that takes away the most
+        places to set a block down (_damage_places) that are still free:
+        the most at 20 cm, of those the most at 10 cm, then at 5 cm; a tie
+        goes to the first drawn.  A block of DAMAGE_BLOCK_HALF_M takes a place
+        when the two overlap by more than a millimetre.  Deterministic in
+        ``rng``.  Raises like _random_xy_positions when no candidate keeps
+        the spacing.  ``placed``: blocks already standing (the middle layout's
+        middles), whose places are taken and from which the spacing is kept;
+        only the ``n`` new places are returned.  None, as under damage, draws
+        exactly as before.  ``label`` names the layout in the error."""
+        x_lo, x_hi = self._SAFE_TABLE_X_RANGE
+        y_lo, y_hi = self._SAFE_TABLE_Y_RANGE
+        x_lo += edge_margin
+        x_hi -= edge_margin
+        y_lo += edge_margin
+        y_hi -= edge_margin
+        bx, by = self._ROBOT_BASE_XY
+        reserved = list(reserved_xys) if reserved_xys else []
+        h = DAMAGE_BLOCK_HALF_M
+        places = self._damage_places()
+        free = [np.ones(len(cen), dtype=bool) for cen, _ in places]
+
+        def takes(x, y):
+            return [(np.abs(cen[:, 0] - x) < hp + h - 1e-3) & (np.abs(cen[:, 1] - y) < hp + h - 1e-3)
+                    for cen, hp in places]
+
+        standing = [list(map(float, xy)) for xy in (placed or [])]
+        for x, y in standing:
+            free = [f & ~t for f, t in zip(free, takes(x, y))]
+        positions: List[List[float]] = []
+        for _ in range(n):
+            cands = []
+            for _ in range(DAMAGE_CANDIDATES * 50):
+                if len(cands) >= DAMAGE_CANDIDATES:
+                    break
+                x = rng.uniform(x_lo, x_hi)
+                y = rng.uniform(y_lo, y_hi)
+                if np.hypot(x - bx, y - by) > self._PANDA_REACH_RADIUS:
+                    continue
+                if not self._clear_of_tray(x, y):
+                    continue
+                if any(np.hypot(x - px, y - py) < margin for px, py in reserved + standing + positions):
+                    continue
+                cands.append((x, y))
+            if not cands:
+                beside = f", beside {len(standing)} standing" if standing else ""
+                raise RuntimeError(f"Could not place {n} objects with margin={margin} m "
+                                   f"on the reachable table ({label}{beside})")
+            best, best_key = None, None
+            for x, y in cands:
+                key = tuple(int((f & t).sum()) for f, t in zip(free, takes(x, y)))
+                if best_key is None or key > best_key:
+                    best, best_key = (x, y), key
+            positions.append([float(best[0]), float(best[1])])
+            free = [f & ~t for f, t in zip(free, takes(*best))]
+        return positions
+
+    def _middle_xy_positions(self, n: int, rng: np.random.RandomState,
+                             margin: float = OBJECT_SPACING_M,
+                             edge_margin: float = DAMAGE_BLOCK_HALF_M,
+                             reserved_xys: Optional[List[List[float]]] = None,
+                             extents: Optional[List[Tuple[float, float, float]]] = None,
+                             ) -> List[List[float]]:
+        """The blocks' places under SB_BLOCK_LAYOUT=middle.  The cells: the
+        MIDDLE_SIZE_M cells whose place to set a block down is in reach
+        (_damage_places at that size: 8 cells, x from -0.1 to 0.3 m).  Each
+        gets one block near an aim point: the cell's middle, or, when the
+        middle lies past the blocks' reach (_PANDA_REACH_RADIUS), the point on
+        the cell's centre line along x (y the middle's) 5 mm inside the reach.
+        The block stands within MIDDLE_JITTER_M of the aim along one axis and
+        on the aim along the other, so on one of the cell's centre lines: the
+        axis is drawn per cell, x for an aim pulled in.  The draw is uniform; a
+        draw outside the window (_SAFE_TABLE_* inset by ``edge_margin``) or the
+        reach, on the tray, or nearer than ``margin`` to ``reserved_xys`` or
+        another block is drawn again (200 times; then the cell gets no block).
+        With fewer blocks than cells, ``rng`` picks the cells.  The blocks
+        (full ``extents`` x, y, z, in the blocks' order; None: the order
+        itself) go to the aims nearest the base first: first the blocks at
+        least MIDDLE_MIN_HEIGHT_M tall and MIDDLE_MIN_WIDTH_M wide, then the
+        taller, then the wider, then the earlier; the others go by the damage
+        rule (_damage_xy_positions, the middles standing).  Deterministic in
+        ``rng``; no blocks, no draw."""
+        if n <= 0:
+            return []
+        x_lo, x_hi = self._SAFE_TABLE_X_RANGE
+        y_lo, y_hi = self._SAFE_TABLE_Y_RANGE
+        x_lo += edge_margin
+        x_hi -= edge_margin
+        y_lo += edge_margin
+        y_hi -= edge_margin
+        bx, by = self._ROBOT_BASE_XY
+        r_max = float(self._PANDA_REACH_RADIUS)
+        reserved = list(reserved_xys) if reserved_xys else []
+        sizes = list(DAMAGE_SIZES_M)
+        cells = self._damage_places()[sizes.index(MIDDLE_SIZE_M)][0]
+        cells = sorted((float(x), float(y)) for x, y in cells)
+        if n < len(cells):
+            cells = [cells[i] for i in sorted(rng.permutation(len(cells))[:n])]
+        r_aim = r_max - 0.005
+        aims = []
+        for mx, my in cells:
+            if np.hypot(mx - bx, my - by) <= r_aim:
+                aims.append((mx, my, False))
+            elif abs(my - by) < r_aim:
+                # pulled in along x only: the block stays on the cell's centre line y = my
+                ax = bx + np.sign(mx - bx) * np.sqrt(r_aim ** 2 - (my - by) ** 2)
+                aims.append((float(ax), my, True))
+            # else: the centre line y = my lies past the reach itself; the cell gets no aim and no
+            # block (never in today's workspace: 8 aims in every layout)
+        # the aims nearest the base first (they get the blocks that hide the most)
+        aims.sort(key=lambda a: (round(float(np.hypot(a[0] - bx, a[1] - by)), 9), a[0], a[1]))
+        middles: List[List[float]] = []
+        for ax, ay, pulled in aims:
+            axis = 0 if pulled else int(rng.randint(2))
+            for _ in range(200):
+                off = rng.uniform(-MIDDLE_JITTER_M, MIDDLE_JITTER_M)
+                x = ax + off if axis == 0 else ax
+                y = ay + off if axis == 1 else ay
+                if not (x_lo <= x <= x_hi and y_lo <= y <= y_hi):
+                    continue
+                if np.hypot(x - bx, y - by) > r_max:
+                    continue
+                if not self._clear_of_tray(x, y):
+                    continue
+                if any(np.hypot(x - px, y - py) < margin for px, py in reserved + middles):
+                    continue
+                middles.append([float(x), float(y)])
+                break
+        order = list(range(n))
+        if extents is not None:
+            def rank(i):
+                w, h = float(min(extents[i][0], extents[i][1])), float(extents[i][2])
+                return (not (h >= MIDDLE_MIN_HEIGHT_M and w >= MIDDLE_MIN_WIDTH_M), -h, -w, i)
+            order.sort(key=rank)
+        rest = self._damage_xy_positions(n - len(middles), rng, margin=margin,
+                                         edge_margin=edge_margin, reserved_xys=reserved_xys,
+                                         placed=middles, label='middle layout')
+        positions: List[Optional[List[float]]] = [None] * n
+        for k, i in enumerate(order[:len(middles)]):
+            positions[i] = middles[k]
+        others = iter(rest)
+        for i in range(n):
+            if positions[i] is None:
+                positions[i] = next(others)
         return positions
 
     def _assert_xys_in_reach(self, xys, label: str) -> None:
@@ -265,10 +525,14 @@ class WorldPlacement:
         else:
             x_lo, x_hi = self._TABLE_PLACE_X_RANGE
             y_lo, y_hi = self._TABLE_PLACE_Y_RANGE
-        x_lo += hidden_margin
-        x_hi -= hidden_margin
-        y_lo += hidden_margin
-        y_hi -= hidden_margin
+        # The window's margin is hidden_margin, the cubes' spacing; under
+        # SB_BLOCK_LAYOUT=damage or middle it is HIDDEN_WINDOW_DAMAGE_M instead,
+        # and the spacing stays hidden_margin (Hani 11 Dec 2026, crowded scenes).
+        window_margin = hidden_window_margin(hidden_margin)
+        x_lo += window_margin
+        x_hi -= window_margin
+        y_lo += window_margin
+        y_hi -= window_margin
         bx, by = self._ROBOT_BASE_XY
         r_max = (reach_radius if reach_radius is not None
                  else self._PANDA_REACH_RADIUS)

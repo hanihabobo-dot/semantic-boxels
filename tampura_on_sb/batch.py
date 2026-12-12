@@ -498,6 +498,9 @@ def sb_command(a, seed, arm='S'):
         env['SB_SCENE_SCALE'] = str(getattr(a, 'scene_scale', None))
     if getattr(a, 'edge_margin', None) is not None:    # Hani 11 Dec: blocks spread over the whole table, every arm the same
         env['SB_EDGE_MARGIN'] = str(getattr(a, 'edge_margin', None))
+    env.pop('SB_BLOCK_LAYOUT', None)                   # the batch alone sets the layout, never its shell (review D1)
+    if getattr(a, 'block_layout', None):               # Hani 11 Dec: the damage layout, every arm of ours the same
+        env['SB_BLOCK_LAYOUT'] = str(getattr(a, 'block_layout', None))
     lib = pddlstream_lib(a)
     if lib:
         env['PDDLSTREAM_PATH'] = lib    # a snapshot has no ../pddlstream_lib of its own
@@ -725,7 +728,8 @@ def episode_s(a, seed, stamp, arm='S', s_target=None):
            'loadavg': load, 'cap_s': a.cap, 'cmd': ' '.join(cmd), 'scene': {'occluders': a.occluders, 'occluders_drawn': occluders_drawn(a, seed),
                      'object_spacing_m': round((object_spacing(a, seed) or 0.15) * (getattr(a, 'scene_scale', None) or 1.0), 4),
                      'scene_scale': getattr(a, 'scene_scale', None) or 1.0,
-                     'edge_margin_m': 0.10 if getattr(a, 'edge_margin', None) is None else float(a.edge_margin)},
+                     'edge_margin_m': 0.10 if getattr(a, 'edge_margin', None) is None else float(a.edge_margin),
+                     'block_layout': getattr(a, 'block_layout', None) or 'uniform'},
            'harvest': harvest}
     text = ''
     runs = sorted(glob.glob(os.path.join(d, 'logs', 'run_*')))
@@ -816,6 +820,7 @@ def t_command(a, d, seed, target):
         env['SB_SCENE_SCALE'] = str(getattr(a, 'scene_scale', None))
     if getattr(a, 'edge_margin', None) is not None:    # Hani 11 Dec: the same window as our arms
         env['SB_EDGE_MARGIN'] = str(getattr(a, 'edge_margin', None))
+    env.pop('SB_BLOCK_LAYOUT', None)   # arm T never builds the damage layout (refused above; review D1)
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     env.pop('PYTHONHOME', None)
     cmd = NICE + [PY_T, '-u', os.path.join(a.glue, 'tampura_on_sb', 'run_planner.py'),
@@ -1021,7 +1026,17 @@ def main():
                     help='how far spawned objects stay from the workspace edge, in m (default: '
                          'the scene\'s 0.10; 0.03 = half the widest block, so the blocks spread '
                          'over the whole reachable table); every arm gets the same (Hani 11 Dec '
-                         '2026: crowded scenes spread, not crowded in the middle)')
+                         '2026: crowded scenes spread, not crowded in the middle); under 0.10 it is '
+                         'refused with arm T')
+    ap.add_argument('--block-layout', choices=['uniform', 'damage', 'middle'], default=None,
+                    help='how the blocks are placed (default: the scene\'s uniform draw); "damage" puts '
+                         'them one at a time where each takes away the most places to set a block down '
+                         'at 20, then 10, then 5 cm, anywhere on the reachable table, and widens the '
+                         'hidden cubes\' window to 2 cm from the edge (world_placement.BLOCK_LAYOUT); '
+                         '"middle" stands the tallest blocks near the middles of the 20 cm cells in reach '
+                         'and the rest by the damage rule, the same window; '
+                         'every arm of ours gets the same; refused with arm T (Hani 11 Dec 2026: '
+                         'crowded scenes that do the most damage to free space)')
     ap.add_argument('--cap', type=int, default=1800,
                     help='wall cap per episode, s (C2: 1800 on the laptop, Hani\'s pick D11 a); an '
                          'episode over it is ended and is a failure of its arm')
@@ -1088,6 +1103,14 @@ def main():
     if look and arms != ['C']:
         raise SystemExit('--sb-extra-args: %s is the look of arm C alone (the grid of cells only); '
                          'run arm C in a batch of its own, got --arms %s' % (' '.join(look), a.arms))
+    # The review of the spread diff (11 Dec 2026, F2): a block nearer the robot than x = -0.03
+    # stands in front of TAMPURA's belief grid (sb_env.GRID_X_START), and analysis.py voids such
+    # pairs, so the families that put blocks there are ours against the full grid only.
+    if 'T' in arms and ((a.edge_margin is not None and a.edge_margin < 0.10)
+                        or a.block_layout in ('damage', 'middle')):
+        raise SystemExit("--edge-margin under 0.10 and --block-layout damage or middle put blocks in front of "
+                         "TAMPURA's belief grid (sb_env.GRID_X_START), and analysis.py voids those "
+                         "pairs; run them without arm T, got --arms %s" % a.arms)
     given = {}
     if a.targets:
         with open(a.targets, encoding='utf-8') as f:

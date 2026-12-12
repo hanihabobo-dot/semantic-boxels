@@ -125,7 +125,7 @@ def redraw_blocks(env, rng, n_hidden: int, occluder_info, reserved_xys,
     that window has no such place.  So a seed could end at "Could not place N
     hidden targets" although the table has room.  Here the same seed goes on:
     new places for the blocks from the targets' own random stream (``rng``),
-    the same rules as the first draw (``_random_xy_positions``), then the
+    the same rules as the first draw (``_block_xy_positions``), then the
     hidden places again (``_hidden_xy_positions``).  A scene stays a function
     of its seed, and a seed whose first draw works is what it was.  The
     number of redraws is kept on the env (``hide_from_redraws``)."""
@@ -134,9 +134,12 @@ def redraw_blocks(env, rng, n_hidden: int, occluder_info, reserved_xys,
     tray = [list(env._tray_xy)] if env._tray_xy is not None else []
     for redraw in range(1, REDRAW_LAYOUTS + 1):
         try:
-            xys = env._random_xy_positions(
+            # the first draw's rule (_block_xy_positions: the damage or middle
+            # layout under SB_BLOCK_LAYOUT), from the targets' stream
+            xys = env._block_xy_positions(
                 len(blocks), rng, constrain_to_reach=cfg.constrain_to_reach,
-                reserved_xys=tray or None)
+                reserved_xys=tray or None,
+                extents=[tuple(float(v) for v in info.size) for info in blocks])
         except RuntimeError:
             continue
         for info, (x, y) in zip(blocks, xys):

@@ -33,7 +33,7 @@ from console.visualization import (BoxelVisualizer,
 from world.world_scenes import (ObjectShape, OBJECT_COLORS, ObjectSpec, SceneConfig,
                           default_scene, mixed_shapes_scene, stack_scene,
                           scalability_scene, random_pairs_scene)
-from world.world_placement import WorldPlacement, HIDDEN_SPACING_M
+from world.world_placement import WorldPlacement, HIDDEN_SPACING_M, BLOCK_LAYOUT
 from world import hide_from
 
 # BF#59 solver_iters: the switch of the executing world's solver iterations
@@ -408,6 +408,8 @@ class BoxelTestEnv(WorldPlacement):
         else:
             print(f"Occluders: {len(occ_shapes)} ({', '.join(occ_shapes)})")
             print(f"Targets:   {len(tgt_shapes)} ({', '.join(tgt_shapes)})")
+            if BLOCK_LAYOUT != 'uniform':    # the window run says which layout it built (review D2)
+                print(f"Block layout: {BLOCK_LAYOUT} (SB_BLOCK_LAYOUT)")
         print(f"Objects in scene: {list(self.objects.keys())}")
 
     # ------------------------------------------------------------------
@@ -889,10 +891,14 @@ class BoxelTestEnv(WorldPlacement):
         else:
             reserved = ([list(self._tray_xy)]
                         if self._tray_xy is not None else None)
-            xys = self._random_xy_positions(
+            # today's uniform draw, or the damage or middle layout under
+            # SB_BLOCK_LAYOUT (world_placement, Hani 11 Dec 2026); the middle
+            # layout stands the blocks that hide the most in the middles
+            xys = self._block_xy_positions(
                 len(cfg.occluders), rng,
                 constrain_to_reach=cfg.constrain_to_reach,
                 reserved_xys=reserved,
+                extents=[tuple(float(v) for v in spec.full_extents) for spec in cfg.occluders],
             )
 
         # audit #70 (reopened 2026-05-12) hardening — defends against
