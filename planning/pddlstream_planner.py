@@ -801,8 +801,10 @@ class PDDLStreamPlanner:
                        if b.boxel_type == BoxelType.FREE_SPACE])
             _told = sum(1 for f in init if f[0] == 'Boxel')
             self.last_cells_told = {'told': _told, 'left_out': _left_out}
-            print(f"  [grid cells] the planner is told {_told} places; {_left_out} "
-                  f"free cells no action can use are left out")
+            # Hani 11 Dec 2026, --grid-merge on: the places are the arm's boxels.
+            _word = 'boxels' if uniform_grid.MERGE else 'cells'
+            print(f"  [grid {_word}] the planner is told {_told} places; {_left_out} "
+                  f"free {_word} no action can use are left out")
 
         random.shuffle(init)
         return init
@@ -1153,6 +1155,10 @@ class PDDLStreamPlanner:
                         _under[_b.id] = ([_records[i].id for i in
                                           uniform_grid.table_cells(_cells)]
                                          if _ok else [])
+                        if uniform_grid.MERGE:
+                            # Hani 11 Dec 2026, --grid-merge on: one boxel can
+                            # lie under several of those cells: each name once.
+                            _under[_b.id] = list(dict.fromkeys(_under[_b.id]))
                     if not _under[_b.id]:
                         continue
                     init.append(('boxel_fits', o, _b.id))

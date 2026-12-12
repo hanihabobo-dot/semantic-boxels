@@ -1567,7 +1567,31 @@ def plan_or_stop(st, env, execution):
             "n_shadow_boxels": len(st.setup.registry.get_shadow_boxels()),
             "n_free_space_boxels": len(st.setup.registry.get_free_space_boxels()),
         })
-        if uniform_grid.cells_only(env):
+        if uniform_grid.MERGE and uniform_grid.cells_only(env):
+            # Hani 11 Dec 2026, --grid-merge on (the arm "voxels boxelized"):
+            # the planner's places are the boxels; per kind, the boxels and
+            # the cells they hold, and every block's boxels.
+            _grid = env.uniform_grid_generator
+            _reg = st.setup.registry
+            _n = uniform_grid.boxel_counts(_reg, _grid)
+            _blocks = {b.id: [c.id for c in uniform_grid.cells_with(_reg, b.id)]
+                       for b in _reg.get_object_boxels()}
+            st.counts.boxel_counts_per_replan[-1].update({
+                "n_object_boxels": 0,
+                "grid_cells": _grid.n_cells(),
+                "grid_cell_size": round(float(_grid.cell_size), 4),
+                "grid_boxels": _n,
+                "grid_blocks": _blocks,
+            })
+            print(f"  [grid boxels] {_grid.n_cells()} cells of {_grid.cell_size:.4f} m in "
+                  f"{_n['free'][0] + _n['unknown'][0] + _n['occupied'][0]} boxels: "
+                  f"{_n['free'][0]} free ({_n['free'][1]} cells), "
+                  f"{_n['unknown'][0]} unknown ({_n['unknown'][1]} cells), "
+                  f"{_n['occupied'][0]} occupied ({_n['occupied'][1]} cells); "
+                  f"other records the planner is told: {_n['other']}")
+            for _name, _cells in _blocks.items():
+                print(f"  [grid boxels]   {_name}: {_cells}")
+        elif uniform_grid.cells_only(env):
             # --grid-scope cells: the planner's places are the cells and
             # nothing else, so the blocks' records are not counted; every
             # block's cells are named.
@@ -3434,6 +3458,25 @@ def main(gui=True, run_logger=None, scene_config=None,
     look_views.configure_grid_look(getattr(args, 'grid_look', 'cell'))
     if look_views.GRID_LOOK == 'group' and uniform_grid.SCOPE != 'cells':
         raise SystemExit("--grid-look group needs --grid-scope cells")
+    # Hani 11 Dec 2026: --grid-merge, the arm "voxels boxelized": the grid of
+    # cells only with its cells grouped the boxel way (world/cell_boxels.py);
+    # set every run, refused without the grid of cells only.
+    uniform_grid.configure_merge(getattr(args, 'grid_merge', 'off'))
+    if uniform_grid.MERGE and uniform_grid.SCOPE != 'cells':
+        raise SystemExit("--grid-merge on needs --baseline uniform --grid-scope cells")
+    if uniform_grid.MERGE and getattr(args, 'grid_hidden_rule', 'any') != 'any':
+        # --grid-hidden-rule 5pct is a switch of the full grid alone (a change
+        # of its own, so read with getattr): this arm makes its hidden boxels
+        # its own way (world/cell_boxels.py hidden_boxels) and would not
+        # follow it.
+        raise SystemExit("--grid-merge on does not take --grid-hidden-rule 5pct")
+    if uniform_grid.MERGE and getattr(args, 'grid_look', 'cell') != 'cell':
+        # --grid-look group, the full grid's group look, groups only the goals
+        # named like one cell (sensing/look_views.py cell_groups): this arm
+        # names a hidden boxel of several cells by its index range
+        # (uniform_grid.boxel_name), so the look would group only the merge's
+        # one-cell leftovers.
+        raise SystemExit("--grid-merge on does not take --grid-look group")
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
     # BF#78: the pick's contact floor (--pick-floor-mm), set every run so a
@@ -3709,6 +3752,8 @@ if __name__ == "__main__":
         run_config["grid_hidden_rule"] = args.grid_hidden_rule
     if getattr(args, 'grid_look', 'cell') != 'cell':                      # Hani 11 Dec; absent for cell
         run_config["grid_look"] = args.grid_look
+    if getattr(args, 'grid_merge', 'off') == 'on':                         # Hani 11 Dec; absent when off
+        run_config["grid_merge"] = "on"
     from world import world_placement as _wp                               # Hani 8 Dec: crowded scenes
     run_config["object_spacing_m"] = _wp.OBJECT_SPACING_M
     run_config["scene_scale"] = _wp.SCENE_SCALE                            # Hani 8 Dec: smaller blocks

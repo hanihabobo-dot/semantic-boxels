@@ -32,7 +32,8 @@ meanings are in the help text):
     FastDownward's search   --planner
     Plan B's search         --task-search
     free space and the      --baseline  --grid-scope  --grid-cell-cm
-      camera's segmentation --grid-hidden-rule  --depth-noise  --truth-tripwire
+      camera's segmentation --grid-hidden-rule  --grid-merge
+                            --depth-noise  --truth-tripwire
                             --uniform-cell-size  --min-boxel-size  --grid-look
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
                             --telemetry-period  --telemetry-heartbeat
@@ -584,6 +585,16 @@ def parse_pipeline_args(argv=None):
              "only when it shows every cell of the group; a cell no group "
              "view shows clear keeps the one-cell aim (sensing/look_views.py). "
              "The domain is unchanged.  Refused without --grid-scope cells.")
+    # Hani 11 Dec 2026: the arm "voxels boxelized".
+    parser.add_argument(
+        '--grid-merge', choices=['on', 'off'], default='off',
+        help="With --grid-scope cells: on is the arm \"voxels boxelized\": the "
+             "cells of the grid are merged and split the boxel way into "
+             "boxels of whole cells (free; occupied, grouped by the blocks in "
+             "them; unknown, grouped by the blocks whose shadow they lie in), "
+             "one unit everywhere, on the same domain (world/cell_boxels.py).  "
+             "off (the default): the grid of cells as it is.  Refused without "
+             "--baseline uniform --grid-scope cells.")
     # cc_segfix (Hani 10 Dec 2026): the method segments its own images.
     parser.add_argument(
         '--depth-noise', choices=['off', 'kinect'], default='off',

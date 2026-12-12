@@ -2718,7 +2718,8 @@ def register_new_detections(*, env, registry, belief, viz, detections,
                 shadows.append(s_id)
                 shadow_occluder_map[s_id] = [name]
                 boxel_centers[s_id] = sp.center
-                if uniform_grid.keeps_whole(sp):
+                # --grid-merge on (Hani 11 Dec 2026): a hidden boxel's name comes back with its cells too.
+                if uniform_grid.starts_unknown(sp):
                     # --grid-scope all: a cell added again starts unknown (cc review 8 Dec, #2).
                     belief.remove_shadow(s_id)
                 belief.add_shadow(s_id)
@@ -3728,7 +3729,8 @@ def _register_discovered_bodies(
                 # fragment exists, or get_unknown_shadows() never
                 # lists it and the loop can exit "all searched"
                 # with it unsensed.
-                if uniform_grid.keeps_whole(sp):
+                # --grid-merge on (Hani 11 Dec 2026): a hidden boxel's name comes back with its cells too.
+                if uniform_grid.starts_unknown(sp):
                     # --grid-scope all: a cell added again starts unknown (cc review 8 Dec, #2).
                     belief.remove_shadow(s_id)
                 belief.add_shadow(s_id)

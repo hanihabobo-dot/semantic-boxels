@@ -132,6 +132,23 @@ def configure(scope) -> None:
     SCOPE = s
 
 
+# Hani 11 Dec 2026: --grid-merge on, the arm "voxels boxelized": the grid of
+# cells only (SCOPE 'cells') with its cells merged and split the boxel way
+# into boxels of whole cells, one unit everywhere ("whe cells are mergeed
+# they become one cell. that is it"; world/cell_boxels.py).  Off (the
+# default): nothing of the arm runs.
+MERGE = False
+
+
+def configure_merge(value) -> None:
+    """--grid-merge: 'on' or 'off' (None: off)."""
+    global MERGE
+    v = str(value if value is not None else 'off').strip().lower()
+    if v not in ('on', 'off'):
+        raise ValueError(f"--grid-merge must be on or off, got {value!r}")
+    MERGE = v == 'on'
+
+
 def whole(env) -> bool:
     """True when this run's grid covers the whole workspace."""
     return SCOPE in ('all', 'cells') and bool(getattr(env, 'use_uniform_grid', False))
@@ -146,8 +163,20 @@ def keeps_whole(bd) -> bool:
     """True for an unknown cell of the whole-workspace grid: a look that sees
     only part of it does not cut it (the grid has no part cells); it stays
     the whole cell, unknown, until one look sees all of it."""
-    return (SCOPE in ('all', 'cells')
+    # Hani 11 Dec 2026: a boxel of the arm "voxels boxelized" is no grid
+    # cell; a look cuts it as ours' look cuts a region ("also no no cell by
+    # cell underneath the system").
+    return (SCOPE in ('all', 'cells') and not MERGE
             and str(getattr(bd, 'id', '')).startswith(CELL_PREFIX))
+
+
+def starts_unknown(bd) -> bool:
+    """True for a hidden record that starts unknown when it is added again
+    under a name it had before (the belief keeps the status of a name it
+    knows, sensing/belief.py add_shadow): an unknown cell of the
+    whole-workspace grid, and with --grid-merge on a hidden boxel, whose
+    name the same cells always give."""
+    return keeps_whole(bd) or (MERGE and str(getattr(bd, 'id', '')).startswith(CELL_PREFIX))
 
 
 class UniformGridGenerator:
@@ -435,6 +464,12 @@ def label_cells(env, registry, viz=None) -> None:
     grid of cells only, nothing."""
     if not cells_only(env):
         return
+    if MERGE:
+        # Hani 11 Dec 2026, --grid-merge on: the arm makes its free and
+        # occupied boxels from the cells' labels (world/cell_boxels.py).
+        from world import cell_boxels
+        cell_boxels.label_boxels(env, registry, viz)
+        return
     grid = env.uniform_grid_generator
     registry.cell_grid = grid          # the lattice, for the planner's place facts
     blocks = registry.get_boxels_by_type(BoxelType.OBJECT)
@@ -504,9 +539,11 @@ def handle_cell(registry, obj_id) -> Optional[BoxelData]:
     own = registry.get_boxel(str(obj_id))
     grid = getattr(registry, 'cell_grid', None)
     if own is not None and grid is not None:
-        name = grid.cell_name(grid.index_at(own.center))
+        at = grid.index_at(own.center)
+        name = grid.cell_name(at)
         for b in cells:
-            if b.id == name:
+            # --grid-merge on: the boxel that holds the cell under the centre.
+            if b.id == name or (MERGE and at in record_cells(grid, b)):
                 return b
     return cells[0]
 
@@ -516,6 +553,11 @@ def cell_records(registry, grid) -> Dict[Tuple[int, int, int], BoxelData]:
     occupied cell by its name, a free cell by its centre."""
     out: Dict[Tuple[int, int, int], BoxelData] = {}
     for b in registry.boxels.values():
+        if MERGE:
+            # --grid-merge on: a boxel under every cell it covers.
+            for idx in record_cells(grid, b):
+                out[idx] = b
+            continue
         if b.boxel_type == BoxelType.FREE_SPACE:
             out[grid.index_at(b.center)] = b
         elif b.boxel_type in (BoxelType.SHADOW, BoxelType.OCCUPIED):
@@ -567,6 +609,16 @@ def covered_table_cells(registry, obj_id, records=None) -> List[str]:
         return []
     if records is None:
         records = cell_records(registry, grid)
+    if MERGE:
+        # --grid-merge on: a boxel that names the block can hold cells the
+        # block does not stand in, so the cells are the ones its box meets
+        # (label_cells' test; the full grid counts these only where the cell
+        # names it, so not in a cell a free record holds).  A boxel can lie
+        # under several of them: each name once.
+        own = registry.get_boxel(str(obj_id))
+        mine = grid.meets(own.min_corner, own.max_corner)[0] if own is not None else []
+        return list(dict.fromkeys(records[idx].id for idx in table_cells(mine)
+                                  if idx in records))
     mine = []
     for b in cells_with(registry, obj_id):
         idx = grid.index_of_name(b.id)
@@ -632,7 +684,13 @@ def to_unknown_cells(env, boxels: List[BoxelData]) -> List[BoxelData]:
     hidden = [b for b in boxels if b.boxel_type == BoxelType.SHADOW
               and getattr(b, 'region_kind', 'lateral') == 'lateral']
     keep = [b for b in boxels if not any(b is h for h in hidden)]
-    cells = env.uniform_grid_generator.unknown_cells(hidden)
+    if MERGE and cells_only(env):
+        # Hani 11 Dec 2026, --grid-merge on: the unknown cells grouped into
+        # the arm's hidden boxels (world/cell_boxels.py).
+        from world import cell_boxels
+        cells = cell_boxels.hidden_boxels(env.uniform_grid_generator, hidden)
+    else:
+        cells = env.uniform_grid_generator.unknown_cells(hidden)
     for b in keep:
         if b.boxel_type == BoxelType.OBJECT:
             b.shadow_boxel_ids = [c.id for c in cells
@@ -647,7 +705,91 @@ def new_unknown_cells(env, registry, parts: List[BoxelData]) -> List[BoxelData]:
     with one is a sliver at most).  Without the whole grid, ``parts``."""
     if not whole(env):
         return parts
+    if MERGE and cells_only(env):
+        # Hani 11 Dec 2026, --grid-merge on: the new hidden boxels, of the
+        # cells no hidden boxel holds yet; the ones there are never merged
+        # again.
+        from world import cell_boxels
+        grid = env.uniform_grid_generator
+        held = {idx for b in registry.get_boxels_by_type(BoxelType.SHADOW)
+                for idx in record_cells(grid, b)}
+        return cell_boxels.hidden_boxels(grid, parts, exclude=held)
     cells = env.uniform_grid_generator.unknown_cells(parts)
     return [c for c in cells
             if registry.get_boxel(c.id) is None
             or registry.get_boxel(c.id).boxel_type != BoxelType.SHADOW]
+
+
+# ----------------------------------------------------------------------
+# --grid-merge on (Hani 11 Dec 2026): the names and the cells of the arm's
+# boxels (world/cell_boxels.py makes them).
+# ----------------------------------------------------------------------
+BOXEL_RANGE = '_to_'
+FREE_PREFIX = 'free_'
+
+
+def boxel_name(prefix, first, last) -> str:
+    """The name of the boxel of the cells first..last, both included: one
+    cell is named as the cell (cell_name); several after their index range,
+    prefix + '<ix0>_<iy0>_<iz0>_to_<ix1>_<iy1>_<iz1>' (negative indices as
+    cell_name writes them), CELL_PREFIX for an unknown or an occupied boxel,
+    FREE_PREFIX for a free one, so the same cells always give the same name."""
+    first, last = tuple(first), tuple(last)
+    if first == last and prefix == CELL_PREFIX:
+        return UniformGridGenerator.cell_name(first)
+    n = len(CELL_PREFIX)
+    return (prefix + UniformGridGenerator.cell_name(first)[n:] + BOXEL_RANGE
+            + UniformGridGenerator.cell_name(last)[n:])
+
+
+def boxel_range(name) -> Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]]:
+    """(first, last) of a name boxel_name gave after an index range; None for
+    any other name, a cell's own name included (and index_of_name gives
+    None for a range name)."""
+    s = str(name or '')
+    for prefix in (CELL_PREFIX, FREE_PREFIX):
+        if s.startswith(prefix) and BOXEL_RANGE in s:
+            a, b = s[len(prefix):].split(BOXEL_RANGE, 1)
+            first = UniformGridGenerator.index_of_name(CELL_PREFIX + a)
+            last = UniformGridGenerator.index_of_name(CELL_PREFIX + b)
+            if first is not None and last is not None and len(first) == len(last) == 3:
+                return first, last
+    return None
+
+
+def record_cells(grid, b) -> List[Tuple[int, int, int]]:
+    """The lattice cells a record of a cell or a boxel covers: a free cell by
+    its centre, an unknown or occupied cell by its name, and with
+    --grid-merge on a boxel named after a range by its box (grid.cells_of:
+    the cells it shares volume with, so a boxel a look has cut holds only
+    the cells it still covers).  A block or a region that is no cell: none."""
+    if b.boxel_type not in (BoxelType.FREE_SPACE, BoxelType.SHADOW, BoxelType.OCCUPIED):
+        return []
+    if MERGE and boxel_range(b.id) is not None:
+        return grid.cells_of(np.asarray(b.min_corner, dtype=float),
+                             np.asarray(b.max_corner, dtype=float))
+    if b.boxel_type == BoxelType.FREE_SPACE:
+        return [grid.index_at(b.center)]
+    idx = grid.index_of_name(b.id)
+    return [idx] if idx is not None else []
+
+
+def boxel_counts(registry, grid) -> Dict[str, object]:
+    """--grid-merge on: per kind, [boxels, cells they hold] (a plan call's
+    console line and the run's record), and 'other': the hidden records
+    that hold no cell of the lattice (a region under a cover)."""
+    out: Dict[str, object] = {'free': [0, 0], 'unknown': [0, 0],
+                              'occupied': [0, 0], 'other': 0}
+    kind = {BoxelType.FREE_SPACE: 'free', BoxelType.SHADOW: 'unknown',
+            BoxelType.OCCUPIED: 'occupied'}
+    for b in registry.boxels.values():
+        k = kind.get(b.boxel_type)
+        if k is None:
+            continue
+        n = len(record_cells(grid, b))
+        if n == 0:
+            out['other'] += 1
+            continue
+        out[k][0] += 1
+        out[k][1] += n
+    return out

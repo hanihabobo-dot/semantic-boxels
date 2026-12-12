@@ -268,8 +268,10 @@ def first_observation(st, env):
         _n_hidden = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
         all_known = uniform_grid.to_unknown_cells(env, all_known)
         _n_cells = sum(1 for b in all_known if b.boxel_type == BoxelType.SHADOW)
+        # --grid-merge on (Hani 11 Dec 2026): the unknown cells grouped into boxels.
+        _unit = 'boxels of cells' if uniform_grid.MERGE else 'cells'
         print(f"  [grid {uniform_grid.SCOPE}] {_n_hidden} hidden regions -> {_n_cells} unknown "
-              f"cells of {env.uniform_grid_generator.cell_size:.3f} m"
+              f"{_unit} of {env.uniform_grid_generator.cell_size:.3f} m"
               + ("" if uniform_grid.HIDDEN_SHARE is None else
                  f", each more than {uniform_grid.HIDDEN_SHARE:.0%} hidden (--grid-hidden-rule 5pct)"))
     # The seen rule (Hani, 11 Dec 2026, "just exclcude the entire bb from
