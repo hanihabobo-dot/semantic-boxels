@@ -520,37 +520,6 @@ def test_where_a_block_bigger_than_a_cell_may_be_put_down():
     assert ok and cells == [(10, 3, 0)]
 
 
-def test_the_planner_is_not_told_the_free_cells_no_action_can_use():
-    """Used: a cell a block may be put down on (anchor) and a cell a look is
-    made from (view).  Not used: a cell in the air, though the planner knows
-    the target is not there and what a block there would hide (air1), and a
-    table cell a block would only stand over (under)."""
-    init = [('Boxel', 'air1'), ('is_free_space', 'air1'), ('obj_at_boxel_KIF', 'target', 'air1'),
-            ('placement_hides', 'a', 'air1'),
-            ('Boxel', 'anchor'), ('is_free_space', 'anchor'), ('on_surface', 'anchor'),
-            ('boxel_fits', 'a', 'anchor'), ('placement_hides', 'a', 'anchor'),
-            ('place_covers', 'a', 'anchor', 'anchor'), ('place_covers', 'a', 'anchor', 'under'),
-            ('Boxel', 'under'), ('is_free_space', 'under'), ('on_surface', 'under'),
-            ('Boxel', 'view'), ('is_free_space', 'view'), ('config_for_boxel', 'q_look', 'view'),
-            ('Boxel', 'unknown1'), ('obj_at_boxel_KIF', 'a', 'unknown1'),
-            ('Boxel', 'home'), ('config_for_boxel', 'q0', 'home'),
-            ('Obj', 'a'), ('obj_at_boxel', 'a', 'ha'), ('Boxel', 'ha'), ('handempty',)]
-    free = ['air1', 'anchor', 'under', 'view']
-    kept, n = ug.without_unused_free_cells(init, free)
-    assert n == 2
-    assert [f for f in init if f not in kept] == [
-        ('Boxel', 'air1'), ('is_free_space', 'air1'), ('obj_at_boxel_KIF', 'target', 'air1'),
-        ('placement_hides', 'a', 'air1'),
-        ('Boxel', 'under'), ('is_free_space', 'under'), ('on_surface', 'under')]
-    # The cell a block would stand over keeps its place_covers fact: the rule
-    # that reads it (cell_taken) needs nothing else of that cell.
-    assert ('place_covers', 'a', 'anchor', 'under') in kept and ('placement_hides', 'a', 'anchor') in kept
-    # A cell that is not free is never left out, whatever names it.
-    assert ('Boxel', 'unknown1') in kept and ('Boxel', 'home') in kept and ('Boxel', 'ha') in kept
-    # Nothing to leave out: the list itself.
-    same, n = ug.without_unused_free_cells(kept, free)
-    assert n == 0 and same is kept
-
 # ----- the plans the cells domain gives (FastDownward through pddlstream) -----
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PDDLSTREAM = os.environ.get('PDDLSTREAM_PATH', os.path.join(os.path.dirname(ROOT), 'pddlstream_lib'))

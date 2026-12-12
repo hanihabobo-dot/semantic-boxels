@@ -135,6 +135,7 @@ from acting import robot_utils
 from acting import slip_fixes
 from world import interior_regions   # BF#65 option 1 (D6, M2): the region under a cover
 from world import uniform_grid       # --grid-scope all (Hani 8 Dec): the grid over the whole workspace
+from world import voxbox             # --grid-merge on (Hani 12 Dec): the planner gets the cells merged
 from console import truth_tripwire   # --truth-tripwire: which code reads the simulator's true state
 
 # BF#59 carry_trapezoid (proposals/carry_motion.md 2.2, with loss_dynamics'
@@ -1586,6 +1587,15 @@ def plan_or_stop(st, env, execution):
     # reads the cells' labels, so they are brought in line with the registry
     # before every plan call; the free cells are cut only above, as always.
     uniform_grid.label_cells(env, st.setup.registry, st.setup.viz)
+    # Hani 12 Dec, --grid-merge on (world/voxbox.py): right before every plan
+    # call the planner and its streams get the cells merged into boxels, and
+    # the executor reads the plan's places from them.  In every other run
+    # this is the registry itself.
+    st.round.regions = voxbox.regions(st.setup.registry,
+                                      getattr(env, 'uniform_grid_generator', None),
+                                      known_empty)
+    st.setup.planner.registry = st.setup.planner.streams.registry = st.round.regions
+    voxbox.draw(st.setup.viz, st.round.regions, st.setup.registry, st.opts.show_free)
     # Audit #73 step 2(d) plot 11: snapshot boxel counts post-
     # reboxelize so each entry reflects what THIS planner.plan() will
     # see (not the stale pre-reboxelize partition).
@@ -1596,31 +1606,7 @@ def plan_or_stop(st, env, execution):
             "n_shadow_boxels": len(st.setup.registry.get_shadow_boxels()),
             "n_free_space_boxels": len(st.setup.registry.get_free_space_boxels()),
         })
-        if uniform_grid.MERGE and uniform_grid.cells_only(env):
-            # Hani 11 Dec 2026, --grid-merge on (the arm "voxels boxelized"):
-            # the planner's places are the boxels; per kind, the boxels and
-            # the cells they hold, and every block's boxels.
-            _grid = env.uniform_grid_generator
-            _reg = st.setup.registry
-            _n = uniform_grid.boxel_counts(_reg, _grid)
-            _blocks = {b.id: [c.id for c in uniform_grid.cells_with(_reg, b.id)]
-                       for b in _reg.get_object_boxels()}
-            st.counts.boxel_counts_per_replan[-1].update({
-                "n_object_boxels": 0,
-                "grid_cells": _grid.n_cells(),
-                "grid_cell_size": round(float(_grid.cell_size), 4),
-                "grid_boxels": _n,
-                "grid_blocks": _blocks,
-            })
-            print(f"  [grid boxels] {_grid.n_cells()} cells of {_grid.cell_size:.4f} m in "
-                  f"{_n['free'][0] + _n['unknown'][0] + _n['occupied'][0]} boxels: "
-                  f"{_n['free'][0]} free ({_n['free'][1]} cells), "
-                  f"{_n['unknown'][0]} unknown ({_n['unknown'][1]} cells), "
-                  f"{_n['occupied'][0]} occupied ({_n['occupied'][1]} cells); "
-                  f"other records the planner is told: {_n['other']}")
-            for _name, _cells in _blocks.items():
-                print(f"  [grid boxels]   {_name}: {_cells}")
-        elif uniform_grid.cells_only(env):
+        if uniform_grid.cells_only(env):
             # --grid-scope cells: the planner's places are the cells and
             # nothing else, so the blocks' records are not counted; every
             # block's cells are named.
@@ -1646,6 +1632,13 @@ def plan_or_stop(st, env, execution):
                   f"{len(_reg.get_shadow_boxels()) - len(_unk)}")
             for _name, _cells in _blocks.items():
                 print(f"  [grid cells]   {_name}: {_cells}")
+            if voxbox.ON:
+                # The places the planner is told, per kind: boxels and the
+                # cells they hold (the fluent table).
+                _vc = voxbox.counts(st.round.regions)
+                st.counts.boxel_counts_per_replan[-1]["voxbox"] = _vc
+                print("  [voxbox] boxels (cells they hold): " + ", ".join(
+                    f"{_k} {_n} ({_c})" for _k, (_n, _c) in _vc.items()))
         elif uniform_grid.whole(env):
             # --grid-scope all: the whole grid this plan call sees, and which
             # objects stand in which cells (a cell can be unknown too).
@@ -1682,7 +1675,7 @@ def plan_or_stop(st, env, execution):
         target_objects=st.setup.planner_target_objects,
         goal=st.setup.goal,
         current_config=st.arm.current_config,
-        known_empty_shadows=known_empty,
+        known_empty_shadows=voxbox.names(st.round.regions, known_empty),
         moved_occluders=dict(st.setup.belief.occluders_moved),
         max_time=args.max_plan_time,  # audit #76 — CLI plumb (default
                           # 1800.0, the audit #54 follow-up bump from
@@ -1751,7 +1744,7 @@ def plan_or_stop(st, env, execution):
             target_objects=st.setup.planner_target_objects,
             goal=('handempty',),
             current_config=st.arm.current_config,
-            known_empty_shadows=known_empty,
+            known_empty_shadows=voxbox.names(st.round.regions, known_empty),
             moved_occluders=dict(st.setup.belief.occluders_moved),
             max_time=args.max_plan_time,  # audit #76 plumb
             verbose=(args.log_level == 'verbose'),  # audit #76 plumb
@@ -2327,8 +2320,11 @@ def do_look(st, env, params):
         _named = [str(f[2]) for f in st.setup.planner.last_init
                   if f[0] == 'reveals'
                   and getattr(f[1], 'name', f[1]) == look_q.name]
+    # --grid-merge on (world/voxbox.py): the plan names regions; the look
+    # judges their cells.  In every other run a region is its own cell.
+    _named = [c for n in _named for c in voxbox.cells_of(st.round.regions, n)]
     look_result = handle_look_action(
-        action_params=params, named=_named, env=env,
+        action_params=params, named=_named, env=env, plan_regions=st.round.regions,
         registry=st.setup.registry, belief=st.setup.belief, viz=st.setup.viz,
         robot_id=st.setup.robot_id, held_body_id=st.hand.held_body_id,
         support_body_ids=st.setup.support_body_ids, shadows=st.setup.shadows,
@@ -2410,7 +2406,8 @@ def do_look(st, env, params):
                       f"{params[1]} blocked: configuration removed")
         elif (st.setup.look_mode == 'boxel'
               and look_result.reason == 'look_blocked'
-              and look_result.outcomes.get(str(params[1])) == 'still_blocked'
+              and any(look_result.outcomes.get(c) == 'still_blocked'     # --grid-merge on: a cell of ?h
+                      for c in voxbox.cells_of(st.round.regions, params[1]))
               and st.setup.planner.look_views is not None):
             # The boxel look's counterpart: the view whose image still hid
             # part of ?h no longer counts as revealing ?h, so the next plan
@@ -2632,20 +2629,25 @@ def do_place(st, env, params):
     # Resolve destination: prefer boxel center (for free-space
     # targets); fall back to the object's recorded position
     # (for placing onto another object's boxel).
+    # --grid-merge on (world/voxbox.py): the plan's place is a region of the
+    # cells merged; every other run reads the registry.
+    _regs = getattr(st.round, 'regions', None)
+    if _regs is None:
+        _regs = st.setup.registry
     if boxel_id_str in st.setup.boxel_centers:
         place_pos = st.setup.boxel_centers[boxel_id_str]
-    elif st.setup.registry.get_boxel(boxel_id_str) is not None:
+    elif _regs.get_boxel(boxel_id_str) is not None:
         # #P1 WP2b: the registry estimate, not the spawn-time
         # simulator position boxel_to_pybullet carries.
         place_pos = np.asarray(
-            st.setup.registry.get_boxel(boxel_id_str).center, dtype=float)
+            _regs.get_boxel(boxel_id_str).center, dtype=float)
     else:
         print(f"    ERROR: Cannot resolve position for boxel '{boxel_id_str}'")
         dispatch_end('stale_precondition')
         return True
     # #P4 B0 gate G4: the commanded destination against the
     # planned boxel's registry centre.
-    _planned_bd = st.setup.registry.get_boxel(boxel_id_str)
+    _planned_bd = _regs.get_boxel(boxel_id_str)
     ledger_event(
         'place_target', boxel=boxel_id_str,
         target_xy=np.asarray(place_pos, dtype=float)[:2],
@@ -2780,7 +2782,7 @@ def do_place(st, env, params):
     # shaped by the object AABB which never align with the
     # octree-grid edges of existing free boxels.  Re-running
     # the octree produces fine cells that merge naturally.
-    consumed_free = st.setup.registry.get_boxel(boxel_id_str)
+    consumed_free = _regs.get_boxel(boxel_id_str)
     if (consumed_free is not None
             and consumed_free.boxel_type == BoxelType.FREE_SPACE):
         placed_name = (st.setup.boxel_to_pybullet[obj_str]['name']
@@ -3494,24 +3496,12 @@ def main(gui=True, run_logger=None, scene_config=None,
     look_views.configure_grid_look(getattr(args, 'grid_look', 'cell'))
     if look_views.GRID_LOOK == 'group' and uniform_grid.SCOPE != 'cells':
         raise SystemExit("--grid-look group needs --grid-scope cells")
-    # Hani 11 Dec 2026: --grid-merge, the arm "voxels boxelized": the grid of
-    # cells only with its cells grouped the boxel way (world/cell_boxels.py);
-    # set every run, refused without the grid of cells only.
-    uniform_grid.configure_merge(getattr(args, 'grid_merge', 'off'))
-    if uniform_grid.MERGE and uniform_grid.SCOPE != 'cells':
+    # Hani 12 Dec: --grid-merge on, voxbox: the cells merged into boxels for
+    # the planner (world/voxbox.py); set every run.
+    voxbox.configure(getattr(args, 'grid_merge', 'off'))
+    if voxbox.ON and uniform_grid.SCOPE != 'cells':
         raise SystemExit("--grid-merge on needs --baseline uniform --grid-scope cells")
-    if uniform_grid.MERGE and getattr(args, 'grid_hidden_rule', 'any') != 'any':
-        # --grid-hidden-rule 5pct is a switch of the full grid alone (a change
-        # of its own, so read with getattr): this arm makes its hidden boxels
-        # its own way (world/cell_boxels.py hidden_boxels) and would not
-        # follow it.
-        raise SystemExit("--grid-merge on does not take --grid-hidden-rule 5pct")
-    if uniform_grid.MERGE and getattr(args, 'grid_look', 'cell') != 'cell':
-        # --grid-look group, the full grid's group look, groups only the goals
-        # named like one cell (sensing/look_views.py cell_groups): this arm
-        # names a hidden boxel of several cells by its index range
-        # (uniform_grid.boxel_name), so the look would group only the merge's
-        # one-cell leftovers.
+    if voxbox.ON and look_views.GRID_LOOK == 'group':
         raise SystemExit("--grid-merge on does not take --grid-look group")
     # M7 (TB-46): a rediscovery keeps the still-hidden fragments; set every run.
     execution.M7 = getattr(args, 'm7', 'on') == 'on'
@@ -3788,7 +3778,7 @@ if __name__ == "__main__":
         run_config["grid_hidden_rule"] = args.grid_hidden_rule
     if getattr(args, 'grid_look', 'cell') != 'cell':                      # Hani 11 Dec; absent for cell
         run_config["grid_look"] = args.grid_look
-    if getattr(args, 'grid_merge', 'off') == 'on':                         # Hani 11 Dec; absent when off
+    if getattr(args, 'grid_merge', 'off') == 'on':                         # Hani 12 Dec, voxbox; absent when off
         run_config["grid_merge"] = "on"
     from world import world_placement as _wp                               # Hani 8 Dec: crowded scenes
     run_config["object_spacing_m"] = _wp.OBJECT_SPACING_M

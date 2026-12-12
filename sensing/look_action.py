@@ -49,6 +49,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from world import interior_regions
+from world import voxbox             # --grid-merge on (Hani 12 Dec): ?h is a region of cells
 from sensing import arm_eye          # --eye fixed (Hani 12 Dec): the fixed camera's image
 from sensing import observe_views
 from sensing import pose_belief
@@ -245,10 +246,12 @@ def _struck(blocked, h, registry):
     """The still-blocked named regions that take a strike.  An interior region
     whose cover still stands over it is hidden by that cover, not by a bad
     view: it takes no strike unless it is the planned region ?h, as the sense
-    strikes only the shadow it was planned for (BF#65 x path 9)."""
+    strikes only the shadow it was planned for (BF#65 x path 9).  ``h``: ?h,
+    or with --grid-merge on the set of its cells."""
+    hs = {h} if isinstance(h, str) else set(h)
     out = []
     for sid in blocked:
-        if sid != h and interior_regions.standing_cover_of(
+        if sid not in hs and interior_regions.standing_cover_of(
                 registry, registry.get_boxel(sid)) is not None:
             print(f"    look: {sid} blocked by its standing cover (no strike)")
             continue
@@ -498,7 +501,8 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
                        occluders, shadow_occluder_map, blocked_counts,
                        blocked_giveup_shadows, boxel_centers, boxel_to_pybullet,
                        object_body_ids, pose_known, target_name,
-                       mode='boxel', count_target=False) -> LookResult:
+                       mode='boxel', count_target=False,
+                       plan_regions=None) -> LookResult:
     """Execute one PDDL ``look`` (module docstring).
 
     ``named``: the region and object ids of the plan's own ``(reveals ?q r)``
@@ -510,10 +514,15 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
     look that registers the target reports it in ``registered`` whatever its
     ?o, so the loop plans again and the next plan carries the target's
     pick-blocker facts.
+    ``plan_regions`` (world/voxbox.py): the registry the plan's places come
+    from; with --grid-merge on ?h and ?v are boxels there, and ?h stands for
+    its cells (``named`` holds the cells already).  None: the registry.
     """
     obj, h = str(action_params[0]), str(action_params[1])
+    hs = set(voxbox.cells_of(plan_regions, h)) if plan_regions is not None else {h}
     q = action_params[2] if mode == 'centred' else action_params[3]
-    why = check_preconditions(env=env, registry=registry, robot_id=robot_id,
+    why = check_preconditions(env=env, robot_id=robot_id,
+                              registry=plan_regions if plan_regions is not None else registry,
                               held_body_id=held_body_id, params=action_params,
                               mode=mode)
     if why is not None:
@@ -541,10 +550,9 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
     objects = [n for n in sorted(named)
                if registry.get_boxel(n) is not None
                and registry.get_boxel(n).boxel_type == BoxelType.OBJECT]
-    # The planned region first: its outcome is the unconditional effect.
-    if h in regions:
-        regions.remove(h)
-        regions.insert(0, h)
+    # The planned region first (with --grid-merge on its cells): its outcome
+    # is the unconditional effect.
+    regions = [s for s in regions if s in hs] + [s for s in regions if s not in hs]
 
     res = LookResult(True, 'look_ok')
     found_here = False
@@ -579,7 +587,7 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
         if outcome == 'found_target':
             belief.mark_sensed(sid, found=True)
             res.found_in = sid
-            found_here = sid == h and obj == tname
+            found_here = sid in hs and obj == tname
             if registry.get_boxel(tname) is None:
                 # count_target: the look for the target itself counts too (Part A).
                 if (_register_target(tname, dets.get(tname), env, registry, viz, render,
@@ -616,7 +624,7 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
                                                    if n not in (res.registered or [])]
 
     # Strikes are a loop rule: a named region still blocked is one more strike.
-    for sid in _struck(res.blocked, h, registry):
+    for sid in _struck(res.blocked, hs, registry):
         blocked_counts[sid] = blocked_counts.get(sid, 0) + 1
         print(f"    look: {sid} blocked [strike {blocked_counts[sid]}/{STRIKE_PARK}]")
         if blocked_counts[sid] >= STRIKE_PARK:
@@ -636,7 +644,7 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
     if not (at_ok and pose_ok):
         res.continue_ = False
         res.reason = ('look_not_found' if not at_ok else 'look_pose_incomplete')
-        if h in res.blocked:
+        if hs & set(res.blocked):
             res.reason = 'look_blocked'
     print(f"    look {obj} from {q.name}: {res.reason}; named regions "
           f"{regions}, objects {objects}, re-posed {res.reposed}, "

@@ -31,6 +31,7 @@ from pathlib import Path
 
 from world import interior_regions
 from world import uniform_grid
+from world import voxbox
 from sensing.belief import BeliefState
 
 SOURCE_PATH = Path(__file__).resolve().parents[1] / 'test_full_pipeline.py'
@@ -150,7 +151,7 @@ def _run(unknown_shadows, plans, seconds, held_body_id=None, belief=None,
             boxel_counts_per_replan=[]),
         ending=types.SimpleNamespace(exit_reason=None),
         opts=types.SimpleNamespace(gui=False, goal_kind='holding',
-                                   unit_costs=False),
+                                   unit_costs=False, show_free=False),
         strikes=types.SimpleNamespace(
             disturbed_counts={}, pick_giveup_marked_at={},
             pick_giveup_objects=set(), pick_parole_counts={},
@@ -189,6 +190,9 @@ def _run(unknown_shadows, plans, seconds, held_body_id=None, belief=None,
         # --grid-scope (Hani 9 Dec, the grid of cells only): the rounds label
         # the cells before the plan call; a no-op here (env has no grid)
         'uniform_grid': uniform_grid,
+        # --grid-merge (Hani 12 Dec, voxbox): the rounds give the planner its
+        # places; off here, so the registry itself
+        'voxbox': voxbox,
         'args': types.SimpleNamespace(max_plan_time=60.0, log_level='quiet',
                                       planner='default'),
     }

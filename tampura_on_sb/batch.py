@@ -163,8 +163,8 @@ SB_TABLE_FLAGS = ['--look', 'boxel', '--eye', 'arm', '--interior-regions', 'on',
 # C on the grid of cells only (Hani 9 Dec; its cell size, when not the automatic one, is
 # --grid-cell-cm in --sb-extra-args of a batch that runs arm C alone, and so is its group
 # look, --grid-look group, Hani 11 Dec).
-# V (Hani 11 Dec 2026) is the arm "voxels boxelized": C with its cells grouped the boxel way
-# (--grid-merge on); it takes the cell size of --sb-extra-args as C does.
+# V (Hani 12 Dec 2026) is voxbox: C with its cells merged into boxels before every plan call
+# (--grid-merge on, world/voxbox.py); it takes the cell size of --sb-extra-args as C does.
 ARM_FLAGS = {'S': [], 'U': ['--baseline', 'uniform'],
              'G': ['--baseline', 'uniform', '--grid-scope', 'all'],
              'C': ['--baseline', 'uniform', '--grid-scope', 'cells'],

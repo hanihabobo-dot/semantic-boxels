@@ -591,16 +591,17 @@ def parse_pipeline_args(argv=None):
              "only when it shows every cell of the group; a cell no group "
              "view shows clear keeps the one-cell aim (sensing/look_views.py). "
              "The domain is unchanged.  Refused without --grid-scope cells.")
-    # Hani 11 Dec 2026: the arm "voxels boxelized".
+    # Hani 12 Dec 2026: voxbox, the cells merged (world/voxbox.py).
     parser.add_argument(
         '--grid-merge', choices=['on', 'off'], default='off',
-        help="With --grid-scope cells: on is the arm \"voxels boxelized\": the "
-             "cells of the grid are merged and split the boxel way into "
-             "boxels of whole cells (free; occupied, grouped by the blocks in "
-             "them; unknown, grouped by the blocks whose shadow they lie in), "
-             "one unit everywhere, on the same domain (world/cell_boxels.py).  "
-             "off (the default): the grid of cells as it is.  Refused without "
-             "--baseline uniform --grid-scope cells.")
+        help="With --grid-scope cells: on is voxbox: right before every plan "
+             "call the cells are merged into boxels; cells merge when they "
+             "have the same type (occupancy and by whom) and the merged "
+             "region is a box (world/voxbox.py).  The planner and the "
+             "executor read the plan's places from the boxels; everything "
+             "else runs as in the grid of cells.  off (the default): the grid "
+             "of cells as it is.  Refused without --baseline uniform "
+             "--grid-scope cells, and with --grid-look group.")
     # cc_segfix (Hani 10 Dec 2026): the method segments its own images.
     parser.add_argument(
         '--depth-noise', choices=['off', 'kinect'], default='off',

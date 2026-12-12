@@ -381,7 +381,7 @@ class Strikes:
 
 class Round:
     """What one round of the loop hands from its planning to its execution."""
-    __slots__ = ('plan', 'held_obj_name')
+    __slots__ = ('plan', 'held_obj_name', 'regions')
 
     # bound by: plan_or_stop
     # read by: plan_or_stop, no_plan_ends_episode, execute_plan,
@@ -390,6 +390,11 @@ class Round:
     # bound by: plan_or_stop
     # read by: plan_or_stop
     held_obj_name: object
+    # bound by: plan_or_stop
+    # read by: plan_or_stop, do_look, do_place
+    # The places the plan names (world/voxbox.py): the registry itself, or
+    # with --grid-merge on the cells merged into boxels.
+    regions: object
 
 
 class Ending:

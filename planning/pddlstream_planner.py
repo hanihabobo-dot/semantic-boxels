@@ -40,6 +40,7 @@ from pddlstream.utils import read
 
 from world.boxel_data import BoxelRegistry, BoxelType
 from world import uniform_grid       # --grid-scope cells (Hani 9 Dec): the grid of cells only
+from world import voxbox             # --grid-merge on (Hani 12 Dec): the cells merged
 from sensing.perception import (sense_ray_slices, segment_aabb_hit_mask,
                         SENSE_MARGINAL_BLOCKED_FRACTION)
 from planning.streams import (BoxelStreams, RobotConfig, Trajectory, Grasp,
@@ -791,24 +792,18 @@ class PDDLStreamPlanner:
 
         self.last_cells_told = None
         if uniform_grid.SCOPE == 'cells':
-            # The grid of cells only (Hani 10 Dec, --grid-cell-cm): the planner
-            # is told the cells an action can use; a free cell nothing can be
-            # put down on and no look is made from is left out
-            # (uniform_grid.without_unused_free_cells).  The grid, the labels
-            # and the window keep every cell.
-            init, _left_out = uniform_grid.without_unused_free_cells(
-                init, [b.id for b in self.registry.boxels.values()
-                       if b.boxel_type == BoxelType.FREE_SPACE])
+            # The grid of cells only: the planner is told every region, the
+            # cells or, with --grid-merge on, the boxels (world/voxbox.py).
+            # Which of them an action can use is the planner's to find (Hani
+            # 12 Dec: "we shouldnt get to decide. the planner does").
             # --eye fixed (pose_belief.EYE_ONLY): a view pseudo-boxel, one per
             # configuration a look is taken at, is no place, so it is not
             # counted as one.  Every other run counts as before.
             _told = sum(1 for f in init if f[0] == 'Boxel' and not (
                 pose_belief.EYE_ONLY and str(f[1]) in self.streams.view_boxel_ids))
-            self.last_cells_told = {'told': _told, 'left_out': _left_out}
-            # Hani 11 Dec 2026, --grid-merge on: the places are the arm's boxels.
-            _word = 'boxels' if uniform_grid.MERGE else 'cells'
-            print(f"  [grid {_word}] the planner is told {_told} places; {_left_out} "
-                  f"free {_word} no action can use are left out")
+            self.last_cells_told = {'told': _told}
+            _word = 'boxels' if voxbox.ON else 'cells'
+            print(f"  [grid {_word}] the planner is told {_told} places")
 
         random.shuffle(init)
         return init
@@ -1156,13 +1151,11 @@ class PDDLStreamPlanner:
                         continue
                     if _b.id not in _under:
                         _cells, _ok = uniform_grid.place_cells(_grid, _records, _b, _size)
-                        _under[_b.id] = ([_records[i].id for i in
-                                          uniform_grid.table_cells(_cells)]
+                        # Each name once: with --grid-merge on one boxel can
+                        # lie under several of those cells (world/voxbox.py).
+                        _under[_b.id] = (list(dict.fromkeys(
+                            _records[i].id for i in uniform_grid.table_cells(_cells)))
                                          if _ok else [])
-                        if uniform_grid.MERGE:
-                            # Hani 11 Dec 2026, --grid-merge on: one boxel can
-                            # lie under several of those cells: each name once.
-                            _under[_b.id] = list(dict.fromkeys(_under[_b.id]))
                     if not _under[_b.id]:
                         continue
                     init.append(('boxel_fits', o, _b.id))
