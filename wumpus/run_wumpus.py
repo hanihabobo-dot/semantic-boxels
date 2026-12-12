@@ -11,6 +11,10 @@ run boxels and run tampura use: the robot says what it knows and what it will
 do, every action has its drawing and one line, and the raw output of the whole
 process goes to <run_dir>/console_debug.log.  wumpus/narrate.py is what a
 controller tells that console; it never feeds a decision.
+
+With --continuous the command line goes to wumpus/run_plane.py instead: the
+continuous diagonal Wumpus and its 3-D view, driven by hand or by a scripted
+walk, no planner (run wumpus -Args '--continuous').
 """
 import argparse
 import json
@@ -25,6 +29,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT in sys.path:
     sys.path.remove(ROOT)
 sys.path.insert(0, ROOT)
+
+if __name__ == '__main__' and '--continuous' in sys.argv[1:]:
+    # the continuous Wumpus (wumpus/run_plane.py) leaves here.  A planner run of the classic
+    # world gets the curated console (installed before pybullet's import banner); the hand
+    # drive and the scripted walks print their own plain lines.
+    from wumpus.run_plane import main as _plane_main, wants_console      # noqa: E402
+    _argv = [x for x in sys.argv[1:] if x != '--continuous']
+    if wants_console(_argv):
+        from console import console_ui                    # noqa: E402
+        console_ui.install_early(__name__, _argv)
+        console_ui.finish(_plane_main(_argv))
+    sys.exit(_plane_main(_argv))
 
 from console import console_ui                                          # noqa: E402
 console_ui.install_early(__name__)     # before pybullet's import banner, like the other entry points
