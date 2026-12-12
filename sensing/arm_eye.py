@@ -68,6 +68,12 @@ image taken where the arm stands and judged only on what it holds wholly.
                      again;
   unseen_boxels      those regions as hidden-region boxels with fixed names:
                      what test_full_pipeline.main adds to the first scan.
+
+The thesis camera setup (--eye fixed, Hani 12 Dec 2026) has its switch here
+too: FIXED_ONLY (configure_fixed_only, fixed_only) makes the table's fixed
+overview camera the run's only camera, and use_fixed_view gives this
+module's frame tests that camera's pose and field of view.  Everything above
+describes --eye arm; in a --eye fixed run the arm camera renders nothing.
 """
 import math
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -136,6 +142,20 @@ FRAME_MARGIN_PX = 8
 # The switch's mark on an env: set by follow_arm (test_full_pipeline.main,
 # under --eye arm alone) and read through following().
 FOLLOW_FLAG = 'arm_eye_follows'
+# --eye fixed (Hani, 12 Dec 2026: "thesis fied camera setup"; "its look will
+# still look frm the same fixed camera so new looks wount help if theres an an
+# occluder"; "make sure that in the fixed camera setting you dont also give
+# them the camerea at the robot hand"): the table's fixed overview camera is
+# the run's only camera.  The first picture, every look, every check after an
+# action and every registration are that camera's image; nothing renders from
+# the hand.  False (the default, --eye arm): no line of a run differs.
+# test_full_pipeline.modes_from_args sets it every run (configure_fixed_only).
+FIXED_ONLY = False
+# The fixed camera's vertical field of view (degrees), for the frame tests
+# of the unseen space (frame_planes, project) while FIXED_ONLY is on.  The
+# tests' near plane stays the arm camera's (0.02 m; the env renders from
+# 0.01 m): nothing on the table stands that near the fixed camera.
+_FIXED_FOV_DEG: Optional[float] = None
 # TAMPURA's home joints: the bridge's start (find_dice passes them as
 # DEFAULT_ARM_POS) and the base sensing/start_tilt.py bends.  Their
 # DEFAULT_ARM_POS in tampura_environments/panda_utils/robot.py, as recorded in
@@ -169,9 +189,40 @@ TABLE_START_JOINTS = (-0.016036848386921796, -1.6722951504174777, 0.070690768426
 
 
 def _focal_px() -> float:
-    """Focal length in pixels (square pixels) of the arm camera."""
-    return (robot_utils.WRIST_CAMERA_HEIGHT / 2.0) / math.tan(
-        math.radians(robot_utils.WRIST_CAMERA_FOV_DEG) / 2.0)
+    """Focal length in pixels (square pixels) of the arm camera; of the fixed
+    camera while FIXED_ONLY is on and its view is set (use_fixed_view)."""
+    fov = robot_utils.WRIST_CAMERA_FOV_DEG
+    if FIXED_ONLY and _FIXED_FOV_DEG is not None:
+        fov = _FIXED_FOV_DEG
+    return (robot_utils.WRIST_CAMERA_HEIGHT / 2.0) / math.tan(math.radians(fov) / 2.0)
+
+
+def configure_fixed_only(eye) -> None:
+    """--eye: 'fixed' switches FIXED_ONLY on, anything else off."""
+    global FIXED_ONLY, _FIXED_FOV_DEG
+    FIXED_ONLY = str(eye) == 'fixed'
+    _FIXED_FOV_DEG = None
+
+
+def fixed_only() -> bool:
+    """True in a run whose only camera is the table's fixed one (--eye fixed)."""
+    return bool(FIXED_ONLY)
+
+
+def use_fixed_view(env) -> np.ndarray:
+    """--eye fixed: the fixed camera's pose (4 x 4, project's convention) from
+    the env's own view matrix, and its field of view for this module's frame
+    tests.  The camera's image has the arm camera's size (the frame tests read
+    robot_utils.WRIST_CAMERA_WIDTH and HEIGHT); another size is refused."""
+    global _FIXED_FOV_DEG
+    if (int(env.image_width), int(env.image_height)) != (
+            robot_utils.WRIST_CAMERA_WIDTH, robot_utils.WRIST_CAMERA_HEIGHT):
+        raise ValueError(f"--eye fixed needs a fixed camera image of "
+                         f"{robot_utils.WRIST_CAMERA_WIDTH} x {robot_utils.WRIST_CAMERA_HEIGHT}, "
+                         f"got {env.image_width} x {env.image_height}")
+    _FIXED_FOV_DEG = float(env.fov)
+    view, _proj = env._view_and_projection_matrices()
+    return view_pose(view)
 
 
 def check_mode(eye: str, look_mode: str) -> None:
@@ -230,7 +281,7 @@ def place_arm(env, joints: Sequence[float]) -> bool:
                                physicsClientId=env.client_id))
     if touched:
         raise ValueError(f"the arm's start configuration touches {touched}: "
-                         f"--eye arm needs a start configuration that is free")
+                         f"--eye arm and --eye fixed need a start configuration that is free")
     return True
 
 

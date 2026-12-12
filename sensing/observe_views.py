@@ -257,6 +257,17 @@ def wrist_observation(env, robot_id: int):
     return dets, (depth_m, seg, view, proj)
 
 
+def fixed_observation(env):
+    """--eye fixed (arm_eye.FIXED_ONLY): the look's image is the table's
+    fixed camera's, the env's own detect_objects (our own segmentation as in
+    every env image), with the oblique view's footprint completion as at the
+    first picture.  Returns (detections, render) in wrist_observation's
+    form; nothing renders from the hand."""
+    dets, _rgb, depth_buf, seg = env.detect_objects()
+    return dets, (env._depth_buffer_to_meters(depth_buf), seg,
+                  *env._view_and_projection_matrices())
+
+
 def _quat(r: np.ndarray):
     """Quaternion [x, y, z, w] of a rotation matrix."""
     m = np.asarray(r, dtype=float)

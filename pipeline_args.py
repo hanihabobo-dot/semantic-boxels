@@ -350,10 +350,16 @@ def parse_pipeline_args(argv=None):
     # image comes from the arm camera, the first one at the start
     # configuration, which is q_home.  It is the only camera; the option
     # stays so that a command that names it still parses.
+    # Since 12 Dec 2026 the option also takes fixed, the thesis camera setup:
+    # the table's fixed camera as the run's only camera (the help below).
     parser.add_argument(
-        '--eye', choices=['arm'], default='arm',
-        help="Path 9: the camera, always the arm camera (the first image at "
-             "the start configuration).")
+        '--eye', choices=['arm', 'fixed'], default='arm',
+        help="Path 9: the camera.  arm (default): the arm camera (the first "
+             "image at the start configuration).  fixed (Hani 12 Dec 2026, the "
+             "thesis camera setup): the table's fixed overview camera is the "
+             "only camera; every look is its image, so a hidden region is "
+             "seen only once the block in front of it stands somewhere else; "
+             "the hand camera renders nothing.  Needs --look boxel.")
     parser.add_argument(
         '--eye-start-joints', default='',
         help="Path 9, --eye arm: the start configuration, one angle per arm "

@@ -145,6 +145,12 @@ def build_world(st, env):
     # where the arm stands for every later image and cast (follow_arm).
     if st.setup.eye == 'arm':
         arm_eye.place_arm(env, st.setup.eye_start)
+    if arm_eye.fixed_only():
+        # --eye fixed: the arm stands at the planner's home configuration
+        # (q_home; modes_from_args: the caller's home joints, else REST_POSES)
+        # before the first image, as with the arm camera.  The fixed camera's
+        # first look is taken with the arm where the plan says it is.
+        arm_eye.place_arm(env, st.setup.home_joints)
     # Let settle: 50 steps at 240 Hz ≈ 0.2 s.  Enough for the loaded
     # Panda + cubes to reach static equilibrium after spawning.
     for _ in range(50):
@@ -160,6 +166,17 @@ def build_world(st, env):
         # where the caster hides only part of the box, never into a piece
         # under the minimum boxel size, and merged with no x or y side over
         # the limit (world/shadow_calculator.py).
+        env.shadow_calculator.split_min_side = arm_eye.min_boxel_side(env)
+        env.shadow_calculator.max_fragment_side = arm_eye.HIDDEN_MAX_SIDE_M
+    if arm_eye.fixed_only():
+        # --eye fixed (Hani 12 Dec 2026): the fixed camera stays the env's
+        # camera as the env made it.  Its pose is kept for the unseen space
+        # of the first picture, and the hidden regions follow the same rules
+        # as with the arm camera (split and merge limits above).
+        st.setup.eye_camera_pose = arm_eye.use_fixed_view(env)
+        print(f"  [eye] the only camera is the fixed overview camera at "
+              f"{np.round(np.asarray(env.camera_position, dtype=float), 3).tolist()}; "
+              f"the hand camera renders nothing")
         env.shadow_calculator.split_min_side = arm_eye.min_boxel_side(env)
         env.shadow_calculator.max_fragment_side = arm_eye.HIDDEN_MAX_SIDE_M
 
@@ -261,6 +278,17 @@ def first_observation(st, env):
             print(f"  [eye] over the {arm_eye.HIDDEN_MAX_SIDE_M * 100:.0f} cm limit and kept "
                   f"whole (the minimum boxel size, "
                   f"{arm_eye.min_boxel_side(env) * 100:.1f} cm, allows no halving): {_long}")
+    if arm_eye.fixed_only():
+        # --eye fixed: the part of the safe window the fixed camera's first
+        # image does not show is hidden too, by the arm camera's own rule
+        # (arm_eye.unseen_boxels; no seen rule here).
+        _unseen = arm_eye.unseen_boxels(
+            st.setup.eye_camera_pose, env._SAFE_TABLE_X_RANGE, env._SAFE_TABLE_Y_RANGE,
+            env.table_surface_height, arm_eye.unseen_height(env),
+            floor=arm_eye.min_boxel_side(env), known=all_known)
+        all_known = all_known + _unseen
+        print(f"  [eye] {len(_unseen)} unseen regions: the part of the table "
+              f"the fixed camera's first image does not show")
     if uniform_grid.whole(env):
         # Hani 8 Dec: --grid-scope all.  Every hidden region (shadows and the
         # part the first image misses) becomes the whole lattice cells it

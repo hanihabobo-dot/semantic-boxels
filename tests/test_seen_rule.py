@@ -519,6 +519,11 @@ def test_the_first_observation_hands_the_rule_to_its_shadows_and_its_unseen_spac
                   key=lambda n: n.lineno)
     assert [ast.unparse(n.value) for n in sets] == ['_rule', 'None']
     assert sets[0].lineno < scan.lineno
-    (call,) = [c for c in ast.walk(fn) if isinstance(c, ast.Call)
-               and getattr(c.func, 'attr', None) == 'unseen_boxels']
-    assert ('rule', '_rule') in [(k.arg, ast.unparse(k.value)) for k in call.keywords]
+    # Two unseen spaces since 12 Dec 2026: the arm camera's, which takes the
+    # rule, and after it the fixed camera's (--eye fixed, the thesis camera
+    # setup), which takes none: that mode refuses --seen-rule.
+    calls = sorted((c for c in ast.walk(fn) if isinstance(c, ast.Call)
+                    and getattr(c.func, 'attr', None) == 'unseen_boxels'),
+                   key=lambda c: c.lineno)
+    assert [('rule', '_rule') in [(k.arg, ast.unparse(k.value)) for k in c.keywords]
+            for c in calls] == [True, False]

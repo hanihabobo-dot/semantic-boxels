@@ -11,6 +11,7 @@ import os
 import tempfile
 
 from world import interior_regions
+from sensing import arm_eye
 from sensing import look_views
 from planning import m8_domain
 from sensing import observe_views
@@ -37,6 +38,10 @@ def build_planner(st, env, slip_fixes, args):
     # takes the box test (streams.test_target_can_hide_in_shadow).
     planner_camera_pos = env.camera_position
     if st.setup.eye == 'arm':
+        planner_camera_pos = None
+    if arm_eye.fixed_only():
+        # --eye fixed is a look run too: what a placement hides is in the
+        # look's own facts (look_views, per view), not in the camera facts.
         planner_camera_pos = None
     st.setup.planner = PDDLStreamPlanner(st.setup.registry, robot_id=env.plan_robot_id,
                                 shadow_occluder_map=st.setup.shadow_occluder_map,
@@ -159,6 +164,8 @@ def arm_observe_views(st, env):
             if st.setup.look_mode == 'boxel':
                 st.setup.planner.look_views = look_views.LookViews(
                     st.setup.planner.m8_views, reachable=st.setup.planner.streams.ee_reachable)
+                # --eye fixed: home is one of the configurations a look is taken at.
+                st.setup.planner.look_views.home_config = st.setup.planner.home_config
                 st.setup.planner.pick_blockers = st.setup.pick_blockers   # PLAN_BLOCKED_PICK.md Part A
             st.setup.planner.look_on = True
             st.setup.planner.look_mode = st.setup.look_mode

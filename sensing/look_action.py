@@ -19,6 +19,12 @@ compares its keys with the PDDL's precondition and effect atoms and runs the
 handler on a synthetic scene, comparing the whole before and after state with
 the writes the spec names.
 
+With --eye fixed (the thesis camera setup, Hani 12 Dec 2026) the one render is
+the table's fixed camera's (observe_views.fixed_observation) and is recorded
+under the camera name 'eye'; that camera stands in no boxel, so
+config_for_boxel has nothing to check; and the loop names ?h alone, the other
+regions being judged by the sweep on the same image.
+
 The object-centred look (--look centred, look_domain.LOOK_SECTION_CENTRED) is
 the same handler with params (?o ?h ?q): no viewpoint boxel to check, and the
 plan names the one hypothesis ?h and nothing else, so only ?h (a region or the
@@ -43,6 +49,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from world import interior_regions
+from sensing import arm_eye          # --eye fixed (Hani 12 Dec): the fixed camera's image
 from sensing import observe_views
 from sensing import pose_belief
 from acting import robot_utils
@@ -171,6 +178,12 @@ class LookResult:
         return self.stale is None
 
 
+def _camera() -> str:
+    """The camera a look's image is recorded under (pose_belief.YAW_NOISE):
+    the hand camera's, or with --eye fixed the fixed overview camera's."""
+    return 'eye' if arm_eye.fixed_only() else 'wrist'
+
+
 def _stale(why: str) -> LookResult:
     print(f"    look: stale precondition: {why}")
     return LookResult(False, 'look_stale_precondition', stale=why)
@@ -196,6 +209,8 @@ def check_preconditions(*, env, registry, robot_id, held_body_id, params,
     if dq > AT_CONFIG_TOL_RAD:
         return f"the arm is {dq:.3f} rad from {q.name} (at_config)"
     if v is None:                       # the centred look has no viewpoint boxel
+        return None
+    if arm_eye.fixed_only():            # --eye fixed: the camera is the table's, in no boxel
         return None
     vb = registry.get_boxel(v)
     if vb is None:
@@ -435,7 +450,7 @@ def _register_target(obj, det, env, registry, viz, render, boxel_centers,
         surface_z=env.table_surface_height)
     registry.add_boxel(bd)
     pose_belief.record_detection(
-        bd, det, 'wrist',
+        bd, det, _camera(),
         detection_complete(env, det.est_min, det.est_max, det, render),
         first=True)
     boxel_centers[obj] = bd.center
@@ -459,7 +474,7 @@ def _repose(bd, det, env, registry, viz, render) -> bool:
     new_min = new_max - canon
     if not detection_complete(env, new_min, new_max, det, render):
         return False
-    _aim_renewed = pose_belief.record_detection(bd, det, 'wrist', True,
+    _aim_renewed = pose_belief.record_detection(bd, det, _camera(), True,
                                                 rigid_ext=cur_ext)
     if not (np.allclose(new_min, bd.min_corner, atol=1e-4)
             and np.allclose(new_max, bd.max_corner, atol=1e-4)):
@@ -469,7 +484,7 @@ def _repose(bd, det, env, registry, viz, render) -> bool:
         bd.max_corner = new_max
         pose_belief.aim_after_box_write(bd, _old_box_xy, _aim_renewed,
                                         why='a look re-pose without a fitted view',
-                                        camera='wrist', complete=True)
+                                        camera=_camera(), complete=True)
         setattr(registry, "_dirty", True)
         if viz is not None and viz.tracks_boxel(bd.id):
             viz.remove_boxel_viz(bd.id)
@@ -488,7 +503,8 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
 
     ``named``: the region and object ids of the plan's own ``(reveals ?q r)``
     facts for this ?q, the single source of what the render may write (the
-    centred look: just ?h).  ``pose_known(boxel)``: the planner's commit rule.
+    centred look, and every look with --eye fixed: just ?h).
+    ``pose_known(boxel)``: the planner's commit rule.
     ``mode``: 'boxel' (params ?o ?h ?v ?q) or 'centred' (params ?o ?h ?q).
     ``count_target`` (Part A of PLAN_BLOCKED_PICK.md, --pick-blockers on): a
     look that registers the target reports it in ``registered`` whatever its
@@ -504,7 +520,11 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
         return _stale(why)
 
     # One wrist render in the executing client; detections of every task body.
-    dets, render = observe_views.wrist_observation(env, robot_id)
+    # --eye fixed: the fixed camera's image instead; the hand camera renders nothing.
+    if arm_eye.fixed_only():
+        dets, render = observe_views.fixed_observation(env)
+    else:
+        dets, render = observe_views.wrist_observation(env, robot_id)
     supports = frozenset(support_body_ids or ()) | {
         info.object_id for info in env.objects.values()
         if getattr(info, 'is_tray', False)}
@@ -589,7 +609,7 @@ def handle_look_action(*, action_params, named, env, registry, belief, viz,
         target_name=str(target_name), shadows=shadows, occluders=occluders,
         shadow_occluder_map=shadow_occluder_map, boxel_centers=boxel_centers,
         boxel_to_pybullet=boxel_to_pybullet, object_body_ids=object_body_ids,
-        render=render, held_body_id=held_body_id, camera='wrist')
+        render=render, held_body_id=held_body_id, camera=_camera())
     # A pose look that found and registered the target: reported as a
     # registration, so the dispatcher replans as it does after M-1 (review of a3fa79c).
     res.registered = list(res.registered or []) + [n for n in pose_look_registered

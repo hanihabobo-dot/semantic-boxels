@@ -25,6 +25,8 @@
 #                              boxel, the arm camera, interior regions on, the targets hidden from the arm
 #                              camera's start view (--hide-from arm), so that the robot has to search
 #   run boxels -Look centred   the object-centred look instead (no boxel model in the look; path 9's reference)
+#   run boxels -Eye fixed      the thesis camera setup (Hani, 12 Dec 2026): the table's fixed camera as the only
+#                              camera, the targets hidden from it (--hide-from fixed); the arm camera renders nothing
 #   run boxels -Seed 2         the table seed the scene fix checked first; every seed builds (when the targets
 #                              cannot hide behind the blocks, they are drawn again inside the same seed)
 #   run tampura                starts the paper's setup with no option: the look from a boxel, the arm camera,
@@ -70,7 +72,7 @@ param(
     [string]$Goal = 'holding',
     [string]$Occluders = '',      # blocks: a count or LO-HI; empty: random-pairs draws per instance from 1-4 (Hani 2026-12-06), other scenes 2
     [ValidateSet('', 'boxel', 'centred', 'on')][string]$Look = '',
-    [ValidateSet('', 'arm')][string]$Eye = '',
+    [ValidateSet('', 'arm', 'fixed')][string]$Eye = '',   # fixed (Hani 12 Dec 2026): the thesis camera setup, the fixed camera alone
     [double]$Squeeze = 0,
     [string]$Tilt = '',
     [switch]$Screenshots,
@@ -95,7 +97,7 @@ $PY = '/root/armO-venvA/bin/python'
 $PROCS = "tr -d '\r' < $S/tools/run_procs.sh | bash -s --"
 
 if ($What -in 'help', '-h', '--help', '/?', '?') {
-    Get-Content $PSCommandPath | Select-Object -First 53 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath | Select-Object -First 55 | ForEach-Object { $_ -replace '^# ?', '' }
     return
 }
 if ($What -in 'ps', 'status') {
@@ -166,15 +168,22 @@ if ($What -eq 'tampura' -and $Gen) {
 # interior regions on, and the targets hidden from the arm camera's start view (--hide-from
 # arm: the pipeline's own default for that one is still the fixed view).  run tampura passes
 # -Look and -Eye only when they are named; the driver's defaults are the look from a boxel
-# and the arm camera.
+# and the arm camera.  The one run boxels that names another camera is -Eye fixed (below).
 if ($What -eq 'boxels') {
     if (-not $Look) { $Look = 'boxel' }
-    $Eye = 'arm'
+    # -Eye fixed (Hani, 12 Dec 2026): the thesis camera setup, the table's fixed camera as the
+    # only camera, the targets hidden from it.  Every other run boxels keeps the arm camera.
+    if ($Eye -ne 'fixed') { $Eye = 'arm' }
+} elseif ($Eye -eq 'fixed') {
+    # Our table only: the bridge's driver takes the arm camera alone.  Refused here, before any command.
+    [Console]::Error.WriteLine('run: -Eye fixed is for run boxels (the thesis camera setup on our table); no other run takes it')
+    exit 1
 }
 $sw = ''
 if ($Look) { $sw += " --look $Look" }
 if ($Eye -eq 'arm') { $sw += ' --eye arm' }
-if ($What -eq 'boxels') { $sw += ' --interior-regions on --hide-from arm' }
+if ($Eye -eq 'fixed') { $sw += ' --eye fixed' }
+if ($What -eq 'boxels') { $sw += ' --interior-regions on --hide-from ' + $(if ($Eye -eq 'fixed') { 'fixed' } else { 'arm' }) }
 # -Tilt (Hani, 1 Dec 2026): the start view's tilt in degrees below the horizon, our table only.
 if ($Tilt) {
     $tiltDeg = 0.0

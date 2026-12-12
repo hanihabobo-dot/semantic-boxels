@@ -799,7 +799,11 @@ class PDDLStreamPlanner:
             init, _left_out = uniform_grid.without_unused_free_cells(
                 init, [b.id for b in self.registry.boxels.values()
                        if b.boxel_type == BoxelType.FREE_SPACE])
-            _told = sum(1 for f in init if f[0] == 'Boxel')
+            # --eye fixed (pose_belief.EYE_ONLY): a view pseudo-boxel, one per
+            # configuration a look is taken at, is no place, so it is not
+            # counted as one.  Every other run counts as before.
+            _told = sum(1 for f in init if f[0] == 'Boxel' and not (
+                pose_belief.EYE_ONLY and str(f[1]) in self.streams.view_boxel_ids))
             self.last_cells_told = {'told': _told, 'left_out': _left_out}
             # Hani 11 Dec 2026, --grid-merge on: the places are the arm's boxels.
             _word = 'boxels' if uniform_grid.MERGE else 'cells'
@@ -1440,6 +1444,12 @@ class PDDLStreamPlanner:
         facts, stats = self.look_views.facts(
             reg, regions, posed, current_config, ext_classes, cells)
         init.extend(facts)
+        # --eye fixed: a view's viewpoint boxel is its configuration's view
+        # pseudo-boxel (look_views._fixed_certs), which holds no object and
+        # takes no placement (compute_kin returns at once on these ids).  The
+        # hand camera's views name registry boxels only: an empty set.
+        self.streams.view_boxel_ids = frozenset(
+            str(f[1]) for f in facts if f[0] == 'Boxel')
         init.extend(('look_for', o, s) for o, s in look_for)
         init.extend(('look_for', b.id, b.id) for b in posed)
         stats = dict(stats, regions=[b.id for b in regions],

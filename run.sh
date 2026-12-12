@@ -18,6 +18,8 @@
 #   ./run.sh boxels --squeeze 1       a pick squeeze in mm
 #   ./run.sh boxels --seed 2          the table seed checked first (every seed builds: the blocks are redrawn)
 #   ./run.sh boxels --look centred    the object-centred look instead of the look from a boxel
+#   ./run.sh boxels --eye fixed       the thesis camera setup: the table's fixed camera as the only camera,
+#                                     the targets hidden from it (--hide-from fixed)
 #   ./run.sh tampura                  starts the paper's setup with no option (the look from a boxel, the
 #                                     arm camera, interior regions on)
 #   ./run.sh tampura --screenshots    also save the eye PNGs at every snapshot (debugging only)
@@ -198,10 +200,15 @@ esac
 [ -n "$look" ] && sw+=" --look $look"
 case "$eye" in
     ''|arm) ;;
-    *) say "run: --eye takes arm, not '$eye'"; exit 2 ;;
+    # --eye fixed (Hani, 12 Dec 2026), as in run.ps1: the thesis camera setup on our table, the table's
+    # fixed camera as the only camera, the targets hidden from it.  The bridge takes the arm camera alone.
+    fixed) [ "$what" = boxels ] || { say "run: --eye fixed is for run boxels (the thesis camera setup on our table); no other run takes it"; exit 2; } ;;
+    *) say "run: --eye takes arm or fixed, not '$eye'"; exit 2 ;;
 esac
 [ -n "$eye" ] && sw+=" --eye $eye"
-[ $paper_table = 1 ] && sw+=' --interior-regions on --hide-from arm'
+if [ $paper_table = 1 ]; then
+    if [ "$eye" = fixed ]; then sw+=' --interior-regions on --hide-from fixed'; else sw+=' --interior-regions on --hide-from arm'; fi
+fi
 if [ -n "$squeeze" ]; then
     [[ "$squeeze" =~ ^[0-9]+([.][0-9]+)?$ ]] || { say "run: --squeeze takes millimetres (1 or 0.5), not '$squeeze'"; exit 2; }
     [[ "$squeeze" =~ ^0+([.]0+)?$ ]] || sw+=" --grip-squeeze-mm $squeeze"

@@ -89,6 +89,11 @@ SWITCHES = {'M8': False, 'M9': False, 'M10': False,
 # lines, so a run with every fix off stays the run it was.
 PICK_FIXES = {'width_outline': False, 'fit_first': False,
               'aim_fitted': False, 'size_uncapped': False}
+# --eye fixed (arm_eye.FIXED_ONLY; test_full_pipeline.modes_from_args sets
+# both every run): the fixed overview camera is the only camera, so the
+# commit rule cannot ask for a closer view (pose_known).  False in every
+# other run.
+EYE_ONLY = False
 
 # C: a box write that brings no fitted view and moves the box farther than
 # this (the #P2 monitor's INTEGRITY_DISTURB_M, execution.py) says the body
@@ -400,6 +405,13 @@ def pose_known(boxel, gripper_half_open: float, max_span: float,
     if awaiting_fit(boxel):
         return False
     m = believed_margin(boxel, gripper_half_open, max_span, square_tol)
+    if EYE_ONLY:
+        # --eye fixed (Hani, 12 Dec 2026: "make sure that in the fixed camera
+        # setting you dont also give them the camerea at the robot hand"): no
+        # camera could bring the radius down, so a body a grasp family fits
+        # is picked from the fixed camera's estimate, as the thesis picked;
+        # a pick that fails is counted as a failed pick.
+        return m is not None
     return m is not None and float(boxel.pose_radius) <= m
 
 

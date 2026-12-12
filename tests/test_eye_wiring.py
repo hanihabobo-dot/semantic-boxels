@@ -101,16 +101,24 @@ def test_with_the_arm_camera_the_planner_gets_no_camera():
     (call,) = _calls(MAIN, 'PDDLStreamPlanner')
     assert {k.arg: ast.unparse(k.value) for k in call.keywords}['camera_pos'] == \
         'planner_camera_pos'
+    # None under the arm switch, and once more under the thesis camera setup's
+    # (--eye fixed is a look run too: what a placement hides is in the look's
+    # own facts, per view).
     arm = _under(MAIN, "st.setup.eye == 'arm'")
-    got = {ast.unparse(a.value): id(a) in arm for a in _assigns(MAIN, 'planner_camera_pos')}
-    assert got == {'env.camera_position': False, 'None': True}
+    fixed = _under(MAIN, 'arm_eye.fixed_only()')
+    got = sorted((ast.unparse(a.value), id(a) in arm, id(a) in fixed)
+                 for a in _assigns(MAIN, 'planner_camera_pos'))
+    assert got == [('None', False, True), ('None', True, False),
+                   ('env.camera_position', False, False)]
     # planner_camera_pos is a local name: its assignments stand in the
     # function that makes the planner.
     assert all(_holder(a) is _holder(call) for a in _assigns(MAIN, 'planner_camera_pos'))
 
 
 def test_main_runs_no_blocker_census_with_the_arm_camera():
-    fixed = _under(MAIN, "st.setup.eye != 'arm'")
+    # Neither look run takes the census: not the arm camera's, not the thesis
+    # camera setup's (--eye fixed, arm_eye.fixed_only()).
+    fixed = _under(MAIN, "st.setup.eye != 'arm' and (not arm_eye.fixed_only())")
     calls = _calls(MAIN, 'compute_shadow_blockers')
     assert len(calls) == 2 and all(id(c) in fixed for c in calls)
     (empty,) = [a for a in _assigns(MAIN, 'st.setup.shadow_occluder_map')
@@ -203,7 +211,8 @@ def test_the_driver_takes_eye_and_passes_its_value_always():
 def test_the_pipeline_takes_the_drivers_look_and_eye():
     """The tabletop's parser (pipeline_args.py) has the driver's choices and
     defaults for the look, the camera and interior regions: a run with no
-    option is the paper's setup on both."""
+    option is the paper's setup on both.  The camera has one more choice on
+    our table alone: fixed, the thesis camera setup (Hani 12 Dec 2026)."""
     tree = ast.parse((ROOT / 'pipeline_args.py').read_text(encoding='utf-8'))
     got = {}
     for c in _calls(tree, 'add_argument'):
@@ -212,7 +221,7 @@ def test_the_pipeline_takes_the_drivers_look_and_eye():
             kw = {k.arg: ast.literal_eval(k.value) for k in c.keywords if k.arg in ('choices', 'default')}
             got[c.args[0].value] = (tuple(kw['choices']), kw['default'])
     assert got == {'--look': (('on', 'boxel', 'centred'), 'boxel'),
-                   '--eye': (('arm',), 'arm'),
+                   '--eye': (('arm', 'fixed'), 'arm'),
                    '--interior-regions': (('off', 'on'), 'on')}
 
 

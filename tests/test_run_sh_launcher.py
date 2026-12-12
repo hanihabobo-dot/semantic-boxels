@@ -141,6 +141,14 @@ def test_boxels_names_the_papers_setup_and_tampura_only_what_is_asked():
     assert ' --look centred --eye arm' in centred[0]
 
 
+def test_boxels_with_the_fixed_camera_names_it_and_hides_the_targets_from_it():
+    """--eye fixed (Hani 12 Dec 2026, the thesis camera setup), as in run.ps1:
+    the table's fixed camera as the only camera, the targets hidden from it."""
+    fixed, _ = dry('boxels', '--seed', '3', '--headless', '--eye', 'fixed')
+    assert fixed[0].endswith("--n-occluders 1-4 --look boxel --eye fixed --interior-regions on --hide-from fixed'")
+    assert fixed[0].count('--eye') == 1 and '--hide-from arm' not in fixed[0]
+
+
 def test_unknown_flags_and_args_reach_the_pipeline():
     lines, _ = dry('boxels', '--n-extra-distractors', '1', '--args', '--foo bar')
     assert lines[0].endswith("--n-occluders 1-4 --look boxel --eye arm --interior-regions on --hide-from arm --n-extra-distractors 1 --foo bar'")
@@ -199,7 +207,8 @@ def test_audio_switches():
     (('boxels', '--seed', 'x'), '--seed takes a seed or a list'),
     (('boxels', '--look', 'sideways'), '--look takes boxel, centred or on'),
     (('tampura', '--look', 'off'), "--look takes boxel, centred or on, not 'off'"),
-    (('boxels', '--eye', 'fixed'), "--eye takes arm, not 'fixed'"),
+    (('boxels', '--eye', 'wrist'), "--eye takes arm or fixed, not 'wrist'"),
+    (('tampura', '--seed', '5', '--eye', 'fixed'), '--eye fixed is for run boxels'),
     (('tampura', '--draw', 'boxles'), "not 'boxles'"),
     (('tampura', '--gen', '--seed', '5'), 'no generated scene for seed 5'),
     (('boxels', '--size', 'big'), '--size takes a whole number, --occluders a whole number or a range LO-HI'),

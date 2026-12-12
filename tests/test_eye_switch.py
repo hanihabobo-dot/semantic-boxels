@@ -4,8 +4,9 @@ configuration, the first image and the part of the table it does not show.  No
 episode; one test drives main() up to the first plan-twin sync
 (stop_before_planning), the planner built but never asked for a plan.
 
-1. The flag: arm, the default and the only choice; arm needs a look
-   (arm_eye.check_mode); a start configuration from the command line.
+1. The flag: arm, the default; fixed, the thesis camera setup (Hani 12 Dec
+   2026: the table's fixed camera alone, tests/test_fixed_view.py); arm needs
+   a look (arm_eye.check_mode); a start configuration from the command line.
 2. Without the switch the env's camera is the base's (track/freeze 15d5ff4),
    attribute for attribute.
 3. With it, the first image is observe_views.wrist_render at the start
@@ -70,14 +71,15 @@ def _arm(env, client=None, robot=None):
 
 # ----- 1. the flag ---------------------------------------------------------------
 
-def test_the_flag_is_arm_and_only_arm():
+def test_the_flag_is_arm_by_default_and_takes_fixed():
     assert run_logger.parse_pipeline_args(['--no-gui']).eye == 'arm'
     assert run_logger.parse_pipeline_args(['--no-gui']).eye_start_joints == ''
     args = run_logger.parse_pipeline_args(['--no-gui', '--look', 'centred', '--eye', 'arm'])
     assert args.eye == 'arm'
-    for other in ('wrist', 'fixed'):
-        with pytest.raises(SystemExit):
-            run_logger.parse_pipeline_args(['--no-gui', '--eye', other])
+    # fixed (Hani 12 Dec 2026): the thesis camera setup, the fixed camera alone
+    assert run_logger.parse_pipeline_args(['--no-gui', '--eye', 'fixed']).eye == 'fixed'
+    with pytest.raises(SystemExit):
+        run_logger.parse_pipeline_args(['--no-gui', '--eye', 'wrist'])
 
 
 @pytest.mark.parametrize('eye, look, ok', [
@@ -236,10 +238,11 @@ def test_run_boxels_names_the_papers_setup_without_an_option():
 
 
 @needs_pwsh
-@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless -Look off', 'boxels -Seed 3 -Headless -Eye fixed',
+@pytest.mark.parametrize('args', ['boxels -Seed 3 -Headless -Look off', 'boxels -Seed 3 -Headless -Eye wrist',
                                   'tampura -Seed 5 -Look off -Eye fixed'])
 def test_the_launcher_refuses_a_look_or_camera_it_does_not_take(args):
-    """-Look takes boxel, centred or on and -Eye takes arm: PowerShell refuses
+    """-Look takes boxel, centred or on and -Eye takes arm or fixed (fixed:
+    the thesis camera setup, tests/test_fixed_view.py): PowerShell refuses
     any other value (the ValidateSet of run.ps1's param block) before the
     script runs, so no command is printed."""
     ps1 = ROOT / 'run.ps1'
@@ -389,9 +392,10 @@ def _assigns(tree, target):
 
 
 def test_with_the_arm_camera_the_unseen_regions_join_the_first_scan_before_free_space():
+    # Each name below is read under the arm switch: with --eye fixed the same
+    # steps run once more under arm_eye.fixed_only() (tests/test_fixed_view.py).
     arm = _under(MAIN, "st.setup.eye == 'arm'")
-    (call,) = _calls(MAIN, 'unseen_boxels')
-    assert id(call) in arm
+    (call,) = [c for c in _calls(MAIN, 'unseen_boxels') if id(c) in arm]
     assert [ast.unparse(a) for a in call.args] == [
         'st.setup.eye_camera_pose', 'env._SAFE_TABLE_X_RANGE', 'env._SAFE_TABLE_Y_RANGE',
         'env.table_surface_height', 'arm_eye.unseen_height(env)']
@@ -399,7 +403,7 @@ def test_with_the_arm_camera_the_unseen_regions_join_the_first_scan_before_free_
         ('floor', 'arm_eye.min_boxel_side(env)'), ('known', 'all_known'), ('rule', '_rule')]
     (scan,) = [n for n in _assigns(MAIN, 'all_known') if ast.unparse(n.value) == 'obs.boxels']
     (join,) = [n for n in _assigns(MAIN, 'all_known')
-               if ast.unparse(n.value) == 'all_known + _unseen']
+               if ast.unparse(n.value) == 'all_known + _unseen' and id(n) in arm]
     (free,) = _calls(MAIN, 'generate_free_space')
     # The seen rule's boxes (an empty list with the rule off) are the first free space's extra obstacles.
     assert id(join) in arm and ast.unparse(free.args[0]) == 'all_known + _excluded'
@@ -408,7 +412,7 @@ def test_with_the_arm_camera_the_unseen_regions_join_the_first_scan_before_free_
     assert scan.lineno < call.lineno < join.lineno < free.lineno
     # The camera pose is the one use_start_view returned, kept in the settle
     # block; its function runs in main() before the scan's function.
-    (pose,) = _assigns(MAIN, 'st.setup.eye_camera_pose')
+    (pose,) = [n for n in _assigns(MAIN, 'st.setup.eye_camera_pose') if id(n) in arm]
     (start_view,) = _calls(MAIN, 'use_start_view')
     assert id(pose) in arm and ast.unparse(pose.value) == "_cam['camera_pose']"
     assert _holder(start_view) is _holder(pose) and start_view.lineno < pose.lineno
@@ -417,20 +421,27 @@ def test_with_the_arm_camera_the_unseen_regions_join_the_first_scan_before_free_
     # sets is the hidden regions' limit (arm_eye.HIDDEN_MAX_SIDE_M).
     text = ast.unparse(MAIN)
     assert 'look_cell_side' not in text
-    (cap,) = _assigns(MAIN, 'env.shadow_calculator.max_fragment_side')
-    assert ast.unparse(cap.value) == 'arm_eye.HIDDEN_MAX_SIDE_M' and id(cap) in arm
+    (cap,) = [n for n in _assigns(MAIN, 'env.shadow_calculator.max_fragment_side')
+              if id(n) in arm]
+    assert ast.unparse(cap.value) == 'arm_eye.HIDDEN_MAX_SIDE_M'
 
 
-def test_with_the_fixed_camera_main_makes_no_unseen_region_and_the_record_names_every_switch():
+def test_main_sets_a_camera_up_under_a_switch_alone_and_the_record_names_every_switch():
     """Case 7: every path-9 call in main() and in the functions cut out of it
-    is under ``if st.setup.eye == 'arm':``, so without the arm camera (a
-    branch the code keeps; the parser offers arm only) none runs.  The record names every switch always, at its default too: the
+    is under ``if st.setup.eye == 'arm':`` or, for the thesis camera setup
+    (--eye fixed, Hani 12 Dec 2026), under ``if arm_eye.fixed_only():``; the
+    arm camera's start view is under the arm switch alone.  So without a
+    switch (a branch the code keeps; the parser offers arm and fixed) none
+    runs.  The record names every switch always, at its default too: the
     look in the literal, the camera and the page by one plain statement each
     after it, under no ``if``."""
     arm = _under(MAIN, "st.setup.eye == 'arm'")
+    fixed = _under(MAIN, 'arm_eye.fixed_only()')
     for name in ('place_arm', 'use_start_view', 'unseen_boxels'):
         calls = _calls(MAIN, name)
-        assert calls and all(id(c) in arm for c in calls), name
+        assert calls and all(id(c) in arm or id(c) in fixed for c in calls), name
+    assert all(id(c) in arm for c in _calls(MAIN, 'use_start_view'))
+    assert all(id(c) in fixed for c in _calls(MAIN, 'use_fixed_view'))
     (literal,) = [n for n in _assigns(PIPELINE, 'run_config') if isinstance(n.value, ast.Dict)]
     keys = [k.value for k in literal.value.keys if isinstance(k, ast.Constant)]
     spread = [ast.unparse(v) for k, v in zip(literal.value.keys, literal.value.values)
@@ -461,12 +472,18 @@ def test_with_the_fixed_camera_main_makes_no_unseen_region_and_the_record_names_
 
 
 def test_the_arm_cameras_default_start_is_set_under_the_switch_alone():
-    """With --eye fixed home_joints stays the caller's (None on the tabletop:
-    q_home REST_POSES); our table's level start enters under --eye arm only."""
+    """Our table's level start enters under --eye arm only.  With --eye fixed
+    home_joints stays the caller's, or with none given becomes the tabletop's
+    rest pose (REST_POSES, the planner's default q_home), where the arm is
+    put before the first image."""
     arm = _under(MAIN, "st.setup.eye == 'arm'")
     (default,) = [a for a in _assigns(MAIN, 'st.setup.home_joints')
                   if ast.unparse(a.value) == 'list(arm_eye.TABLE_START_JOINTS)']
     assert id(default) in arm
+    (rest,) = [a for a in _assigns(MAIN, 'st.setup.home_joints')
+               if ast.unparse(a.value) == 'list(robot_utils.REST_POSES)']
+    assert id(rest) in _under(MAIN, 'arm_eye.fixed_only() and st.setup.home_joints is None')
+    assert id(rest) not in arm
     (start,) = _assigns(MAIN, 'st.setup.eye_start')
     assert id(start) in arm and ast.unparse(start.value) == 'list(st.setup.home_joints)'
 

@@ -700,6 +700,35 @@ def modes_from_args(st):
     # of this runs and the tabletop's q_home stays REST_POSES.
     st.setup.eye = getattr(args, 'eye', 'fixed')
     arm_eye.check_mode(st.setup.eye, st.setup.look_mode)
+    # --eye fixed (Hani 12 Dec 2026, the thesis camera setup): the table's
+    # fixed camera is the only camera (arm_eye.FIXED_ONLY).  Its look is the
+    # boxel look's action with that camera's image, so it needs --look boxel,
+    # and LW1's model is not wired for it.
+    # The mode is on only when the command names it: a caller's args without
+    # an eye (st.setup.eye then reads 'fixed', the base's camera) stay as
+    # they were.
+    arm_eye.configure_fixed_only(getattr(args, 'eye', None))
+    pose_belief.EYE_ONLY = arm_eye.fixed_only()
+    if arm_eye.fixed_only():
+        # The switches below are written for the arm camera: with the fixed
+        # camera alone they do nothing, or wait for a hand-camera image that
+        # never comes (--grasp-fit-first), so a run that names one is refused.
+        _bad = [f"{_flag} {_got}" for _flag, _got, _want in (
+            ('--look', st.setup.look_mode, 'boxel'), ('--lw1', st.setup.lw1_form, 'off'),
+            ('--seen-rule', getattr(args, 'seen_rule', 'off'), 'off'),
+            ('--grid-look', getattr(args, 'grid_look', 'cell'), 'cell'),
+            ('--grasp-fit-first', getattr(args, 'grasp_fit_first', 'off'), 'off'),
+            ('--hide-from', getattr(args, 'hide_from', 'fixed'), 'fixed'),
+            ('--eye-start-joints', getattr(args, 'eye_start_joints', '') or '', ''),
+            ('--eye-start-tilt', getattr(args, 'eye_start_tilt', None), None))
+            if _got != _want]
+        if _bad:
+            raise ValueError("--eye fixed needs --look boxel and --lw1 off and takes none of "
+                             f"the arm camera's switches (got {', '.join(_bad)})")
+    if arm_eye.fixed_only() and st.setup.home_joints is None:
+        # The start configuration is q_home here too: the tabletop's rest pose
+        # (the planner's default home), where world_setup puts the arm.
+        st.setup.home_joints = list(robot_utils.REST_POSES)
     if st.setup.eye == 'arm':
         _start = arm_eye.parse_joints(getattr(args, 'eye_start_joints', ''))
         if _start is not None and st.setup.home_joints is not None and \
@@ -1037,7 +1066,7 @@ def map_blockers_and_bodies(st, env):
     # _build_init names what hides a view per configuration), and its render
     # would be one more image with no reader.
     st.setup.shadow_occluder_map = {}
-    if st.setup.eye != 'arm':
+    if st.setup.eye != 'arm' and not arm_eye.fixed_only():   # --eye fixed is a look run: no census either
         st.setup.shadow_occluder_map = compute_shadow_blockers(
             env.camera_position, st.setup.registry, st.setup.shadows, st.setup.occluders, env
         )
@@ -2282,11 +2311,18 @@ def do_look(st, env, params):
     # monitor rule); the strikes are this loop's rules.
     # The plan goes on when the unconditional effects hold in the
     # belief, else the loop replans.
+    # With --eye fixed the one render is the table's fixed camera's.
     st.counts.look_count += 1
     obj_str = str(params[0])
     look_q = params[2] if st.setup.look_mode == 'centred' else params[3]
     if st.setup.look_mode == 'centred':
         _named = [str(params[1])]      # the plan names one hypothesis
+    elif arm_eye.fixed_only():
+        # --eye fixed: the fixed camera's frame holds every region, also the
+        # ones a block still hides, so only the planned region is judged as
+        # named (a strike when still blocked).  The sweep judges all others
+        # on the same image and clears what it shows whole, without strikes.
+        _named = [str(params[1])]
     else:
         _named = [str(f[2]) for f in st.setup.planner.last_init
                   if f[0] == 'reveals'
@@ -2854,7 +2890,7 @@ def do_place(st, env, params):
     # blocks_view_at facts reflect the relocated occluder's new
     # position on the next replan (audit #73, #24 fixed).
     # Path 9, --eye arm: no census (see Phase 3).
-    if st.setup.eye != 'arm':
+    if st.setup.eye != 'arm' and not arm_eye.fixed_only():
         st.setup.shadow_occluder_map = compute_shadow_blockers(
             env.camera_position, st.setup.registry, st.setup.shadows, st.setup.occluders, env
         )

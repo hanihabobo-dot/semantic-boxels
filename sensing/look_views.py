@@ -60,8 +60,9 @@ from world import interior_regions
 from world import uniform_grid       # --grid-scope cells (Hani 9 Dec): the grid of cells only
 from acting import robot_utils
 from world.boxel_data import BoxelType
-from sensing.observe_views import (LOOK_IMAGE_MARGIN_PX, _quat, lattice, look_at_pose,
-                           wrist_render)
+from sensing import arm_eye          # --eye fixed (Hani 12 Dec): the fixed camera's views
+from sensing.observe_views import (LOOK_IMAGE_MARGIN_PX, _quat, _render, lattice,
+                           look_at_pose, view_boxel, wrist_render)
 from sensing.perception import (SENSE_MARGINAL_BLOCKED_FRACTION,
                         first_surface_interceptors, project_points_to_pixels,
                         segment_aabb_hit_mask, sense_ray_slices)
@@ -355,6 +356,9 @@ class LookViews:
         self.last_certs: List[Cert] = []
         # {goal id: camera poses whose executed image did not give its pose}
         self.refuted: Dict[str, List[np.ndarray]] = {}
+        # --eye fixed: the planner's home configuration (planner_setup sets
+        # it), one of the configurations the arm may stand in for a look.
+        self.home_config = None
 
     # ----- views the executor's image refuted -----------------------------
 
@@ -731,6 +735,23 @@ class LookViews:
         goals = [without_other_bodies(g, boxes) for g in goals]
         saved = self.views._arm()
         certs: List[Cert] = []
+        if arm_eye.fixed_only():
+            # --eye fixed: every view is the fixed camera's (_fixed_certs).
+            # The facts are the same ones, from the same rule; each view's
+            # viewpoint boxel is its configuration's view pseudo-boxel.
+            try:
+                certs = self._fixed_certs(goals, movable, registry, current_config)
+            finally:
+                self.views._set_arm(saved)
+            self.last_stats['no_view'] = [
+                g.id for g in goals if not any(c.reveals[g.id].revealed for c in certs)]
+            self.last_certs = certs
+            self.last_stats['certified'] = len(certs)
+            facts = [('Boxel', c.boxel) for c in certs] + self._facts_of(
+                certs, goals, current_config, registry, extent_classes or {},
+                place_cells or [])
+            self.last_stats['build_s'] = time.perf_counter() - t_start
+            return facts, self.last_stats
         try:
             here_cam = self._camera_at(current_config.joint_positions)
             ee_inv = np.linalg.inv(self.views._ee_to_camera())
@@ -789,6 +810,66 @@ class LookViews:
                                extent_classes or {}, place_cells or [])
         self.last_stats['build_s'] = time.perf_counter() - t_start
         return facts, self.last_stats
+
+    def _fixed_certs(self, goals, movable, registry, current_config) -> List[Cert]:
+        """--eye fixed (arm_eye.FIXED_ONLY; Hani, 12 Dec 2026: "its look will
+        still look frm the same fixed camera so new looks wount help if theres
+        an an occluder"): the one camera is the table's fixed one, so a view
+        is that camera's image with the arm standing at a configuration.  The
+        configurations are the sense's own (ObserveViews.sense_views) without
+        "where the arm stands": home, and, for a goal home does not reveal,
+        the retract configurations that are free of collision.  Where the arm
+        stands is left out because a look is refused unless the arm reads
+        within AT_CONFIG_TOL_RAD of its configuration (look_action.
+        check_preconditions), and the arm need not stand at the configuration
+        the plan names (measured 12 Dec 2026: 0.123 rad off after a place
+        whose release check failed, and the same refused look was planned 18
+        times); a move to home or to a retract configuration puts it there.
+        One twin render
+        from the fixed camera per configuration, judged by the look's own
+        rule (_statuses): a goal is revealed when the frame holds it and
+        neither the robot nor a support hides it, and the registered bodies
+        in front are its blockers, so a plan must stand them somewhere else
+        first.  The camera is in no boxel of the registry: a view's viewpoint
+        boxel is its configuration's view pseudo-boxel (observe_views.
+        view_boxel).  A refuted view (refute) is keyed by the hand camera's
+        pose at its configuration, computed from the joints, never rendered:
+        the fixed camera's own pose is the same for every configuration."""
+        env = self.env
+        view, proj = env._view_and_projection_matrices()
+        cam = arm_eye.view_pose(view)
+        first = [self.home_config if self.home_config is not None else current_config]
+        names = {str(q.name) for q in first}
+        retract = [RobotConfig(joint_positions=q, name=f"sense_retract_{k}")
+                   for k, q in enumerate(self.views._retract_configs())
+                   if q is not None and f"sense_retract_{k}" not in names]
+        certs: List[Cert] = []
+        shown: set = set()
+        for ci, q in enumerate(first + retract):
+            if ci >= len(first):
+                if all(g.id in shown for g in goals):
+                    break
+                if not robot_utils.is_config_collision_free(
+                        self.robot, q.joint_positions, physics_client=self.client,
+                        log_collisions=False):
+                    self.last_stats['collide'] += 1
+                    continue
+            self.views._set_arm(q.joint_positions)
+            t0 = time.perf_counter()
+            _buf, depth_m, seg = _render(self.client, view, proj, env.image_width,
+                                         env.image_height, env.near_plane, env.far_plane)
+            self.last_stats['twin_render_s'] += time.perf_counter() - t0
+            self.last_stats['twin_renders'] += 1
+            reveals = self._statuses(goals, (depth_m, seg, view, proj), movable, registry)
+            self._withdraw(reveals, self._camera_pose_at(q.joint_positions))
+            new = {gid for gid, rv in reveals.items() if rv.revealed} - shown
+            if not new and (ci >= len(first) or not any(
+                    rv.revealed for rv in reveals.values())):
+                self.last_stats['render_rejected'] += 1
+                continue
+            shown |= new
+            certs.append(Cert(q, view_boxel(q), None, reveals, cam))
+        return certs
 
     def _group_views(self, certs: List[Cert], goals, free, boxes, movable, registry,
                      here_cam, ee_inv, table_z: float) -> set:

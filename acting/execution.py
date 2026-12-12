@@ -2095,7 +2095,7 @@ def world_integrity_check(*, env, registry, belief, viz, shadows, occluders,
         setattr(registry, "_dirty", True)
         for bd in registry.get_boxels_by_type(BoxelType.OBJECT):
             boxel_centers[bd.id] = bd.center
-        if not arm_eye.following(env):        # path 9, --eye arm: no census
+        if not arm_eye.following(env) and not arm_eye.fixed_only():   # path 9, a look run: no census
             new_map = compute_shadow_blockers(env.camera_position, registry,
                                               shadows, occluders, env)
             shadow_occluder_map.clear()
@@ -2754,7 +2754,7 @@ def register_new_detections(*, env, registry, belief, viz, detections,
               f"{role}.")
         registered.append(name)
     # Path 9, --eye arm: no blocker census (a look mode reads none of it).
-    if registered and not arm_eye.following(env):
+    if registered and not arm_eye.following(env) and not arm_eye.fixed_only():
         # A newly registered body may stand between the camera and an
         # EXISTING fragment.  The blocker census only maps listed bodies
         # and is otherwise re-run after a place, so without this the
