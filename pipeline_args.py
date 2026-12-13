@@ -573,13 +573,14 @@ def parse_pipeline_args(argv=None):
              "--grid-scope cells.")
     # Hani 11 Dec 2026: when a cell of the grid of cells only is unknown.
     parser.add_argument(
-        '--grid-hidden-rule', choices=['any', '5pct'], default='any',
+        '--grid-hidden-rule', choices=['any', '5pct', '51pct'], default='any',
         help="With --grid-scope cells: when a cell is unknown.  any (the "
              "default): when it shares volume with a hidden region.  5pct: "
              "only when more than 5 %% of its volume is hidden (the look's "
              "own share, sensing/perception.py); a cell hidden by no "
              "more counts as seen, so a target standing wholly in its hidden "
              "part is not searched (world/uniform_grid.py at HIDDEN_SHARE).  "
+             "51pct (Hani 13 Dec): the same with more than 51 %%.  "
              "Refused without --grid-scope cells.")
     # Hani 11 Dec 2026: the full grid's group look, an arm of its own ("it
     # runs alongside full grid single voxel look").

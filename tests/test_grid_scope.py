@@ -210,6 +210,22 @@ def test_5pct_a_cell_hidden_by_at_most_5_percent_counts_as_seen():
     assert [c.id for c in g.unknown_cells([thick])] == [g.cell_name(idx)]
 
 
+def test_51pct_a_cell_hidden_by_at_most_51_percent_counts_as_seen():
+    # Hani 13 Dec 2026: "and also a 51% percent rule"
+    g = _env('cells').uniform_grid_generator
+    idx = (2, 3, 0)
+    half = _layer(g, idx, 0.0, 0.50, created_by_boxel_id='red_object')
+    most = _layer(g, idx, 0.0, 0.52, created_by_boxel_id='red_object')
+    ug.configure_hidden_rule('51pct')
+    assert ug.HIDDEN_SHARE == 0.51
+    assert g.unknown_cells([half]) == []
+    assert [c.id for c in g.unknown_cells([most])] == [g.cell_name(idx)]
+    ug.configure_hidden_rule('5pct')
+    assert [c.id for c in g.unknown_cells([half])] == [g.cell_name(idx)]
+    assert pipeline_args.parse_pipeline_args(
+        ['--no-gui', '--grid-hidden-rule', '51pct']).grid_hidden_rule == '51pct'
+
+
 def test_5pct_adds_up_the_regions_in_a_cell():
     g = _env('cells').uniform_grid_generator
     idx = (2, 3, 0)

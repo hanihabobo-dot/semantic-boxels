@@ -111,17 +111,19 @@ def configure_cell(cm) -> None:
 # hidden by no more counts as seen, so it can be free.  The share is the look's
 # own tolerance (sensing/perception.py SENSE_MARGINAL_BLOCKED_FRACTION: a look
 # counts a region seen when at most that share of each slice's points is
-# hidden), here of the cell's volume.
+# hidden), here of the cell's volume.  Hani 13 Dec 2026 ("and also a 51% percent
+# rule"): '51pct', the same test with more than half (0.51).
 HIDDEN_SHARE = None
+HIDDEN_SHARES = {'5pct': SENSE_MARGINAL_BLOCKED_FRACTION, '51pct': 0.51}
 
 
 def configure_hidden_rule(rule) -> None:
-    """--grid-hidden-rule: 'any' (default) or '5pct'."""
+    """--grid-hidden-rule: 'any' (default), '5pct' or '51pct'."""
     global HIDDEN_SHARE
     r = str(rule if rule is not None else 'any').strip().lower()
-    if r not in ('any', '5pct'):
-        raise ValueError(f"--grid-hidden-rule must be any or 5pct, got {rule!r}")
-    HIDDEN_SHARE = None if r == 'any' else SENSE_MARGINAL_BLOCKED_FRACTION
+    if r != 'any' and r not in HIDDEN_SHARES:
+        raise ValueError(f"--grid-hidden-rule must be any, 5pct or 51pct, got {rule!r}")
+    HIDDEN_SHARE = None if r == 'any' else HIDDEN_SHARES[r]
 
 
 def configure(scope) -> None:

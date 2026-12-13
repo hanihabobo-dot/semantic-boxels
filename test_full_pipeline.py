@@ -3507,7 +3507,7 @@ def main(gui=True, run_logger=None, scene_config=None,
     # is unknown (world/uniform_grid.py at HIDDEN_SHARE); set every run.
     uniform_grid.configure_hidden_rule(getattr(args, 'grid_hidden_rule', 'any'))
     if uniform_grid.HIDDEN_SHARE is not None and uniform_grid.SCOPE != 'cells':
-        raise SystemExit("--grid-hidden-rule 5pct needs --grid-scope cells")
+        raise SystemExit(f"--grid-hidden-rule {args.grid_hidden_rule} needs --grid-scope cells")
     # Hani 11 Dec: --grid-look group, the full grid's group look, an arm
     # beside the one-cell look (sensing/look_views.py); set every run.
     look_views.configure_grid_look(getattr(args, 'grid_look', 'cell'))
