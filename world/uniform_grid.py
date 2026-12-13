@@ -151,6 +151,27 @@ def keeps_whole(bd) -> bool:
             and str(getattr(bd, 'id', '')).startswith(CELL_PREFIX))
 
 
+def flat_reach_ranges(x_range, y_range, base_xy, flat_m) -> Tuple[tuple, tuple]:
+    """(x range, y range): the table window cut at the arm's flat reach, the
+    smallest box around the part of the window within ``flat_m`` of the
+    robot base in x and y.  Hani 13 Dec 2026: the working space "seems to be
+    extend too far back", "reduce it bya resonable amount".  The flat reach
+    is the planner's own limit (planning/streams.py REACH_LIMIT_M, 0.80 m):
+    no pick, place or camera spot lies beyond it.  On our table (base at
+    -0.4, 0) the far edge moves from 0.70 to 0.40.  If no part of the window
+    is within reach, the window as it is."""
+    def gap(v, lo, hi):
+        return 0.0 if lo <= v <= hi else min(abs(v - lo), abs(v - hi))
+    bx, by = float(base_xy[0]), float(base_xy[1])
+    wx = float(np.sqrt(max(flat_m ** 2 - gap(by, *y_range) ** 2, 0.0)))
+    wy = float(np.sqrt(max(flat_m ** 2 - gap(bx, *x_range) ** 2, 0.0)))
+    x = (max(x_range[0], bx - wx), min(x_range[1], bx + wx))
+    y = (max(y_range[0], by - wy), min(y_range[1], by + wy))
+    if x[0] >= x[1] or y[0] >= y[1]:
+        return tuple(x_range), tuple(y_range)
+    return x, y
+
+
 class UniformGridGenerator:
     """
     Produce FREE_SPACE BoxelData on a strict static uniform 3D lattice.

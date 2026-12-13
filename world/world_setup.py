@@ -120,8 +120,10 @@ def build_world(st, env):
 
     if st.opts.baseline == 'uniform':
         env.use_uniform_grid = True
-        if abs(effective_cell - 0.05) > 1e-9:
-            env.set_uniform_cell_size(effective_cell)
+        # Rebuilt at every cell size, now that the robot is loaded: the grid's
+        # window is cut at the arm's flat reach (boxel_env._grid_xy_ranges,
+        # Hani 13 Dec 2026), which the generator made before the robot cannot do.
+        env.set_uniform_cell_size(effective_cell)
     else:
         # Semantic octree — clamp the minimum leaf size to
         # effective_cell so leaves can't be smaller than uniform's

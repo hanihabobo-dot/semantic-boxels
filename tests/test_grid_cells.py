@@ -638,3 +638,24 @@ def test_a_stack_onto_a_block_is_planned_and_takes_the_cells_of_its_support(tmp_
     init = _toy([('Obj', 'c'), ('holding', 'c')] + _fits('c', 'c1', 'c1', 'hb'))
     init.remove(('handempty',))
     assert _solve(init, ('obj_at_boxel', 'c', 'c1'), tmp_path, monkeypatch) is None
+
+
+def test_the_grid_window_is_cut_at_the_arms_flat_reach():
+    """Hani 13 Dec 2026: the working space "seems to be extend too far back",
+    "reduce it bya resonable amount".  The window is cut where the planner's
+    flat reach ends (0.80 m from the robot base); the edge cut then fills it."""
+    # Our table, base at (-0.4, 0): the far edge moves from 0.70 to 0.40; y stays.
+    x, y = ug.flat_reach_ranges((-0.10, 0.70), (-0.40, 0.40), (-0.4, 0.0), 0.80)
+    assert x == pytest.approx((-0.10, 0.40)) and y == pytest.approx((-0.40, 0.40))
+    # A window within reach is unchanged.
+    x, y = ug.flat_reach_ranges((0.35, 0.74), (-0.28, 0.34), (0.0, 0.0), 0.80)
+    assert x == pytest.approx((0.35, 0.74)) and y == pytest.approx((-0.28, 0.34))
+    # A base off to the side cuts y too: the box around the window's part in reach.
+    x, y = ug.flat_reach_ranges((-0.10, 0.70), (-0.40, 0.40), (0.3, -1.0), 0.80)
+    assert y == pytest.approx((-0.40, -0.20)) and x == pytest.approx((-0.10, 0.70))
+    # No part of the window within reach: the window as it is.
+    assert ug.flat_reach_ranges((2.0, 3.0), (-0.4, 0.4), (0.0, 0.0), 0.80) == ((2.0, 3.0), (-0.4, 0.4))
+    # The grid on our cut window at 10 cm: 5 x 8 x 5 whole cells.
+    g = ug.UniformGridGenerator(0.325, cell_size=0.10, table_x_range=(-0.10, 0.40),
+                                table_y_range=(-0.40, 0.40))
+    assert tuple(int(n) for n in g._shape) == (5, 8, 5)

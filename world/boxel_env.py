@@ -1232,14 +1232,38 @@ class BoxelTestEnv(WorldPlacement):
 
         Used by ``test_full_pipeline`` when --uniform-cell-size is passed
         on the CLI; cell size is hyperparameter-scope, not run-scope, so
-        rebuilding the lattice once at startup is fine.
+        rebuilding the lattice once at startup is fine.  The window is cut
+        at the arm's flat reach (_grid_xy_ranges, Hani 13 Dec 2026).
         """
+        x_range, y_range = self._grid_xy_ranges()
         self.uniform_grid_generator = UniformGridGenerator(
             self.table_surface_height,
             cell_size=cell_size,
-            table_x_range=self._SAFE_TABLE_X_RANGE,
-            table_y_range=self._SAFE_TABLE_Y_RANGE,
+            table_x_range=x_range,
+            table_y_range=y_range,
         )
+        print(f"  [grid] the box is x {x_range[0]:.3f} to {x_range[1]:.3f}, "
+              f"y {y_range[0]:.3f} to {y_range[1]:.3f} m: the table window "
+              f"cut at the arm's flat reach")
+
+    def _grid_xy_ranges(self):
+        """The grid's x and y ranges: the table window cut at the arm's flat
+        reach as the planner knows it (planning/streams.py REACH_LIMIT_M, or
+        the scene's reach_envelope), measured from the base of the robot the
+        planner plans for (uniform_grid.flat_reach_ranges).  The base is read
+        from that body, as the planner's streams read it: a scene's
+        _ROBOT_BASE_XY need not be its robot's (the Find Die bridge keeps
+        ours).  Before the robot is loaded, the window as it is."""
+        x_range = tuple(self._SAFE_TABLE_X_RANGE)
+        y_range = tuple(self._SAFE_TABLE_Y_RANGE)
+        if self.plan_robot_id is None:
+            return x_range, y_range
+        from planning.streams import REACH_LIMIT_M   # the planner's own limit, read here only
+        flat = (float(self.reach_envelope[0]) if self.reach_envelope is not None
+                else REACH_LIMIT_M)
+        base, _ = p.getBasePositionAndOrientation(
+            self.plan_robot_id, physicsClientId=self.plan_client_id)
+        return uniform_grid.flat_reach_ranges(x_range, y_range, base[:2], flat)
 
     def annotate_free_space_surface(self, free_boxels: List[BoxelData]) -> None:
         """
