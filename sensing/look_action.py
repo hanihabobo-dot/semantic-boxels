@@ -307,7 +307,7 @@ def _hidden_fraction(region, render, occluder_ids, content, robot_id) -> float:
     return _hidden(region, render, occluder_ids, content, robot_id)[0]
 
 
-def _hidden(region, render, occluder_ids, content, robot_id, any_surface=False, models=()):
+def _hidden(region, render, occluder_ids, content, robot_id, any_surface=False):
     """(_hidden_fraction's fraction, the region's unseen box or None).  The
     box holds every hidden endpoint padded as the sense pads its blocked
     ones (half its slice's spacing in x and y, the gap to the next slice in
@@ -316,9 +316,8 @@ def _hidden(region, render, occluder_ids, content, robot_id, any_surface=False, 
     ``any_surface`` (--grid-scope cells, Hani 12-13 Dec 2026): an endpoint is
     hidden when it is outside the image or any surface stands before it, the
     first image's rule (uniform_grid.ray_unknown_cells); no body is content,
-    and an endpoint inside one of ``models`` (uniform_grid.solid_model: a seen
-    solid object's known model) is not tested (uniform_grid.INSIDE_LEAVES_SHARE,
-    SHARE_PER_SLICE)."""
+    and the share is over all the region's endpoints, not the worst slice's
+    (uniform_grid.SHARE_PER_SLICE, Hani 13 Dec 2026)."""
     depth_m, seg, view, proj = render
     slices, _ = sense_ray_slices(region.min_corner, region.max_corner)
     # An unidentified surface (own segmentation) hides like an occluder.
@@ -334,20 +333,15 @@ def _hidden(region, render, occluder_ids, content, robot_id, any_surface=False, 
         in_view = np.asarray(in_view, dtype=bool)
         hit = in_view & np.asarray(icp, dtype=bool)
         hids = np.asarray(hids)
-        counted = len(sl.points)
         if any_surface:
-            tested = (~uniform_grid.inside_models(models, pts) if models
-                      else np.ones(len(pts), dtype=bool))
-            hidden = (~in_view | hit) & tested
-            if uniform_grid.INSIDE_LEAVES_SHARE:
-                counted = int(np.count_nonzero(tested))
+            hidden = ~in_view | hit
         else:
             hidden = ~in_view | (hit & np.isin(hids, list(hiders)))
             for pid, (lo, hi) in content.items():
                 hidden |= hit & (hids == pid) & ~points_in_box(sl.points, lo, hi)
-        worst = max(worst, float(np.count_nonzero(hidden)) / max(counted, 1))
+        worst = max(worst, float(np.count_nonzero(hidden)) / len(sl.points))
         n_hidden += int(np.count_nonzero(hidden))
-        n_counted += counted
+        n_counted += len(sl.points)
         if np.any(hidden):
             pad_lo = np.array([sl.spacing_x / 2.0, sl.spacing_y / 2.0, sl.pad_z_down])
             pad_hi = np.array([sl.spacing_x / 2.0, sl.spacing_y / 2.0, sl.pad_z_up])
@@ -387,12 +381,7 @@ def _judge(region, target_pid, render, registry, env, robot_id, supports):
         # point by default, more than 5 % of a slice with --grid-hidden-rule 5pct.
         cells = uniform_grid.cells_only(env)
         tol = (uniform_grid.HIDDEN_SHARE or 0.0) if cells else SENSE_MARGINAL_BLOCKED_FRACTION
-        # Hani 13 Dec 2026: the points inside a seen solid object's known model are not tested.
-        models = ([mo for mo in (uniform_grid.solid_model(env, b)
-                                 for b in registry.get_boxels_by_type(BoxelType.OBJECT))
-                   if mo is not None] if cells else [])
-        hidden, box = _hidden(region, render, occ, content, robot_id, any_surface=cells,
-                              models=models)
+        hidden, box = _hidden(region, render, occ, content, robot_id, any_surface=cells)
         if outcome == 'still_blocked':
             # The look's own unseen box, not the sense's: the sense does
             # not count the points behind a body standing in or at the
