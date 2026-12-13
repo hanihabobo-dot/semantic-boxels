@@ -301,6 +301,12 @@ def first_observation(st, env):
         # our own segmentation (uniform_grid.ray_unknown_cells).  A block is
         # an occluder when it hides some cell.  Hani 13 Dec 2026: the points inside
         # a seen solid block's known model are not tested (uniform_grid.solid_model).
+        # Hani 13 Dec 2026, the height limit (both arms): the grid reaches 1 cm above
+        # the tallest seen object and the target's model (BoxelTestEnv.grid_band;
+        # the Find Die bridge's own values, --grid-height).
+        env.set_grid_band(*env.grid_band(
+            [b for b in all_known if b.boxel_type == BoxelType.OBJECT],
+            [st.setup.target_name]))
         _view, _proj = env._view_and_projection_matrices()
         _cells = uniform_grid.ray_unknown_cells(
             env, obs.depth_image, obs.seg_mask, _view, _proj,

@@ -122,7 +122,7 @@ def regions(registry, grid, known_empty=()):
     for b in registry.boxels.values():
         if id(b) not in cell_ids:
             out.boxels[b.id] = b          # the blocks and every record that is no cell
-    table_z = float(grid.ws_min[2])
+    table_z = float(grid.table_surface_height)   # the table, also under a lifted band
     for box in boxes:
         first, last, t = box
         if first == last:

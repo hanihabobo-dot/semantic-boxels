@@ -3508,6 +3508,11 @@ def main(gui=True, run_logger=None, scene_config=None,
     uniform_grid.configure_hidden_rule(getattr(args, 'grid_hidden_rule', 'any'))
     if uniform_grid.HIDDEN_SHARE is not None and uniform_grid.SCOPE != 'cells':
         raise SystemExit(f"--grid-hidden-rule {args.grid_hidden_rule} needs --grid-scope cells")
+    # Hani 13 Dec: --grid-height, the height limit of the grid of cells only
+    # (world/uniform_grid.py at GRID_HEIGHT); set every run.
+    uniform_grid.configure_height(getattr(args, 'grid_height', 'tallest'))
+    if uniform_grid.GRID_HEIGHT != 'tallest' and uniform_grid.SCOPE != 'cells':
+        raise SystemExit(f"--grid-height {args.grid_height} needs --grid-scope cells")
     # Hani 11 Dec: --grid-look group, the full grid's group look, an arm
     # beside the one-cell look (sensing/look_views.py); set every run.
     look_views.configure_grid_look(getattr(args, 'grid_look', 'cell'))
@@ -3797,6 +3802,8 @@ if __name__ == "__main__":
         run_config["grid_cell_cm"] = float(args.grid_cell_cm)
     if getattr(args, 'grid_hidden_rule', 'any') != 'any':                  # Hani 11 Dec; absent when any
         run_config["grid_hidden_rule"] = args.grid_hidden_rule
+    if getattr(args, 'grid_height', 'tallest') != 'tallest':               # Hani 13 Dec; absent when tallest
+        run_config["grid_height"] = args.grid_height
     if getattr(args, 'grid_look', 'cell') != 'cell':                      # Hani 11 Dec; absent for cell
         run_config["grid_look"] = args.grid_look
     if getattr(args, 'grid_merge', 'off') == 'on':                         # Hani 12 Dec, voxbox; absent when off

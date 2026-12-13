@@ -206,6 +206,10 @@ def main():
     # with the 5% rule", "and also a 51% percent rule", "on our table and
     # tampura"): the pipeline's own flag; passed through only when not 'any'.
     ap.add_argument('--grid-hidden-rule', choices=('any', '5pct', '51pct'), default='any')
+    # The height of the full grid and voxbox (Hani 13 Dec 2026): tallest, 8.1 cm
+    # on every instance; tampura, their 2 to 10 cm band (task_spec.GRID_BANDS).
+    # The pipeline's own flag; passed through only when not 'tallest'.
+    ap.add_argument('--grid-height', choices=('tallest', 'tampura'), default='tallest')
     # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md, by the rule of our own
     # table (pipeline_args._check_pick_blockers, applied right after
     # parse_args): unset, off (Hani, 6 Dec 2026); on without the boxel look
@@ -422,6 +426,8 @@ def main():
         cfg.switches['grid_cell_cm'] = f"{a.grid_cell_cm:g}"
     if a.grid_hidden_rule != 'any':
         cfg.switches['grid_hidden_rule'] = a.grid_hidden_rule
+    if a.grid_height != 'tallest':
+        cfg.switches['grid_height'] = a.grid_height
     cfg.driver = {'events': events, 'seed': config['global_seed'],
                   'rng_untouched': rng_untouched,
                   'pythonhashseed': os.environ.get('PYTHONHASHSEED')}

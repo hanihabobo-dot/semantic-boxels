@@ -11,7 +11,8 @@ gives the shadow caster their shortened table (BF#64) and points it at the
 plan twin (B3(c)), overrides the oracle to raise and
 update_object_positions as a counted no-op (G16), and reset() to raise.
 It overrides nothing that touches perception, boxel generation or the
-plan-twin sync: those run as BoxelTestEnv's own code.
+plan-twin sync: those run as BoxelTestEnv's own code, but for the height of
+the full grid and voxbox (grid_band, task_spec.GRID_BANDS).
 
 The object table carries no pose, orientation or AABB of any body (G8(a)):
 ObjectInfo.size is the CLASS size from task_spec (D8's auto_cell input),
@@ -23,6 +24,7 @@ from collections import Counter
 import numpy as np
 from pybullet_utils import bullet_client
 
+from world import uniform_grid
 from world.boxel_env import BoxelTestEnv
 from world.boxel_types import ObjectInfo
 from tampura_bridge import bridge_page, gate_hooks, task_spec
@@ -190,6 +192,13 @@ class TampuraWorldEnv(BoxelTestEnv):
 
     def task_body_ids(self):
         return frozenset(self.objects[n].object_id for n in self.categories)
+
+    def grid_band(self, objects, target_names):
+        """The height of the full grid and voxbox on Find Die (Hani 13 Dec
+        2026): --grid-height's value in task_spec.GRID_BANDS, the same on
+        every instance; the seen objects are not read."""
+        bottom, top = task_spec.GRID_BANDS[uniform_grid.GRID_HEIGHT]
+        return bottom, top, f"--grid-height {uniform_grid.GRID_HEIGHT} on Find Die"
 
     # ----- G16 ------------------------------------------------------------
 

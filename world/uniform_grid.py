@@ -128,6 +128,25 @@ def configure_hidden_rule(rule) -> None:
     HIDDEN_SHARE = None if r == 'any' else HIDDEN_SHARES[r]
 
 
+# Hani 13 Dec 2026, the height limit ("Both arms": the full grid and voxbox): the
+# grid of cells only reaches 1 cm above the tallest of the objects the first image
+# shows (their measured tops) and the target's known model, never a hidden object's
+# declared size (BoxelTestEnv.grid_band).  --grid-height names the value; on our
+# table only tallest.  The Find Die bridge has two (tampura_bridge/task_spec.py
+# GRID_BANDS, TampuraWorldEnv.grid_band).
+GRID_TOP_CLEARANCE_M = 0.01
+GRID_HEIGHT = 'tallest'
+
+
+def configure_height(value) -> None:
+    """--grid-height: 'tallest' (default) or 'tampura' (Find Die only)."""
+    global GRID_HEIGHT
+    v = str(value if value is not None else 'tallest').strip().lower()
+    if v not in ('tallest', 'tampura'):
+        raise ValueError(f"--grid-height must be tallest or tampura, got {value!r}")
+    GRID_HEIGHT = v
+
+
 def configure(scope) -> None:
     """--grid-scope: 'free' (default), 'all' or 'cells'."""
     global SCOPE
@@ -189,7 +208,8 @@ class UniformGridGenerator:
 
     def __init__(self, table_surface_height: float, cell_size: float = 0.05,
                  table_x_range: tuple = (0.0, 1.0),
-                 table_y_range: tuple = (-0.5, 0.5)):
+                 table_y_range: tuple = (-0.5, 0.5),
+                 bottom: float = 0.0, top: float = 0.5):
         """
         Initialize the uniform grid.
 
@@ -199,19 +219,22 @@ class UniformGridGenerator:
                 Default 0.05 m matches roughly one cube footprint per cell.
             table_x_range: (min, max) X bounds of the lattice.
             table_y_range: (min, max) Y bounds of the lattice.
+            bottom, top: the lattice's z bounds above the table (the height
+                limit, Hani 13 Dec 2026: BoxelTestEnv.set_grid_band).
 
         Workspace volume matches FreeSpaceGenerator (free_space.py:47-48):
         ``[x_range × y_range × (table_z, table_z + 0.5)]`` so the two
         generators cover the same physical region — only the cell shape
-        and count differ.
+        and count differ.  The height limit lowers the top (and on Find
+        Die's tampura band lifts the bottom 2 cm off the table).
         """
         self.table_surface_height = table_surface_height
         self.cell_size = float(cell_size)
         self.ws_min = np.array(
-            [table_x_range[0], table_y_range[0], table_surface_height]
+            [table_x_range[0], table_y_range[0], table_surface_height + bottom]
         )
         self.ws_max = np.array(
-            [table_x_range[1], table_y_range[1], table_surface_height + 0.5]
+            [table_x_range[1], table_y_range[1], table_surface_height + top]
         )
         self._cell_extent = np.array(
             [self.cell_size / 2.0,
@@ -420,7 +443,7 @@ class UniformGridGenerator:
                 return float(np.prod(chi - clo))
             best = {idx: v for idx, v in best.items()
                     if hidden[idx] > HIDDEN_SHARE * cell_vol(idx)}
-        table_z = float(self.ws_min[2])
+        table_z = float(self.table_surface_height)   # the table, also under a lifted band
         out: List[BoxelData] = []
         for idx in sorted(best):
             clo, chi = self.cell_box(idx)
@@ -516,7 +539,7 @@ def label_cells(env, registry, viz=None) -> None:
         if idx is not None:
             unknown[idx] = b
     old = {b.id: b for b in registry.get_boxels_by_type(BoxelType.OCCUPIED)}
-    table_z = float(grid.ws_min[2])
+    table_z = float(grid.table_surface_height)   # the table, also under a lifted band
     kept = set()
     for idx in grid.indices():
         if idx in free and idx not in unknown:
@@ -770,7 +793,7 @@ def ray_unknown_cells(env, depth_m, seg, view, proj, objects=()) -> List[BoxelDa
           f"with a point behind a surface, {int((unknown & ~behind).sum())} only by points "
           f"outside the image; {n_inside} sample points inside the models of "
           f"{len(models)} seen blocks, not tested")
-    table_z = float(grid.ws_min[2])
+    table_z = float(grid.table_surface_height)   # the table, also under a lifted band
     out: List[BoxelData] = []
     for ci in np.nonzero(unknown)[0]:
         idx = cells[ci]
@@ -807,7 +830,7 @@ def with_cavity_cells(env, cells: List[BoxelData], objects: List[BoxelData]) -> 
     cavity (every block of our own table) adds nothing.  In lattice order."""
     from world import interior_regions
     grid = env.uniform_grid_generator
-    table_z = float(grid.ws_min[2])
+    table_z = float(grid.table_surface_height)   # the cavity starts on the table
     out = {grid.index_of_name(c.id): c for c in cells}
     n_bodies = n_new = 0
     for b in objects:
