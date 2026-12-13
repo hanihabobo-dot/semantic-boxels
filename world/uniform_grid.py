@@ -21,7 +21,8 @@ import numpy as np
 from typing import Dict, List, Optional, Tuple
 
 from sensing.perception import (SENSE_MARGINAL_BLOCKED_FRACTION,
-                                first_surface_interceptors, sense_ray_slices)
+                                first_surface_interceptors, project_points_to_pixels,
+                                sense_ray_slices)
 from world.boxel_data import BoxelData, BoxelType
 
 # Hani 8 Dec 2026 (after the meeting): with --grid-scope all the grid covers
@@ -578,6 +579,41 @@ def point_cell_boxes(env, objects) -> List[BoxelData]:
     return out
 
 
+def own_surface(env, pts, icp, hids, depth_m, view, proj) -> np.ndarray:
+    """Per point of ``pts``: was its ray stopped by its own cell's solid
+    object?  Hani 13 Dec 2026: "for objects being blocked by yourself doesnt
+    make you hidden for non hollow object".  True where the ray was stopped
+    (``icp``, first_surface_interceptors) by a named object that is not
+    hollow (a tray, or a class that declares a cavity: the Find Die cups,
+    interior_regions.cavity_of) and the surface it stopped at lies in the
+    same cell of the lattice as the point: the ray reached the cell, and that
+    surface is one of the object's depth points in the cell (point_cells'
+    own floor test).  A surface before the cell, the robot, the table or an
+    unnamed surface (own_eye.UNIDENTIFIED) still hides the point."""
+    pts = np.asarray(pts, dtype=float)
+    out = np.zeros(len(pts), dtype=bool)
+    solid = [info.object_id for n, info in env.objects.items()
+             if n not in ('plane', 'table', 'robot') and not getattr(info, 'is_tray', False)
+             and getattr(info, 'cavity', None) is None]
+    cand = np.nonzero(np.asarray(icp, dtype=bool) & np.isin(np.asarray(hids), solid))[0]
+    if not len(cand):
+        return out
+    v = np.asarray(view, dtype=float).reshape(4, 4, order='F')
+    cam = -v[:3, :3].T @ v[:3, 3]                    # the camera's position
+    p = pts[cand]
+    depth_m = np.asarray(depth_m, dtype=float)
+    rows, cols, dp, _ = project_points_to_pixels(p, view, proj, depth_m.shape[1], depth_m.shape[0])
+    s = cam + (depth_m[rows, cols] / dp)[:, None] * (p - cam)   # where the ray stopped
+    grid = env.uniform_grid_generator
+    cell = lambda q: np.floor((q - grid.ws_min) / grid.cell_size).astype(int)
+    same = np.all(cell(s) == cell(p), axis=1)
+    for a, top in enumerate(grid._cut):             # past a cut edge is outside the workspace
+        if top is not None:
+            same &= s[:, a] <= top
+    out[cand] = same
+    return out
+
+
 def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
     """Voxel info: the unknown cells of the lattice by the camera's rays on one
     image (Hani 12 Dec: "if the voxel is partial hidden, i.e. some ray got
@@ -585,9 +621,11 @@ def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
     defintion of hiden. which object blocked that ray is the object that is
     the occluder. if we dont know that object we dont know the occluder").
 
-    Every cell is sampled as a look samples a region (sense_ray_slices).  A
-    point is hidden when it lies outside the image or the depth image has a
-    surface in front of it (first_surface_interceptors): where a ray stops
+    Every cell is sampled as a look samples a region (sense_ray_slices),
+    strictly inside the cell.  A point is hidden when it lies outside the
+    image or the depth image has a surface in front of it
+    (first_surface_interceptors), except a surface of the cell's own solid
+    object (own_surface: the ray reached the cell): where a ray stops
     comes from the depth image and which object stopped it from our own
     segmentation, so nothing is traced in the simulated scene (Daniel, 13
     Dec; Hani: "he is correct").  A cell is unknown when any of its points is
@@ -619,13 +657,21 @@ def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
         sizes.setdefault(size, []).append(ci)
     for size, members in sizes.items():
         m = np.asarray(members, dtype=int)
-        slices, _ = sense_ray_slices(np.zeros(3), np.asarray(size, dtype=float))
+        # Hani 13 Dec 2026 ("touching never leads to any cell swithcing type"): a
+        # cell is sampled strictly inside, CELL_INSET in from its faces in x and y
+        # (the z slices are inside already), so no point lies on the face it
+        # shares with its neighbour; a look samples an unknown cell the same way.
+        size = np.asarray(size, dtype=float)
+        slices, _ = sense_ray_slices(np.array([CELL_INSET, CELL_INSET, 0.0]),
+                                     size - np.array([CELL_INSET, CELL_INSET, 0.0]))
         for sl in slices:
             off = np.asarray(sl.points, dtype=float)       # a cell at the origin
             k = len(off)
             pts = (los[m][:, None, :] + off[None, :, :]).reshape(-1, 3)
             icp, hids, in_view = first_surface_interceptors(pts, depth_m, seg, view, proj)
-            icp = np.asarray(icp, dtype=bool).reshape(len(m), k)
+            # Hani 13 Dec 2026: a point blocked by its own cell's solid object is not hidden.
+            icp = (np.asarray(icp, dtype=bool)
+                   & ~own_surface(env, pts, icp, hids, depth_m, view, proj)).reshape(len(m), k)
             hidden = ~np.asarray(in_view, dtype=bool).reshape(len(m), k) | icp
             any_hidden[m] |= hidden.any(axis=1)
             worst[m] = np.maximum(worst[m], hidden.sum(axis=1) / float(k))

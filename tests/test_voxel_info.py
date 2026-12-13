@@ -111,6 +111,10 @@ def _stub_rays(monkeypatch):
         hids = np.where(icp, np.where(x < 0.215, 8, 7), -1)
         return icp, hids, x < 0.3
     monkeypatch.setattr(uniform_grid, 'first_surface_interceptors', interceptors)
+    # The surfaces stand before the cells, never in a point's own cell (own_surface;
+    # tests/test_hidden_rule.py renders that case).
+    monkeypatch.setattr(uniform_grid, 'own_surface',
+                        lambda env, pts, *a: np.zeros(len(pts), dtype=bool))
 
 
 def test_any_hidden_point_makes_a_cell_unknown(monkeypatch):

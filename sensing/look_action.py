@@ -305,7 +305,7 @@ def _hidden_fraction(region, render, occluder_ids, content, robot_id) -> float:
     return _hidden(region, render, occluder_ids, content, robot_id)[0]
 
 
-def _hidden(region, render, occluder_ids, content, robot_id, any_surface=False):
+def _hidden(region, render, occluder_ids, content, robot_id, any_surface=False, env=None):
     """(_hidden_fraction's fraction, the region's unseen box or None).  The
     box holds every hidden endpoint padded as the sense pads its blocked
     ones (half its slice's spacing in x and y, the gap to the next slice in
@@ -313,7 +313,9 @@ def _hidden(region, render, occluder_ids, content, robot_id, any_surface=False):
     it keeps every point the image did not show (PLAN.md 11.16).
     ``any_surface`` (--grid-scope cells, Hani 12-13 Dec 2026): an endpoint is
     hidden when it is outside the image or any surface stands before it, the
-    first image's rule (uniform_grid.ray_unknown_cells); no body is content."""
+    first image's rule (uniform_grid.ray_unknown_cells); no body is content,
+    and with ``env`` a point stopped by its own cell's solid object is not
+    hidden (uniform_grid.own_surface)."""
     depth_m, seg, view, proj = render
     slices, _ = sense_ray_slices(region.min_corner, region.max_corner)
     # An unidentified surface (own segmentation) hides like an occluder.
@@ -329,6 +331,9 @@ def _hidden(region, render, occluder_ids, content, robot_id, any_surface=False):
         hit = in_view & np.asarray(icp, dtype=bool)
         hids = np.asarray(hids)
         if any_surface:
+            if env is not None:
+                # Hani 13 Dec 2026: blocked by its own cell's solid object is not hidden.
+                hit = hit & ~uniform_grid.own_surface(env, pts, hit, hids, depth_m, view, proj)
             hidden = ~in_view | hit
         else:
             hidden = ~in_view | (hit & np.isin(hids, list(hiders)))
@@ -372,7 +377,8 @@ def _judge(region, target_pid, render, registry, env, robot_id, supports):
         # point by default, more than 5 % of a slice with --grid-hidden-rule 5pct.
         cells = uniform_grid.cells_only(env)
         tol = (uniform_grid.HIDDEN_SHARE or 0.0) if cells else SENSE_MARGINAL_BLOCKED_FRACTION
-        hidden, box = _hidden(region, render, occ, content, robot_id, any_surface=cells)
+        hidden, box = _hidden(region, render, occ, content, robot_id, any_surface=cells,
+                              env=env if cells else None)
         if outcome == 'still_blocked':
             # The look's own unseen box, not the sense's: the sense does
             # not count the points behind a body standing in or at the
