@@ -303,6 +303,11 @@ def first_observation(st, env):
         _view, _proj = env._view_and_projection_matrices()
         _cells = uniform_grid.ray_unknown_cells(env, obs.depth_image, obs.seg_mask,
                                                 _view, _proj)
+        # Hani 13 Dec 2026: "if we know that a cup is holow from its 3d model, then we
+        # skip the ray test for that region": every cell that shares volume with a seen
+        # hollow body's cavity is unknown, its occluder that body (none on our own table).
+        _cells = uniform_grid.with_cavity_cells(
+            env, _cells, [b for b in all_known if b.boxel_type == BoxelType.OBJECT])
         _by = {c.created_by_object for c in _cells if c.created_by_object}
         for b in all_known:
             if b.boxel_type == BoxelType.OBJECT:

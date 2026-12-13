@@ -41,7 +41,7 @@ def _scene():
                                    table_x_range=(-0.1, 0.70),
                                    table_y_range=(-0.40, 0.40))
     env = SimpleNamespace(use_uniform_grid=True, uniform_grid_generator=grid,
-                          points_of=_box_points)
+                          points_of=_box_points, objects={})   # objects: no class declares a cavity
     block = _box(BoxelType.OBJECT, (0.30, -0.03, TABLE_Z), (0.36, 0.03, TABLE_Z + 0.14),
                  id='red_object', object_name='red_object')
     shadow = _box(BoxelType.SHADOW, (0.36, -0.05, TABLE_Z), (0.52, 0.05, TABLE_Z + 0.12),

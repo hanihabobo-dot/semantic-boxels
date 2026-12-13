@@ -28,7 +28,7 @@ def _grid():
 def _env(scope='cells'):
     ug.configure(scope)
     return SimpleNamespace(use_uniform_grid=True, uniform_grid_generator=_grid(),
-                           points_of=_box_points)
+                           points_of=_box_points, objects={})   # objects: no class declares a cavity
 
 def _box_points(bd):
     """Stage 2 (Hani 13 Dec 2026, voxel info): a block's depth points, a lattice
@@ -386,7 +386,7 @@ def _fine(side=0.05):
     grid = ug.UniformGridGenerator(TABLE_Z, cell_size=side, table_x_range=(-0.1, 0.70),
                                    table_y_range=(-0.40, 0.40))
     return SimpleNamespace(use_uniform_grid=True, uniform_grid_generator=grid,
-                           points_of=_box_points)
+                           points_of=_box_points, objects={})
 
 
 def _fine_registry(env):
@@ -659,3 +659,27 @@ def test_the_grid_window_is_cut_at_the_arms_flat_reach():
     g = ug.UniformGridGenerator(0.325, cell_size=0.10, table_x_range=(-0.10, 0.40),
                                 table_y_range=(-0.40, 0.40))
     assert tuple(int(n) for n in g._shape) == (5, 8, 5)
+
+def test_a_hollow_bodys_cavity_is_unknown_and_its_cells_never_name_it():
+    """Hani 13 Dec 2026, the TAMPURA env: a cup's cavity skips the ray test (its
+    cells are unknown, the cup their occluder), and a hidden cell does not name a
+    hollow body, so the cup is picked from an occupied cell only.  A solid block
+    (our own table) changes nothing."""
+    env = _env('cells')
+    g = env.uniform_grid_generator
+    env.objects = {'cup': SimpleNamespace(cavity=(0.05, 0.048, 0.059)),
+                   'blk': SimpleNamespace(cavity=None)}
+    c0 = np.array([0.30, 0.0, TABLE_Z])
+    cup = BoxelData(id='cup', boxel_type=BoxelType.OBJECT,
+                    min_corner=c0 + [-0.033, -0.033, 0.0], max_corner=c0 + [0.033, 0.033, 0.068])
+    blk = BoxelData(id='blk', boxel_type=BoxelType.OBJECT,
+                    min_corner=c0 + [0.15, 0.0, 0.0], max_corner=c0 + [0.19, 0.04, 0.04])
+    cells = ug.with_cavity_cells(env, [], [cup, blk])
+    assert cells and all(c.boxel_type == BoxelType.SHADOW and c.created_by_object == 'cup'
+                         for c in cells)
+    lo, hi = c0 + [-0.025, -0.024, 0.0], c0 + [0.025, 0.024, 0.059]
+    want = {g.cell_name(i) for i in g.cells_of(lo, hi)
+            if np.all(np.minimum(hi, g.cell_box(i)[1]) - np.maximum(lo, g.cell_box(i)[0]) > 0)}
+    assert {c.id for c in cells} == want
+    assert ug.with_cavity_cells(env, [], [blk]) == []
+    assert ug._hollow(env, 'cup') and not ug._hollow(env, 'blk')
