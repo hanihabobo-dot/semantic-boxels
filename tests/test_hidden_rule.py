@@ -1,17 +1,17 @@
 """The hidden rule of the grid of cells (the full grid and voxbox), Hani 13 Dec
 2026: "if the voxel is partial hidden, i.e. some ray got blocked before it
 reached it that that boxel is hidden"; "touching never leads to any cell
-swithcing type"; "for objects being blocked by yourself doesnt make you hidden
-for non hollow object".  A small camera rendered here (boxes and the table, no
-simulator) looks at one block standing in one cell."""
+swithcing type"; "if a voxel is big enough to contain a portaion of a block
+and the block but theeres still a hidden part (or hidden is more than 5% or
+51% in those scnarios), then the bloxk is hidden".  A small camera rendered
+here (boxes and the table, no simulator) looks at one block standing in one
+cell."""
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from sensing import look_action
 from world import uniform_grid as ug
-from world.boxel_data import BoxelData, BoxelType
 
 T = 0.6                                   # table top
 EYE = np.array([0.0, 0.0, T + 0.5])       # the camera, in front of the table and above it
@@ -22,8 +22,8 @@ BLOCK = (np.array([0.405, 0.005, T]), np.array([0.445, 0.045, T + 0.04]))   # in
 OWN, BEHIND = (2, 3, 0), (3, 3, 0)
 
 
-def _grid():
-    return ug.UniformGridGenerator(T, cell_size=0.05, table_x_range=(0.30, 0.60),
+def _grid(side=0.05):
+    return ug.UniformGridGenerator(T, cell_size=side, table_x_range=(0.30, 0.60),
                                    table_y_range=(-0.15, 0.15))
 
 
@@ -69,15 +69,15 @@ def _render(boxes):
     return depth, seg, view, proj
 
 
-def _env(name='green', tray=False):
+def _env(side=0.05):
     objects = {'table': SimpleNamespace(object_id=TABLE_ID),
                'robot': SimpleNamespace(object_id=0),
-               name: SimpleNamespace(object_id=BLOCK_ID, is_tray=tray)}
-    return SimpleNamespace(uniform_grid_generator=_grid(), objects=objects)
+               'green': SimpleNamespace(object_id=BLOCK_ID)}
+    return SimpleNamespace(uniform_grid_generator=_grid(side), objects=objects)
 
 
-def _unknown(env, label=BLOCK_ID):
-    depth, seg, view, proj = _render([(BLOCK[0], BLOCK[1], label)])
+def _unknown(env):
+    depth, seg, view, proj = _render([(BLOCK[0], BLOCK[1], BLOCK_ID)])
     g = env.uniform_grid_generator
     return {g.index_of_name(c.id): c for c in ug.ray_unknown_cells(env, depth, seg, view, proj)}
 
@@ -88,34 +88,19 @@ def _reset():
     ug.configure_hidden_rule('any')
 
 
-def test_the_scene_hides_the_block_s_cell_without_the_own_object_rule(monkeypatch):
-    # The camera sees the block, and every point behind its front face in its
-    # own cell is behind a surface: the old rule made that cell unknown.
-    monkeypatch.setattr(ug, 'own_surface', lambda env, pts, *a: np.zeros(len(pts), bool))
-    assert OWN in _unknown(_env())
-
-
-@pytest.mark.parametrize('rule', ['any', '5pct', '51pct'])
-def test_a_solid_block_does_not_hide_its_own_cell(rule):
-    ug.configure_hidden_rule(rule)
-    assert OWN not in _unknown(_env())
-
-
 def test_the_cell_behind_the_block_stays_hidden_and_names_it():
     cells = _unknown(_env())
     assert BEHIND in cells
     assert cells[BEHIND].created_by_object == 'green'
 
 
-def test_an_unnamed_surface_still_hides_its_own_cell():
-    assert OWN in _unknown(_env(), label=-3)            # own_eye.UNIDENTIFIED
-
-
-def test_a_hollow_object_still_hides_its_own_cell():
-    assert OWN in _unknown(_env(name='tray', tray=True))
-    cup = _env(name='cup')
-    cup.objects['cup'].cavity = (0.03, 0.03, 0.035)     # a class with a declared cavity
-    assert OWN in _unknown(cup)
+def test_a_big_cell_holding_a_block_and_its_shadow_is_hidden():
+    # One 20 cm cell holds the block and the space behind it that the block hides.
+    env = _env(side=0.20)
+    big = env.uniform_grid_generator.index_at((BLOCK[0] + BLOCK[1]) / 2.0)
+    assert big == env.uniform_grid_generator.index_at(BLOCK[1] + [0.02, 0.0, -0.02])
+    cells = _unknown(env)
+    assert big in cells and cells[big].created_by_object == 'green'
 
 
 def test_no_sample_point_lies_on_a_cell_face(monkeypatch):
@@ -135,14 +120,3 @@ def test_no_sample_point_lies_on_a_cell_face(monkeypatch):
     dist = np.abs(u - np.round(u)) * g.cell_size        # to the nearest lattice plane
     assert dist[:, :2].min() > 5e-7                     # x and y: CELL_INSET in from every face
     assert dist[:, 2].min() > 1e-3                      # z slices sit inside the cell
-
-
-def test_a_look_at_the_block_s_cell_is_not_hidden_by_the_block():
-    env = _env()
-    lo, hi = env.uniform_grid_generator.cell_box(OWN)
-    region = BoxelData(boxel_type=BoxelType.SHADOW, min_corner=lo + ug.CELL_INSET,
-                       max_corner=hi - ug.CELL_INSET)
-    render = _render([(BLOCK[0], BLOCK[1], BLOCK_ID)])
-    before, _ = look_action._hidden(region, render, [], {}, 0, any_surface=True)
-    after, _ = look_action._hidden(region, render, [], {}, 0, any_surface=True, env=env)
-    assert before > 0.0 and after == 0.0
