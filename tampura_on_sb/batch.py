@@ -1115,12 +1115,15 @@ def main():
         raise SystemExit('--sb-extra-args: %s is the look of arm C alone (the grid of cells only); '
                          'run arm C in a batch of its own, got --arms %s' % (' '.join(look), a.arms))
     # The hidden rule (Hani 11 Dec) likewise: the driver refuses --grid-hidden-rule 5pct without
-    # --grid-scope cells, and with --grid-merge on (arm V).
+    # --grid-scope cells.  Arm V labels the same cells of the grid and only then merges them
+    # (world/voxbox.py), so it takes the rule too (Hani 13 Dec: "run the 5% tolerance version on
+    # same instaces, for both baselines").
     hidden = [x for x in sb_extra_args(a) if len(x.split('=')[0]) > 2
               and '--grid-hidden-rule'.startswith(x.split('=')[0])]
-    if hidden and arms != ['C']:
-        raise SystemExit('--sb-extra-args: %s is the hidden rule of arm C alone (the grid of cells only); '
-                         'run arm C in a batch of its own, got --arms %s' % (' '.join(hidden), a.arms))
+    if hidden and not set(arms) <= {'C', 'V'}:
+        raise SystemExit('--sb-extra-args: %s is the hidden rule of arm C (the grid of cells only) and of '
+                         'arm V (the same grid, boxelized); run C, V or both in a batch of their own, '
+                         'got --arms %s' % (' '.join(hidden), a.arms))
     # The review of the spread diff (11 Dec 2026, F2): a block nearer the robot than x = -0.03
     # stands in front of TAMPURA's belief grid (sb_env.GRID_X_START), and analysis.py voids such
     # pairs, so the families that put blocks there are ours against the full grid only.
