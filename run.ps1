@@ -73,6 +73,9 @@ param(
     [string]$Occluders = '',      # blocks: a count or LO-HI; empty: random-pairs draws per instance from 1-4 (Hani 2026-12-06), other scenes 2
     [ValidateSet('', 'boxel', 'centred', 'on')][string]$Look = '',
     [ValidateSet('', 'arm', 'fixed')][string]$Eye = '',   # fixed (Hani 12 Dec 2026): the thesis camera setup, the fixed camera alone
+    # run boxels only: the scene's SB_BLOCK_LAYOUT; mustmove_arm (-Seed 9001 to 9060) and mustmove_fixed (-Eye fixed,
+    # -Seed 9101 to 9160) are the challenging family (world/mustmove_scenes.py; far occluder thread, 13 Dec 2026)
+    [ValidateSet('', 'uniform', 'damage', 'middle', 'mustmove_arm', 'mustmove_fixed')][string]$Layout = '',
     [double]$Squeeze = 0,
     [string]$Tilt = '',
     [switch]$Screenshots,
@@ -178,6 +181,11 @@ if ($What -eq 'boxels') {
     # Our table only: the bridge's driver takes the arm camera alone.  Refused here, before any command.
     [Console]::Error.WriteLine('run: -Eye fixed is for run boxels (the thesis camera setup on our table); no other run takes it')
     exit 1
+}
+# -Layout: our table's scene only (world_placement.BLOCK_LAYOUT, read by the run's interpreter at import).
+if ($Layout -and $What -ne 'boxels') {
+    [Console]::Error.WriteLine('run: -Layout is for run boxels (the blocks of our table); no other run takes it')
+    exit 2
 }
 $sw = ''
 if ($Look) { $sw += " --look $Look" }
@@ -335,6 +343,7 @@ function New-Run([int]$seedNo) {
         }
         $cmd = "cd $S && PYTHONHASHSEED=0 $PY $mine$pageFlag$sw$extra"
     }
+    if ($Layout) { $cmd = "export SB_BLOCK_LAYOUT=$Layout; " + $cmd }
     if ($page) { $cmd = "export SB_GUI_PAGE_TOKEN=$page; " + $cmd }
     if ($window) { $cmd = "export SB_GUI_WINDOW=$window; " + $cmd }
     if ($audio) { $cmd = "export SB_AUDIO=$audio; " + $cmd }

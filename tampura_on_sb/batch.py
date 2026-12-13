@@ -1032,7 +1032,8 @@ def main():
                          'over the whole reachable table); every arm gets the same (Hani 11 Dec '
                          '2026: crowded scenes spread, not crowded in the middle); under 0.10 it is '
                          'refused with arm T')
-    ap.add_argument('--block-layout', choices=['uniform', 'damage', 'middle'], default=None,
+    ap.add_argument('--block-layout', choices=['uniform', 'damage', 'middle', 'mustmove_arm', 'mustmove_fixed'],
+                    default=None,
                     help='how the blocks are placed (default: the scene\'s uniform draw); "damage" puts '
                          'them one at a time where each takes away the most places to set a block down '
                          'at 20, then 10, then 5 cm, anywhere on the reachable table, and widens the '
@@ -1040,7 +1041,11 @@ def main():
                          '"middle" stands the tallest blocks near the middles of the 20 cm cells in reach '
                          'and the rest by the damage rule, the same window; '
                          'every arm of ours gets the same; refused with arm T (Hani 11 Dec 2026: '
-                         'crowded scenes that do the most damage to free space)')
+                         'crowded scenes that do the most damage to free space); "mustmove_arm" and '
+                         '"mustmove_fixed" build the challenging family\'s proven instance the seed names '
+                         '(world/mustmove_scenes.py: the robot camera\'s set, seeds 9001 to 9060, and the '
+                         'fixed camera\'s, 9101 to 9160; a block to move first, no plan at 20 cm), also '
+                         'refused with arm T')
     ap.add_argument('--cap', type=int, default=1800,
                     help='wall cap per episode, s (C2: 1800 on the laptop, Hani\'s pick D11 a); an '
                          'episode over it is ended and is a failure of its arm')
@@ -1124,6 +1129,12 @@ def main():
         raise SystemExit("--edge-margin under 0.10 and --block-layout damage or middle put blocks in front of "
                          "TAMPURA's belief grid (sb_env.GRID_X_START), and analysis.py voids those "
                          "pairs; run them without arm T, got --arms %s" % a.arms)
+    # The challenging family (world/mustmove_scenes.py): arm T's environment drops SB_BLOCK_LAYOUT (t_command), so
+    # TAMPURA would run random-pairs' own draw for the seed, not the proven instance.
+    if 'T' in arms and a.block_layout in ('mustmove_arm', 'mustmove_fixed'):
+        raise SystemExit("--block-layout %s builds the challenging family's instances for our arms only (arm T's "
+                         "environment drops SB_BLOCK_LAYOUT, so TAMPURA would run another scene); run it "
+                         "without arm T, got --arms %s" % (a.block_layout, a.arms))
     given = {}
     if a.targets:
         with open(a.targets, encoding='utf-8') as f:

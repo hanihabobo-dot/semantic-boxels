@@ -26,6 +26,10 @@ from enum import Enum
 # TAMPURA's too (its scene is built by this code).  Table, robot and the
 # window's edges stay as they are.
 SCENE_SCALE = float(os.environ.get('SB_SCENE_SCALE') or 1.0)
+# SB_BLOCK_LAYOUT as world_placement reads it (once, at import; it checks the value there).  Its two values of the
+# challenging family, mustmove_arm and mustmove_fixed (the far occluder thread, 13 Dec 2026), make random-pairs build
+# the proven instance its seed names (world/mustmove_scenes.py) in place of the random draw.
+_BLOCK_LAYOUT = (os.environ.get('SB_BLOCK_LAYOUT') or 'uniform').strip().lower()
 
 
 # Hani 11 Dec 2026: every block and target this module draws has whole-
@@ -462,7 +466,18 @@ def random_pairs_scene(n_occluders: int = 3,
     Vary ``seed`` per run for structurally distinct scenes; run_logger
     draws a fresh seed by default when --scene random-pairs is selected
     without an explicit --seed.
+
+    Under SB_BLOCK_LAYOUT=mustmove_arm or mustmove_fixed the seed names one
+    instance of the challenging family (world/mustmove_scenes.py), whose
+    blocks and cube stand where its table says; ``n_occluders`` is not used
+    and ``extra_distractors`` must be 0.
     """
+    if _BLOCK_LAYOUT in ('mustmove_arm', 'mustmove_fixed'):
+        if extra_distractors:
+            raise ValueError(f"SB_BLOCK_LAYOUT={_BLOCK_LAYOUT} builds no distractors "
+                             f"(got extra_distractors={extra_distractors})")
+        from world.mustmove_scenes import mustmove_scene
+        return mustmove_scene(_BLOCK_LAYOUT, seed)
     if n_occluders < 1:
         raise ValueError(
             f"random_pairs_scene: n_occluders must be >= 1 "

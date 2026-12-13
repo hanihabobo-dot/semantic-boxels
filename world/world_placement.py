@@ -52,9 +52,14 @@ EDGE_MARGIN_M = float(os.environ.get('SB_EDGE_MARGIN') or 0.10)
 # the review's D3): one block near the middle of each 20 cm cell whose place to
 # set a block down is in reach, the tallest blocks first, the rest by the damage
 # rule (_middle_xy_positions); the hidden cubes' window as under damage.
+# SB_BLOCK_LAYOUT=mustmove_arm and mustmove_fixed (the far occluder thread, 13 Dec
+# 2026; Hani 12 Dec: "instances that are only solvable in high res"): random-pairs
+# builds the proven instance its seed names, every block and the cube at a fixed
+# place (world/mustmove_scenes.py), so nothing here draws a place for them.
 BLOCK_LAYOUT = (os.environ.get('SB_BLOCK_LAYOUT') or 'uniform').strip().lower()
-if BLOCK_LAYOUT not in ('uniform', 'damage', 'middle'):
-    raise ValueError(f"SB_BLOCK_LAYOUT must be 'uniform', 'damage' or 'middle', got {BLOCK_LAYOUT!r}")
+if BLOCK_LAYOUT not in ('uniform', 'damage', 'middle', 'mustmove_arm', 'mustmove_fixed'):
+    raise ValueError(f"SB_BLOCK_LAYOUT must be 'uniform', 'damage', 'middle', 'mustmove_arm' or "
+                     f"'mustmove_fixed', got {BLOCK_LAYOUT!r}")
 # The damage layout's sizes, coarsest first: the size series' sizes at which
 # the cells of both arms lie on one lattice, the workspace halved from its
 # corner (ours' free boxels and the full grid's cells alike), so a place to set
