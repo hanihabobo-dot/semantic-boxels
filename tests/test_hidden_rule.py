@@ -188,6 +188,31 @@ def test_hidden_20_inside_30_free_50_is_occupied_under_51pct(monkeypatch, leaves
     assert (0, 0, 0) in _unknown(env, bd, (None, None, None, None))
 
 
+def test_the_share_is_over_the_whole_cell(monkeypatch):
+    """Hani 13 Dec 2026 (15:0x): 5pct and 51pct take the share over the whole
+    cell, not per slice.  Two slices of ten points: six hidden in the first, none
+    in the second, so 30 % of the cell (one slice alone would be 60 %)."""
+    env, bd, _ = _setup(BIG)
+    lo, _hi = env.uniform_grid_generator.cell_box((0, 0, 0))
+    a = np.zeros((10, 3))
+    a[:, 0] = (np.arange(10) + 0.5) * 0.005
+    a[:, 1], a[:, 2] = 0.025, 0.01
+    b = a.copy()
+    b[:, 2] = 0.04
+    monkeypatch.setattr(ug, 'sense_ray_slices', lambda p, q: ([SimpleNamespace(points=a),
+                                                               SimpleNamespace(points=b)], False))
+
+    def rays(points, depth_m, seg, view, proj):
+        p = np.asarray(points, dtype=float) - lo
+        icp = (p[:, 0] < 0.030) & (p[:, 2] < 0.02)       # the first slice's first six points
+        return icp, np.where(icp, BLOCK_ID, -1), np.ones(len(p), dtype=bool)
+    monkeypatch.setattr(ug, 'first_surface_interceptors', rays)
+    ug.configure_hidden_rule('51pct')
+    assert (0, 0, 0) not in _unknown(env, bd, (None, None, None, None), objects=False)
+    monkeypatch.setattr(ug, 'SHARE_PER_SLICE', True)    # the worst slice: 60 %
+    assert (0, 0, 0) in _unknown(env, bd, (None, None, None, None), objects=False)
+
+
 def test_a_look_does_not_test_the_points_inside_the_block():
     env, bd, render = _setup(BIG)
     lo, hi = env.uniform_grid_generator.cell_box(OWN)

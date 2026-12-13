@@ -583,13 +583,15 @@ def point_cells(env, bd) -> List[Tuple[int, int, int]]:
 # (solid_model), is not tested at all; every other point is tested as before, so a
 # point behind the block is hidden even in the block's own cell, and a cell holding
 # a block and its shadow is hidden (by any, or by 5pct / 51pct when the shadow is
-# more than that share).  Two details wait on Hani, each a one-line switch:
+# more than that share).  Hani 13 Dec 2026 (15:0x): the 5 % and 51 % shares are
+# taken over the whole cell, not per slice, and the points inside an object's known
+# model are left out of the count; "any" stays any hidden point.  Each is one switch:
 #   INSIDE_LEAVES_SHARE  True: the points inside a model leave the share's
 #                        denominator (5pct, 51pct); False: they count as not hidden.
-#   SHARE_PER_SLICE      True: the share of the worst slice, as before; False: of all
-#                        the cell's points.
+#   SHARE_PER_SLICE      True: the share of the worst slice (as before 13 Dec);
+#                        False: of all the cell's points.
 INSIDE_LEAVES_SHARE = True
-SHARE_PER_SLICE = True
+SHARE_PER_SLICE = False
 # The model is placed only where the object's top face is seen whole: the rectangle
 # fitted to it (M9) is within this of the model's footprint on both sides.  Else the
 # pose is not trusted and every point is tested, as before.
