@@ -523,6 +523,13 @@ def label_cells(env, registry, viz=None) -> None:
         lo, hi = grid.cell_box(idx)
         by = holders.get(idx, [])
         if idx in unknown:
+            # Hani 13 Dec 2026, the TAMPURA env: a hidden cell is no cell of a hollow body
+            # ("at low res this would lead to the entire voxel being considered hidden which
+            # would include the cup itself. sense you cant reason about putting up a cup ...
+            # as the res increase the more representalble the space becomes and you can assiin
+            # voxels to object then"): it names only the solid blocks in it, so a hollow body
+            # is picked from an occupied cell only (handle_cell).  Our blocks declare no cavity.
+            by = [o for o in by if not _hollow(env, o)]
             changed = unknown[idx].occupied_by != by
             unknown[idx].occupied_by = by
             if viz is not None and changed:        # the window's label names the blocks
@@ -694,6 +701,52 @@ def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
             surface_z=table_z))
     return out
 
+
+def _hollow(env, name) -> bool:
+    """Does the body's class declare a cavity (interior_regions.cavity_of: the
+    TAMPURA env's upside-down cups; none of our own blocks)?"""
+    from world import interior_regions
+    return interior_regions.cavity_of(env, str(name)) is not None
+
+
+def with_cavity_cells(env, cells: List[BoxelData], objects: List[BoxelData]) -> List[BoxelData]:
+    """Hani 13 Dec 2026, the TAMPURA env: "if we know that a cup is holow from its
+    3d model, then we skip the ray test for that region. at low res this would
+    lead to the entire voxel being considered hidden which would include the cup
+    itself."  `cells` (the rays' unknown cells, ray_unknown_cells) plus every
+    cell that shares volume with the cavity of a seen hollow body, whatever the
+    rays said there.  The cavity is the class's declared inner footprint and
+    height (interior_regions.cavity_of, from the collision meshes), centred on
+    the body's estimated box from the table up (interior_regions.region_bounds);
+    a cell that only touches it is not in it.  Such a cell's occluder is that
+    body: moving it is what shows the cell.  A body whose class declares no
+    cavity (every block of our own table) adds nothing.  In lattice order."""
+    from world import interior_regions
+    grid = env.uniform_grid_generator
+    table_z = float(grid.ws_min[2])
+    out = {grid.index_of_name(c.id): c for c in cells}
+    n_bodies = n_new = 0
+    for b in objects:
+        cav = interior_regions.cavity_of(env, str(b.id))
+        if cav is None:
+            continue
+        n_bodies += 1
+        lo, hi = interior_regions.region_bounds(b, cav, table_z)
+        for idx in grid.cells_of(lo, hi):
+            clo, chi = grid.cell_box(idx)
+            if np.any(np.minimum(hi, chi) - np.maximum(lo, clo) <= 0.0):
+                continue                          # a face or an edge only
+            n_new += idx not in out
+            out[idx] = BoxelData(
+                id=grid.cell_name(idx), boxel_type=BoxelType.SHADOW,
+                min_corner=clo + CELL_INSET, max_corner=chi - CELL_INSET,
+                created_by_boxel_id=str(b.id), created_by_object=str(b.id),
+                on_surface='table' if idx[2] == 0 else None,
+                surface_z=table_z)
+    if n_bodies:
+        print(f"  [grid {SCOPE}] the cavities of {n_bodies} hollow bodies: {n_new} more "
+              f"unknown cells, the ray test skipped there")
+    return [out[i] for i in sorted(out)]
 
 def cells_with(registry, obj_id) -> List[BoxelData]:
     """--grid-scope cells: the cells (occupied or unknown) a block stands in,

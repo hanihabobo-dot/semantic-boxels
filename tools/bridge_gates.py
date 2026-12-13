@@ -659,6 +659,11 @@ def ledger_domain(report, rows):
     m8 = _m8_domain()
     live = m8.read(m8.LIVE_FILE)
     bad = []
+    # The grid of cells only: the bridge's 'episode' row names grid_scope
+    # 'cells' when the run asked for it (tampura_bridge/policy.py), and such
+    # a run loads the boxel look's text plus the cells delta
+    # (look_domain.CELLS_FILE).  A run without the key is judged as before.
+    cells = any(r.get('grid_scope') == 'cells' for r in rows if r['kind'] == 'episode')
     for r in doms:
         on = bool((r.get('switches') or {}).get('M8'))
         _lw1v = (r.get('switches') or {}).get('lw1', 'off')
@@ -689,12 +694,13 @@ def ledger_domain(report, rows):
             # pick-blocker delta (switch-off rows do not write the key).
             pick = (r.get('switches') or {}).get('pick_blockers', 'off') == 'on'
             try:
-                want = look.sha(look.generate(live, mode, pick_blockers=pick))
+                want = look.sha(look.generate(live, mode, pick_blockers=pick, cells=cells))
             except ValueError as e:
-                bad.append(f"look {mode}, pick_blockers {'on' if pick else 'off'}: {e}")
+                bad.append(f"look {mode}, pick_blockers {'on' if pick else 'off'}"
+                           f"{', cells' if cells else ''}: {e}")
                 continue
             if r.get('sha') != want:
-                bad.append(f"look {mode}: loaded {r.get('file')} "
+                bad.append(f"look {mode}{', cells' if cells else ''}: loaded {r.get('file')} "
                            f"{str(r.get('sha'))[:16]} != {want[:16]}")
             continue
         want = m8.sha(m8.generate(live) if on else live)
