@@ -15,7 +15,8 @@ from world.boxel_data import BoxelData, BoxelRegistry, BoxelType
 
 TABLE_Z = 0.6
 SIDE = 0.13
-SHAPE = (6, 6, 3)          # 0.80 / 0.13, 0.80 / 0.13, 0.50 / 0.13, floored
+SHAPE = (7, 7, 4)          # 0.80 / 0.13, 0.80 / 0.13, 0.50 / 0.13, rounded up: the last cell of an axis is
+                           # cut at the workspace's edge (Hani 13 Dec 2026)
 
 
 def _grid():
@@ -122,7 +123,7 @@ def test_cells_is_a_scope_of_the_grid_baseline():
 def test_every_cell_is_the_cell_size_and_none_is_outside_the_workspace():
     env = _env()
     g = env.uniform_grid_generator
-    assert g.indices() == [(x, y, z) for x in range(6) for y in range(6) for z in range(3)]
+    assert g.indices() == [(x, y, z) for x in range(7) for y in range(7) for z in range(4)]
     assert len(g.indices()) == g.n_cells() == int(np.prod(SHAPE))
     reg = _registry(env)
     labels = _labels(env, reg)
@@ -131,11 +132,13 @@ def test_every_cell_is_the_cell_size_and_none_is_outside_the_workspace():
         if b.boxel_type == BoxelType.OBJECT:
             continue
         inset = ug.CELL_INSET if b.boxel_type == BoxelType.SHADOW else 0.0
-        assert np.allclose(b.max_corner - b.min_corner, SIDE - 2 * inset)
+        lo, hi = g.cell_box(g.index_at(b.center))      # a cut cell at the edge is smaller (Hani 13 Dec)
+        assert np.allclose(b.max_corner - b.min_corner, (hi - lo) - 2 * inset)
         assert np.all(b.min_corner >= g.ws_min - 1e-9)
         assert np.all(b.max_corner <= g.ws_max + 1e-9)
-    # The leftover past the last whole cell (2 cm in x and y here) is in no cell.
-    assert g.cells_of((0.69, 0.39, TABLE_Z), (0.70, 0.40, TABLE_Z + 0.05)) == []
+    # The leftover past the last whole cell (2 cm in x and y here) is a cut cell of its own (Hani 13 Dec:
+    # "the grid in bothbasline should represent the workspace full"), so no part of the workspace is in no cell.
+    assert g.cells_of((0.69, 0.39, TABLE_Z), (0.70, 0.40, TABLE_Z + 0.05)) == [(6, 6, 0)]
     ug.configure('all')                                 # grid + bounding boxels: as before
     assert g.cells_of((0.69, 0.39, TABLE_Z), (0.70, 0.40, TABLE_Z + 0.05)) == [(6, 6, 0)]
 
@@ -419,7 +422,7 @@ def test_the_cell_size_is_a_parameter_in_cm():
 
 
 @pytest.mark.parametrize('side, shape', [(0.02, (40, 40, 25)), (0.05, (16, 16, 10)),
-                                         (0.08, (10, 10, 6)), (0.11, (7, 7, 4))])
+                                         (0.08, (10, 10, 7)), (0.11, (8, 8, 5))])    # rounded up (Hani 13 Dec)
 def test_the_lattice_at_the_sizes_of_the_sweep(side, shape):
     grid = _fine(side).uniform_grid_generator
     assert grid._shape == shape and grid.n_cells() == int(np.prod(shape))
@@ -443,8 +446,8 @@ def test_the_free_cells_are_those_of_one_cell_and_one_obstacle_at_a_time(side, n
     lo, hi = grid.cell_box((2, 3, 0))                    # exactly one cell: its neighbours touch it
     known.append(_box(BoxelType.OBJECT, lo, hi))
     want = []
-    for centre in grid._cell_centres:
-        c_lo, c_hi = centre - grid._cell_extent, centre + grid._cell_extent
+    for centre, half in zip(grid._cell_centres, grid._cell_half):     # a cut cell's own size (Hani 13 Dec)
+        c_lo, c_hi = centre - half, centre + half
         if not any(np.all(c_hi >= b.min_corner) and np.all(c_lo <= b.max_corner) for b in known):
             want.append(centre)
     got = grid.generate(known)

@@ -201,24 +201,45 @@ class UniformGridGenerator:
     def _build_lattice(self) -> np.ndarray:
         """Return an N×3 array of cell centres covering the workspace.
 
-        Uses ``floor`` with a 1e-9 epsilon so FP imprecision in the
-        division (e.g. 0.6 / 0.05 == 11.9999... which floors to 11
-        instead of the intended 12) does not silently drop a full row
-        of cells; a thin sliver at the upper edges may still go
-        unmodelled when cell_size doesn't divide the workspace evenly,
-        same as the octree generator's leaf-depth boundary.
+        Hani 13 Dec 2026: "so if a voxel goes outside of the worspace that
+        just cut the part out that s outside. otherwise the grid in
+        bothbasline should represent the workspace full. not bigger or
+        smaller".  So an axis gets as many cells as it takes to cover the
+        workspace (``ceil``, with a 1e-6 epsilon so FP imprecision in the
+        division, e.g. 0.8 / 0.05 == 16.000000000000004, adds no sliver
+        cell), and its last cell is cut at the workspace's edge when the
+        cell size does not divide the workspace (``_cut``): the cells cover
+        the workspace exactly, and none reaches past it.  Before, ``floor``
+        left a sliver at the upper edges unmodelled (at 20 cm the top
+        10 cm), and ``max(.., 1)`` made a cell taller than the workspace (at
+        80 cm one layer 80 cm high on a workspace 50 cm high).  Where the
+        cell size divides the workspace (10, 5 and 2 cm on our table) the
+        lattice is the one it was.  cell_box gives every cell's box, the cut
+        ones included; ``_cell_half`` holds every cell's half extent.
         """
         cs = self.cell_size
-        eps = 1e-9
-        nx = max(int(np.floor((self.ws_max[0] - self.ws_min[0]) / cs + eps)), 1)
-        ny = max(int(np.floor((self.ws_max[1] - self.ws_min[1]) / cs + eps)), 1)
-        nz = max(int(np.floor((self.ws_max[2] - self.ws_min[2]) / cs + eps)), 1)
-        self._shape = (nx, ny, nz)
-        x_centres = self.ws_min[0] + cs / 2.0 + np.arange(nx) * cs
-        y_centres = self.ws_min[1] + cs / 2.0 + np.arange(ny) * cs
-        z_centres = self.ws_min[2] + cs / 2.0 + np.arange(nz) * cs
+        eps = 1e-6
+        shape, cut, centres, halves = [], [], [], []
+        for a in range(3):
+            n = max(int(np.ceil((self.ws_max[a] - self.ws_min[a]) / cs - eps)), 1)
+            c = self.ws_min[a] + cs / 2.0 + np.arange(n) * cs
+            h = np.full(n, cs / 2.0)
+            last_lo = self.ws_min[a] + float(n - 1) * cs      # cell_box's own arithmetic
+            if last_lo + cs > self.ws_max[a] + 1e-9:         # the last cell reaches past the edge: cut it
+                c[-1] = (last_lo + self.ws_max[a]) / 2.0
+                h[-1] = (self.ws_max[a] - last_lo) / 2.0
+                cut.append(float(self.ws_max[a]))
+            else:
+                cut.append(None)
+            shape.append(n)
+            centres.append(c)
+            halves.append(h)
+        self._shape = tuple(shape)
+        self._cut = tuple(cut)
+        hx, hy, hz = np.meshgrid(*halves, indexing='ij')
+        self._cell_half = np.stack([hx.ravel(), hy.ravel(), hz.ravel()], axis=1)
         cx, cy, cz = np.meshgrid(
-            x_centres, y_centres, z_centres, indexing='ij'
+            *centres, indexing='ij'
         )
         return np.stack([cx.ravel(), cy.ravel(), cz.ravel()], axis=1)
 
@@ -262,8 +283,8 @@ class UniformGridGenerator:
             # time took minutes per call).
             b_min = np.array([b.min_corner for b in known_boxels], dtype=float)
             b_max = np.array([b.max_corner for b in known_boxels], dtype=float)
-            cell_min = centres - self._cell_extent
-            cell_max = centres + self._cell_extent
+            cell_min = centres - self._cell_half     # a cut cell's own size (Hani 13 Dec, _build_lattice)
+            cell_max = centres + self._cell_half
             step = max(1, GENERATE_PAIRS // len(known_boxels))
             for i in range(0, len(centres), step):
                 hi = cell_max[i:i + step, None, :]
@@ -271,9 +292,9 @@ class UniformGridGenerator:
                 occupied[i:i + step] = (np.all(hi >= b_min[None], axis=2)
                                         & np.all(lo <= b_max[None], axis=2)).any(axis=1)
 
-        for centre in centres[~occupied]:
+        for centre, half in zip(centres[~occupied], self._cell_half[~occupied]):
             free_boxels.append(BoxelData.from_center_extent(
-                centre, self._cell_extent,
+                centre, half,
                 boxel_type=BoxelType.FREE_SPACE,
             ))
 
@@ -300,7 +321,16 @@ class UniformGridGenerator:
 
     def cell_box(self, idx) -> Tuple[np.ndarray, np.ndarray]:
         lo = self.ws_min + np.asarray(idx, dtype=float) * self.cell_size
-        return lo, lo + self.cell_size
+        hi = lo + self.cell_size
+        for a, top in enumerate(self._cut):    # Hani 13 Dec: the last cell of an axis is cut
+            if top is not None and int(idx[a]) == self._shape[a] - 1:    # at the workspace's edge
+                hi[a] = top
+        return lo, hi
+
+    def _is_cut(self, idx) -> bool:
+        """Whether a cell is cut at the workspace's edge (_build_lattice)."""
+        return any(top is not None and int(idx[a]) == self._shape[a] - 1
+                   for a, top in enumerate(self._cut))
 
     @staticmethod
     def cell_name(idx) -> str:
@@ -358,9 +388,13 @@ class UniformGridGenerator:
                 if idx not in best or vol > best[idx][0]:
                     best[idx] = (vol, r)
         if HIDDEN_SHARE is not None:
-            cell_vol = float(self.cell_size) ** 3
+            def cell_vol(idx):                 # a cut cell's own volume (Hani 13 Dec)
+                if not self._is_cut(idx):
+                    return float(self.cell_size) ** 3
+                clo, chi = self.cell_box(idx)
+                return float(np.prod(chi - clo))
             best = {idx: v for idx, v in best.items()
-                    if hidden[idx] > HIDDEN_SHARE * cell_vol}
+                    if hidden[idx] > HIDDEN_SHARE * cell_vol(idx)}
         table_z = float(self.ws_min[2])
         out: List[BoxelData] = []
         for idx in sorted(best):
@@ -408,6 +442,9 @@ class UniformGridGenerator:
         hi = np.asarray(hi, dtype=float)
         cs = self.cell_size
         top = self.ws_min + np.asarray(self._shape, dtype=float) * cs
+        for a, t in enumerate(self._cut):      # Hani 13 Dec: a cut axis ends at the workspace's edge
+            if t is not None:
+                top[a] = t
         inside = bool(np.all(lo >= self.ws_min - 1e-9) and np.all(hi <= top + 1e-9))
         spans = []
         for a in range(3):
@@ -417,7 +454,9 @@ class UniformGridGenerator:
             keep = []
             for i in range(i0, i1 + 1):
                 c_lo = self.ws_min[a] + float(i) * cs     # cell_box's own arithmetic
-                if c_lo + cs >= lo[a] and c_lo <= hi[a]:
+                c_hi = (self._cut[a] if self._cut[a] is not None and i == n - 1
+                        else c_lo + cs)
+                if c_hi >= lo[a] and c_lo <= hi[a]:
                     keep.append(i)
             spans.append(keep)
         return ([(ix, iy, iz) for ix in spans[0] for iy in spans[1]
@@ -497,6 +536,9 @@ def point_cells(env, bd) -> List[Tuple[int, int, int]]:
     idx = np.floor((np.asarray(pts, dtype=float) - grid.ws_min)
                    / grid.cell_size).astype(int)
     ok = np.all((idx >= 0) & (idx < np.asarray(grid._shape)), axis=1)
+    for a, top in enumerate(grid._cut):        # Hani 13 Dec: past a cut edge is outside the workspace
+        if top is not None:
+            ok &= np.asarray(pts, dtype=float)[:, a] <= top
     return sorted({tuple(int(v) for v in r) for r in idx[ok]})
 
 
@@ -536,27 +578,37 @@ def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
     if not cells:
         return []
     cs = float(grid.cell_size)
-    slices, _ = sense_ray_slices(np.zeros(3), np.full(3, cs))
     names = {info.object_id: n for n, info in env.objects.items()
              if n not in ('plane', 'table', 'robot')}
     ids = list(names)
-    los = np.array([grid.cell_box(i)[0] for i in cells], dtype=float)
+    boxes = [grid.cell_box(i) for i in cells]
+    los = np.array([b[0] for b in boxes], dtype=float)
     n = len(cells)
     any_hidden = np.zeros(n, dtype=bool)
     worst = np.zeros(n)
     votes = np.zeros((n, len(ids)), dtype=int)
-    for sl in slices:
-        off = np.asarray(sl.points, dtype=float)       # a cell at the origin
-        k = len(off)
-        pts = (los[:, None, :] + off[None, :, :]).reshape(-1, 3)
-        icp, hids, in_view = first_surface_interceptors(pts, depth_m, seg, view, proj)
-        icp = np.asarray(icp, dtype=bool).reshape(n, k)
-        hidden = ~np.asarray(in_view, dtype=bool).reshape(n, k) | icp
-        any_hidden |= hidden.any(axis=1)
-        worst = np.maximum(worst, hidden.sum(axis=1) / float(k))
-        hids = np.asarray(hids).reshape(n, k)
-        for j, bid in enumerate(ids):
-            votes[:, j] += np.count_nonzero(icp & (hids == bid), axis=1)
+    # Hani 13 Dec: the last cell of an axis is cut at the workspace's edge (_build_lattice), so
+    # every cell is sampled at its own size: the whole cells as before, each cut size on its own.
+    sizes = {}
+    for ci, (lo, hi) in enumerate(boxes):
+        size = tuple(cs if abs(float(hi[a] - lo[a]) - cs) < 1e-9 else float(hi[a] - lo[a])
+                     for a in range(3))
+        sizes.setdefault(size, []).append(ci)
+    for size, members in sizes.items():
+        m = np.asarray(members, dtype=int)
+        slices, _ = sense_ray_slices(np.zeros(3), np.asarray(size, dtype=float))
+        for sl in slices:
+            off = np.asarray(sl.points, dtype=float)       # a cell at the origin
+            k = len(off)
+            pts = (los[m][:, None, :] + off[None, :, :]).reshape(-1, 3)
+            icp, hids, in_view = first_surface_interceptors(pts, depth_m, seg, view, proj)
+            icp = np.asarray(icp, dtype=bool).reshape(len(m), k)
+            hidden = ~np.asarray(in_view, dtype=bool).reshape(len(m), k) | icp
+            any_hidden[m] |= hidden.any(axis=1)
+            worst[m] = np.maximum(worst[m], hidden.sum(axis=1) / float(k))
+            hids = np.asarray(hids).reshape(len(m), k)
+            for j, bid in enumerate(ids):
+                votes[m, j] += np.count_nonzero(icp & (hids == bid), axis=1)
     unknown = (worst > HIDDEN_SHARE) if HIDDEN_SHARE is not None else any_hidden
     table_z = float(grid.ws_min[2])
     out: List[BoxelData] = []

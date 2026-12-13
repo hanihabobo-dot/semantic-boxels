@@ -94,11 +94,11 @@ def test_hidden_regions_become_whole_cells_that_cover_them():
     for r in (shadow, unseen):                      # every hidden point is in a cell (up to the inset)
         lo, hi = np.asarray(r.min_corner), np.asarray(r.max_corner)
         assert abs(_vol_in(lo, hi, cells) / np.prod(hi - lo) - 1.0) < 1e-3
-    for c in cells:                                 # whole cells of the lattice
+    for c in cells:                                 # whole cells of the lattice (cut at its edge, Hani 13 Dec)
         ext = c.max_corner - c.min_corner
-        assert np.allclose(ext, SIDE - 2 * ug.CELL_INSET)
         idx = ug.UniformGridGenerator.index_of_name(c.id)
         lo, hi = env.uniform_grid_generator.cell_box(idx)
+        assert np.allclose(ext, (hi - lo) - 2 * ug.CELL_INSET)
         assert np.allclose(c.min_corner, lo + ug.CELL_INSET)
     assert len({c.id for c in cells}) == len(cells)  # one region per cell
     for a, b in itertools.combinations(cells, 2):
@@ -130,14 +130,13 @@ def test_free_cells_are_the_rest_and_next_to_unknown_stay_free():
     n = env.uniform_grid_generator.n_cells()
     occupied = env.uniform_grid_generator.occupied([block])
     g = env.uniform_grid_generator
-    dims = [int(np.floor((g.ws_max[a] - g.ws_min[a]) / SIDE + 1e-9)) for a in range(3)]
+    dims = [int(np.ceil((g.ws_max[a] - g.ws_min[a]) / SIDE - 1e-6)) for a in range(3)]    # rounded up (Hani 13 Dec)
     assert np.prod(dims) == n
     in_window = [c for c in cells
                  if all(0 <= i < d for i, d in zip(g.index_of_name(c.id), dims))]
     # every lattice cell is free, unknown or occupied (a cell may be both of the last two)
-    labelled = {env.uniform_grid_generator.cell_name(
-        tuple(int(round(v)) for v in (f.center - env.uniform_grid_generator.ws_min - SIDE / 2) / SIDE))
-        for f in free} | {c.id for c in in_window} | set(occupied)
+    labelled = {g.cell_name(g.index_at(f.center))   # index_at: a cut cell's centre is not on the whole-cell lattice
+                for f in free} | {c.id for c in in_window} | set(occupied)
     assert len(labelled) == n
 
 
