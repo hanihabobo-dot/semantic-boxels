@@ -114,10 +114,10 @@ GRID_LOOK = 'cell'
 # Hani 11 Dec 2026, "make it 20": no group wider than this in x or y.
 LOOK_GROUP_MAX_SIDE_M = 0.20
 GROUP_PREFIX = 'grp_'
-# Hani 13 Dec 2026, the height limit of the grid of cells only (world/uniform_grid.py
-# GRID_HEIGHT; "cant we just remove this requirement?"): the grid ends under the
-# camera band, so the camera spots are taken from the space above it, up to the
-# grid's old top, split as the run splits free space (_camera_space).  Camera spots
+# Hani 13 Dec 2026, the height limit of the grid of cells only (world/boxel_env.py
+# GRID_TOP_M; "cant we just remove this requirement?"): the grid ends low in or under
+# the camera band, so the camera spots are also taken from the space above it, up to
+# the grid's old top, split as the run splits free space (_camera_space).  Camera spots
 # only: no fact, cell or region, no ray test, no place, not in the registry.  A view
 # found there names its configuration's stand-in viewpoint boxel, as the fixed
 # camera's views do (observe_views.view_boxel).

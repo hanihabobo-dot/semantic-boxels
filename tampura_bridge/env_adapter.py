@@ -6,13 +6,13 @@ their World from its identity map (their world.objects and
 world.categories, the map their obs_from_camera_image applies, env.py:70-73)
 and builds the plan twin in a fresh DIRECT client with their own
 construction functions (the URDF, create_default_env, create_ycb).  It
-declares the D4 eye and the window W (free space, placement) from task_spec,
-gives the shadow caster their shortened table (BF#64) and points it at the
-plan twin (B3(c)), overrides the oracle to raise and
+declares the D4 eye, the window W (free space, placement) and the height of
+the full grid and voxbox (GRID_TOP_M) from task_spec, gives the shadow
+caster their shortened table (BF#64) and points it at the plan twin
+(B3(c)), overrides the oracle to raise and
 update_object_positions as a counted no-op (G16), and reset() to raise.
 It overrides nothing that touches perception, boxel generation or the
-plan-twin sync: those run as BoxelTestEnv's own code, but for the height of
-the full grid and voxbox (grid_band, task_spec.GRID_BANDS).
+plan-twin sync: those run as BoxelTestEnv's own code.
 
 The object table carries no pose, orientation or AABB of any body (G8(a)):
 ObjectInfo.size is the CLASS size from task_spec (D8's auto_cell input),
@@ -24,7 +24,6 @@ from collections import Counter
 import numpy as np
 from pybullet_utils import bullet_client
 
-from world import uniform_grid
 from world.boxel_env import BoxelTestEnv
 from world.boxel_types import ObjectInfo
 from tampura_bridge import bridge_page, gate_hooks, task_spec
@@ -100,6 +99,10 @@ class TampuraWorldEnv(BoxelTestEnv):
     # cc_segfix (10 Dec 2026): the own segmentation (world/own_eye.py) is
     # not used on find_dice; a change to the bridge waits on Hani's OK.
     OWN_SEGMENTATION = False
+
+    # The height of the full grid and voxbox on Find Die (Hani 13 Dec 2026):
+    # a fixed 8.1 cm on every instance (task_spec.GRID_TOP_M).
+    GRID_TOP_M = task_spec.GRID_TOP_M
 
     def __init__(self, world, gui: bool = False):
         self._world = world
@@ -192,13 +195,6 @@ class TampuraWorldEnv(BoxelTestEnv):
 
     def task_body_ids(self):
         return frozenset(self.objects[n].object_id for n in self.categories)
-
-    def grid_band(self, objects, target_names):
-        """The height of the full grid and voxbox on Find Die (Hani 13 Dec
-        2026): --grid-height's value in task_spec.GRID_BANDS, the same on
-        every instance; the seen objects are not read."""
-        bottom, top = task_spec.GRID_BANDS[uniform_grid.GRID_HEIGHT]
-        return bottom, top, f"--grid-height {uniform_grid.GRID_HEIGHT} on Find Die"
 
     # ----- G16 ------------------------------------------------------------
 

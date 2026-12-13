@@ -37,7 +37,6 @@ class _Grid:
         self._shape = tuple(shape)
         self.cell_size = float(cell)
         self.ws_min = np.asarray(ws_min, dtype=float)
-        self.table_surface_height = float(self.ws_min[2])   # the grid stands on the table
         self._cut = (None, None, None)          # whole cells only (the edge cut, Hani 13 Dec, cuts none here)
 
 

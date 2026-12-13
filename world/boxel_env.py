@@ -134,6 +134,15 @@ class BoxelTestEnv(WorldPlacement):
     # (rule 12; its runtime gate G8(c) expects upright identity twins).
     PLAN_TWIN_YAW = True
 
+    # Hani 13 Dec 2026, the height limit of the grid of cells only (the full grid
+    # and voxbox): "a fixed number bigger than all object we generate", a whole
+    # cm, the same on every instance.  The tallest body our scene generator makes
+    # is a block 15 cm high (world/world_scenes.py:374, twice 0.075 m rounded to
+    # whole cm, at SB_SCENE_SCALE 1; crowded scenes scale it down; the must-move
+    # table's tallest is 15 cm too), so 16 cm.  The Find Die bridge has its own
+    # (tampura_bridge/task_spec.py GRID_TOP_M).  set_uniform_cell_size applies it.
+    GRID_TOP_M = 0.16
+
     # The page beside our own window (gui_page), when the run started one
     # and this env opened the window; None otherwise (headless, an adopted
     # world, a window without the page): then nothing below differs.  close()
@@ -1233,48 +1242,25 @@ class BoxelTestEnv(WorldPlacement):
         Used by ``test_full_pipeline`` when --uniform-cell-size is passed
         on the CLI; cell size is hyperparameter-scope, not run-scope, so
         rebuilding the lattice once at startup is fine.  The window is cut
-        at the arm's flat reach (_grid_xy_ranges, Hani 13 Dec 2026).
+        at the arm's flat reach (_grid_xy_ranges, Hani 13 Dec 2026).  The
+        grid of cells only ends GRID_TOP_M above the table (the height limit,
+        Hani 13 Dec 2026); every other grid keeps the 50 cm of before.
         """
         x_range, y_range = self._grid_xy_ranges()
+        limit = uniform_grid.cells_only(self)
         self.uniform_grid_generator = UniformGridGenerator(
             self.table_surface_height,
             cell_size=cell_size,
             table_x_range=x_range,
             table_y_range=y_range,
+            top=self.GRID_TOP_M if limit else 0.5,
         )
         print(f"  [grid] the box is x {x_range[0]:.3f} to {x_range[1]:.3f}, "
               f"y {y_range[0]:.3f} to {y_range[1]:.3f} m: the table window "
               f"cut at the arm's flat reach")
-
-    def grid_band(self, objects, target_names):
-        """(bottom, top, why): the height limit of the grid of cells only
-        above the table (Hani 13 Dec 2026, both arms): 1 cm above the tallest
-        of ``objects``, the objects the first image shows (their measured
-        tops), and the target's known model (interior_regions.target_classes:
-        the class sizes of the bodies the task looks for); a hidden object's
-        declared size is never used.  The Find Die bridge overrides it."""
-        if uniform_grid.GRID_HEIGHT != 'tallest':
-            raise SystemExit(f"--grid-height {uniform_grid.GRID_HEIGHT} is for the "
-                             f"Find Die bridge only")
-        from world import interior_regions
-        tops = [float(b.max_corner[2]) - self.table_surface_height for b in objects]
-        tops += [float(s[2]) for s in interior_regions.target_classes(self, target_names)]
-        return (0.0, max(tops, default=0.0) + uniform_grid.GRID_TOP_CLEARANCE_M,
-                "1 cm above the tallest seen object and the target's model")
-
-    def set_grid_band(self, bottom: float, top: float, why: str) -> None:
-        """Rebuild the grid of cells with the height limit: the same cell size
-        and x and y bounds, from ``bottom`` to ``top`` above the table."""
-        g = self.uniform_grid_generator
-        self.uniform_grid_generator = UniformGridGenerator(
-            self.table_surface_height,
-            cell_size=g.cell_size,
-            table_x_range=(float(g.ws_min[0]), float(g.ws_max[0])),
-            table_y_range=(float(g.ws_min[1]), float(g.ws_max[1])),
-            bottom=bottom, top=top,
-        )
-        print(f"  [grid] the height limit: z {bottom:.3f} to {top:.3f} m above the "
-              f"table, {self.uniform_grid_generator._shape[2]} layers of cells ({why})")
+        if limit:
+            print(f"  [grid] the height limit: z 0 to {self.GRID_TOP_M:.3f} m above the "
+                  f"table, {self.uniform_grid_generator._shape[2]} layers of cells")
 
     def _grid_xy_ranges(self):
         """The grid's x and y ranges: the table window cut at the arm's flat
@@ -1321,15 +1307,10 @@ class BoxelTestEnv(WorldPlacement):
         for PyBullet contact margin and AABB rounding.
         """
         table_z = self.table_surface_height
-        # The height limit (Hani 13 Dec 2026): the grid's bottom layer takes a
-        # place also where Find Die's tampura band lifts it off the table; the
-        # object still goes down on the table (execution.execute_place).
-        floor_z = (float(self.uniform_grid_generator.ws_min[2])
-                   if self.use_uniform_grid else table_z)
         x_lo, x_hi = self._SAFE_TABLE_X_RANGE
         y_lo, y_hi = self._SAFE_TABLE_Y_RANGE
         for b in free_boxels:
-            on_z = b.min_corner[2] <= floor_z + 0.01
+            on_z = b.min_corner[2] <= table_z + 0.01
             cx = 0.5 * (b.min_corner[0] + b.max_corner[0])
             cy = 0.5 * (b.min_corner[1] + b.max_corner[1])
             on_xy = (x_lo <= cx <= x_hi) and (y_lo <= cy <= y_hi)

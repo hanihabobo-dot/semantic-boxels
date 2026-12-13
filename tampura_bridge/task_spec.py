@@ -85,13 +85,11 @@ WINDOW_Y = (-0.28, 0.34)
 # z = -0.015) and their robot's base at the origin.
 TABLE_TOP_Z = 0.0
 
-# The height of the full grid and voxbox (Hani 13 Dec 2026; --grid-height,
-# TampuraWorldEnv.grid_band): (bottom, top) above TABLE_TOP_Z.  tallest, the
-# default: 8.1 cm on every instance, the tallest cup (Hani: 7.1 cm) plus 1 cm.
-# tampura: their visibility band, 2 to 10 cm above the table (find_dice/env.py
-# 89-99, visibility_aabb); its bottom layer takes a place, and the object still
-# goes down on the table (acting/execution.py execute_place).
-GRID_BANDS = {'tallest': (0.0, 0.081), 'tampura': (0.02, 0.10)}
+# The height of the full grid and voxbox (Hani 13 Dec 2026, TampuraWorldEnv.
+# GRID_TOP_M): a fixed 8.1 cm above TABLE_TOP_Z on every instance, Hani's
+# number, the tallest cup plus 1 cm; it bounds every class (CLASS_EXTENTS: the
+# tallest, e_cups_ud, is 7.19 cm).
+GRID_TOP_M = 0.081
 
 # D7 (ii): the home configuration q_home = their DEFAULT_ARM_POS
 # (tampura_environments/panda_utils/robot.py:36), read from their module at

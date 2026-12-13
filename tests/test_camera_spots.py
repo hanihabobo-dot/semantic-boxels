@@ -1,8 +1,9 @@
 """The camera spots above the height limit of the grid of cells (the full grid and
 voxbox), Hani 13 Dec 2026: "is that nessary, the look rn rwquires that its in a
-boxel?", "cant we just remove this requirement?".  The grid ends 1 cm above the
-tallest object, under the camera band, so the hand camera's view search takes
-its spots from the space above the grid, split as the run splits free space (in
+boxel?", "cant we just remove this requirement?".  The grid ends at a fixed
+height (BoxelTestEnv.GRID_TOP_M: 16 cm on our table, 8.1 cm on Find Die), low in
+or under the camera band, so the hand camera's view search also takes its spots
+from the space above the grid, split as the run splits free space (in
 cells; merged with --grid-merge on).  That space is for camera spots only: not in
 the registry, never a fact; a view found there names its configuration's
 stand-in viewpoint boxel, as the fixed camera's views do, and the executor's look

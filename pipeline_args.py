@@ -32,7 +32,7 @@ meanings are in the help text):
     FastDownward's search   --planner
     Plan B's search         --task-search
     free space and the      --baseline  --grid-scope  --grid-cell-cm
-      camera's segmentation --grid-hidden-rule  --grid-merge  --grid-height
+      camera's segmentation --grid-hidden-rule  --grid-merge
                             --depth-noise  --truth-tripwire
                             --uniform-cell-size  --min-boxel-size  --grid-look
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
@@ -582,16 +582,6 @@ def parse_pipeline_args(argv=None):
              "part is not searched (world/uniform_grid.py at HIDDEN_SHARE).  "
              "51pct (Hani 13 Dec): the same with more than 51 %%.  "
              "Refused without --grid-scope cells.")
-    # Hani 13 Dec 2026: the height limit of the grid of cells only.
-    parser.add_argument(
-        '--grid-height', choices=['tallest', 'tampura'], default='tallest',
-        help="With --grid-scope cells: how high the grid reaches.  tallest "
-             "(the default): 1 cm above the tallest of the objects the first "
-             "image shows and the target's model; on the Find Die bridge "
-             "8.1 cm on every instance, the tallest cup plus 1 cm.  tampura "
-             "(the Find Die bridge only): TAMPURA's band, 2 to 10 cm above "
-             "the table (tampura_bridge/task_spec.py GRID_BANDS).  tampura is "
-             "refused without --grid-scope cells.")
     # Hani 11 Dec 2026: the full grid's group look, an arm of its own ("it
     # runs alongside full grid single voxel look").
     parser.add_argument(
