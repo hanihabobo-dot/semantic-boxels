@@ -196,7 +196,12 @@ def make_execute_fn(their_env, cfg: EpisodeConfig):
             work = os.path.join(str(logger.run_dir), 'work')
             os.makedirs(work, exist_ok=True)
             os.chdir(work)
-            ledger_event('episode', seed=cfg.seed, scene_file=cfg.scene_file)
+            # The grid of cells only: G10r (tools/bridge_gates.py) reads here
+            # that the run asked for the cells domain; written only then, so
+            # every other episode row is the row it was before.
+            ledger_event('episode', seed=cfg.seed, scene_file=cfg.scene_file,
+                         **({'grid_scope': 'cells'}
+                            if cfg.switches.get('grid_scope') == 'cells' else {}))
             ledger_event('driver_clock', **cfg.driver)
             model = robot_utils.resolve_robot_model(robot, c)
             robot_utils.use_robot_model(model)
@@ -245,7 +250,8 @@ def make_execute_fn(their_env, cfg: EpisodeConfig):
                 domain_file = look_domain.domain_file(
                     cfg.switches.get('look'),
                     cfg.switches.get('m8', 'on') == 'on',         # path 9
-                    cfg.switches.get('pick_blockers', 'off') == 'on')   # Part A
+                    cfg.switches.get('pick_blockers', 'off') == 'on',   # Part A
+                    cells=cfg.switches.get('grid_scope', 'free') == 'cells')   # the full grid, voxbox
             else:
                 domain_file = m8_domain.domain_file(cfg.switches.get('m8', 'on') == 'on')
             gate_hooks.install(gate_hooks.GateConfig(
@@ -301,6 +307,9 @@ def make_execute_fn(their_env, cfg: EpisodeConfig):
             # TinyRenderer image.
             test_full_pipeline.main(
                 gui=cfg.vis, run_logger=logger, goal_kind='holding',
+                # main()'s refusals of the grid of cells only test this
+                # argument, not the parsed --baseline (test_full_pipeline.py).
+                baseline=cfg.switches.get('baseline', 'semantic'),
                 draw_boxel_overlays='boxels' in cfg.draw, overlay_bodies=False,
                 env=env, target_name=target[0],
                 oracle_phases=False,

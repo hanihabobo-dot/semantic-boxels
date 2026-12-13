@@ -190,6 +190,18 @@ def main():
     # the only camera; the option stays so that a command that names it
     # still parses.  Passed through and recorded always.
     ap.add_argument('--eye', choices=('arm',), default='arm')
+    # The full grid and voxbox on Find Die (Hani, 13 Dec 2026): the
+    # pipeline's own flags of the grid of cells only (pipeline_args), with
+    # its defaults; --grid-scope takes free and cells, cells being the one
+    # grid domain the bridge loads (look_domain.CELLS_FILE).  Passed through
+    # and recorded always; --grid-cell-cm only when given.  main() refuses
+    # the pairs it does not take (cells without --baseline uniform, cells
+    # without --look boxel or with an LW1 form, --grid-merge on without
+    # cells).
+    ap.add_argument('--baseline', choices=('semantic', 'uniform'), default='semantic')
+    ap.add_argument('--grid-scope', choices=('free', 'cells'), default='free')
+    ap.add_argument('--grid-merge', choices=('off', 'on'), default='off')
+    ap.add_argument('--grid-cell-cm', type=float, default=None)
     # Part A of tracks/shadows/PLAN_BLOCKED_PICK.md, by the rule of our own
     # table (pipeline_args._check_pick_blockers, applied right after
     # parse_args): unset, off (Hani, 6 Dec 2026); on without the boxel look
@@ -396,6 +408,14 @@ def main():
     cfg.switches['eye'] = a.eye                           # path 9, the arm camera only
     cfg.switches['lw1'] = a.lw1                           # Plan A, LW1's planning model; 'off' is written too
     cfg.switches['task_search'] = a.task_search           # Plan B, FF in the optimistic search; 'off' is written too
+    # The grid of cells only (the full grid; voxbox with --grid-merge on):
+    # 'semantic', 'free' and 'off' are written too; the cell size only when
+    # asked (a None cannot be passed as a pipeline flag).
+    cfg.switches['baseline'] = a.baseline
+    cfg.switches['grid_scope'] = a.grid_scope
+    cfg.switches['grid_merge'] = a.grid_merge
+    if a.grid_cell_cm is not None:
+        cfg.switches['grid_cell_cm'] = f"{a.grid_cell_cm:g}"
     cfg.driver = {'events': events, 'seed': config['global_seed'],
                   'rng_untouched': rng_untouched,
                   'pythonhashseed': os.environ.get('PYTHONHASHSEED')}
