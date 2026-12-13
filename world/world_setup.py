@@ -319,7 +319,8 @@ def first_observation(st, env):
         print(f"  [grid {uniform_grid.SCOPE}] {len(_cells)} unknown cells of "
               f"{env.uniform_grid_generator.cell_size:.3f} m by the first image's rays"
               + (", any ray hidden" if uniform_grid.HIDDEN_SHARE is None else
-                 f", more than {uniform_grid.HIDDEN_SHARE:.0%} of a slice hidden"))
+                 f", more than {uniform_grid.HIDDEN_SHARE:.0%} of "
+                 f"{'a slice' if uniform_grid.SHARE_PER_SLICE else 'the cell'} hidden"))
     elif uniform_grid.whole(env):
         # Hani 8 Dec: --grid-scope all.  Every hidden region (shadows and the
         # part the first image misses) becomes the whole lattice cells it
