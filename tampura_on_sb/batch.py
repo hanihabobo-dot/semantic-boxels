@@ -762,6 +762,7 @@ def episode_s(a, seed, stamp, arm='S', s_target=None):
         row['exit_reason'] = s.get('exit_reason')
         row['plan_count'] = s.get('plan_count')
         row['planning_s'] = s.get('total_planning_time_s')
+        row['merge_s'] = s.get('total_merge_time_s')    # voxbox's merge, outside planning_s (Hani 13 Dec 2026)
         row['status'] = 'success' if row['success'] else 'failure'
         rc_cfg = s.get('run_config') or {}
         first = (s.get('boxel_counts_per_replan') or [None])[0] or {}

@@ -482,6 +482,7 @@ def episode_o(a, rep, seed, order, scene_map, others, stall_rerun=False):
         ts = read_json(os.path.join(run_dir, 'timing_summary.json')) or {}
         rec['planning_s'] = ts.get('total_planning_time_s')
         rec['per_call_planning_s'] = ts.get('per_call_planning_time_s')
+        rec['merge_s'] = ts.get('total_merge_time_s')    # voxbox's merge, outside planning_s (Hani 13 Dec 2026)
         rec['plan_count'] = ts.get('plan_count')
         rec['exit_reason'] = ts.get('exit_reason')
         rec['n_sense_actions'] = ts.get('n_sense_actions')

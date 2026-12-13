@@ -77,6 +77,14 @@ def _truth_reads() -> dict:
     from console import truth_tripwire
     return truth_tripwire.summary()
 
+
+def _merge_times() -> list:
+    """Hani 13 Dec 2026, the merge timer: the seconds voxbox's merge of the
+    cells into boxels took before each plan call (world/voxbox.py
+    MERGE_TIMES); empty without --grid-merge on."""
+    from world import voxbox
+    return list(voxbox.MERGE_TIMES)
+
 QUIET = logging.WARNING
 NORMAL = logging.INFO
 VERBOSE = logging.DEBUG
@@ -712,6 +720,10 @@ def report_run_outcome(
         print(f"  Average per call         : {avg:.3f}s")
         per_call_str = ', '.join(f'{t:.3f}' for t in plan_times)
         print(f"  Per-call (s)             : [{per_call_str}]")
+    merge_times = _merge_times()
+    if merge_times:
+        print(f"  Cumulative merge time    : {sum(merge_times):.3f}s (voxbox's merge "
+              f"before each plan call, not in the planning time)")
 
     # Machine-readable summary alongside the full text log so multi-run
     # comparisons (baseline vs. stack feature, GUI vs. no-GUI, etc.)
@@ -766,6 +778,10 @@ def report_run_outcome(
                 "truth_reads": _truth_reads(),
                 "total_planning_time_s": round(total_plan_time, 3),
                 "per_call_planning_time_s": [round(t, 3) for t in plan_times],
+                # Hani 13 Dec 2026, the merge timer: voxbox's merge before each
+                # plan call, outside the planning time (0 and [] without it).
+                "total_merge_time_s": round(sum(merge_times), 3),
+                "per_call_merge_time_s": [round(t, 3) for t in merge_times],
                 # Audit #40: structured physics-vs-symbolic failure log
                 # so eval tooling (#9) can filter false-positive successes.
                 "physical_failures_per_action": physical_failures,

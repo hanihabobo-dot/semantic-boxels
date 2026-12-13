@@ -35,6 +35,7 @@ is that cell's own record; a bigger one is named after its first and last
 cell.
 """
 
+import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from world import uniform_grid
@@ -44,6 +45,11 @@ ON = False
 BOX_PREFIX = 'box_'
 _KIND = {'free': BoxelType.FREE_SPACE, 'occupied': BoxelType.OCCUPIED,
          'unknown': BoxelType.SHADOW}
+# Hani 13 Dec 2026, the merge timer (measurement only): the seconds each merge
+# took, one per plan call (regions()).  The run's summary sums them beside the
+# planner time, which leaves them out (console/run_logger.py,
+# total_merge_time_s).  Emptied by configure(), once per run.
+MERGE_TIMES: List[float] = []
 
 
 def configure(value) -> None:
@@ -53,6 +59,7 @@ def configure(value) -> None:
     if v not in ('on', 'off'):
         raise ValueError(f"--grid-merge must be on or off, got {value!r}")
     ON = v == 'on'
+    MERGE_TIMES.clear()
 
 
 def cell_type(rec, known_empty) -> tuple:
@@ -115,6 +122,7 @@ def regions(registry, grid, known_empty=()):
     same records with the cells replaced by the boxels (boxels())."""
     if not ON:
         return registry
+    t0 = time.perf_counter()                 # the merge timer (MERGE_TIMES)
     boxes, records = boxels(registry, grid, known_empty)
     out = BoxelRegistry()
     out.cell_grid = grid
@@ -146,6 +154,7 @@ def regions(registry, grid, known_empty=()):
         bd.cell_idx = cells_in(box)
         bd.cells = [records[c].id for c in bd.cell_idx]
         out.boxels[name] = bd
+    MERGE_TIMES.append(time.perf_counter() - t0)
     return out
 
 
