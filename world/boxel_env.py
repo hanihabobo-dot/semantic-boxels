@@ -1263,15 +1263,14 @@ class BoxelTestEnv(WorldPlacement):
                   f"table, {self.uniform_grid_generator._shape[2]} layers of cells")
 
     def _grid_xy_ranges(self):
-        """The grid's x and y ranges: the table window cut at the arm's flat
+        """The grid's x and y ranges: grid_window() cut at the arm's flat
         reach as the planner knows it (planning/streams.py REACH_LIMIT_M, or
         the scene's reach_envelope), measured from the base of the robot the
         planner plans for (uniform_grid.flat_reach_ranges).  The base is read
         from that body, as the planner's streams read it: a scene's
         _ROBOT_BASE_XY need not be its robot's (the Find Die bridge keeps
         ours).  Before the robot is loaded, the window as it is."""
-        x_range = tuple(self._SAFE_TABLE_X_RANGE)
-        y_range = tuple(self._SAFE_TABLE_Y_RANGE)
+        x_range, y_range = self.grid_window()
         if self.plan_robot_id is None:
             return x_range, y_range
         from planning.streams import REACH_LIMIT_M   # the planner's own limit, read here only
@@ -1280,6 +1279,14 @@ class BoxelTestEnv(WorldPlacement):
         base, _ = p.getBasePositionAndOrientation(
             self.plan_robot_id, physicsClientId=self.plan_client_id)
         return uniform_grid.flat_reach_ranges(x_range, y_range, base[:2], flat)
+
+    def grid_window(self):
+        """The x and y ranges the grid is cut from (--grid-xy, Hani 13 Dec
+        2026): the table window, _SAFE_TABLE_*_RANGE.  The Find Die bridge
+        has a second value; on our own table --grid-xy tampura is refused."""
+        if uniform_grid.GRID_XY != 'w':
+            raise SystemExit(f"--grid-xy {uniform_grid.GRID_XY} is for the Find Die bridge only")
+        return tuple(self._SAFE_TABLE_X_RANGE), tuple(self._SAFE_TABLE_Y_RANGE)
 
     def annotate_free_space_surface(self, free_boxels: List[BoxelData]) -> None:
         """

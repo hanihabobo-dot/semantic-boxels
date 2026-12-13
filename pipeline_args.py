@@ -32,7 +32,7 @@ meanings are in the help text):
     FastDownward's search   --planner
     Plan B's search         --task-search
     free space and the      --baseline  --grid-scope  --grid-cell-cm
-      camera's segmentation --grid-hidden-rule  --grid-merge
+      camera's segmentation --grid-hidden-rule  --grid-merge  --grid-xy
                             --depth-noise  --truth-tripwire
                             --uniform-cell-size  --min-boxel-size  --grid-look
     telemetry and counts    --telemetry  --no-telemetry  --world-counts
@@ -582,6 +582,16 @@ def parse_pipeline_args(argv=None):
              "part is not searched (world/uniform_grid.py at HIDDEN_SHARE).  "
              "51pct (Hani 13 Dec): the same with more than 51 %%.  "
              "Refused without --grid-scope cells.")
+    # Hani 13 Dec 2026: the x and y region of the grid of cells only.
+    parser.add_argument(
+        '--grid-xy', choices=['w', 'tampura'], default='w',
+        help="With --grid-scope cells: the x and y region the grid is cut "
+             "from, before the cut at the arm's flat reach.  w (the default): "
+             "the table window (on the Find Die bridge its window W).  tampura "
+             "(the Find Die bridge only): TAMPURA's visibility region, x from "
+             "0.37 m to their table's far edge minus 5 cm, y the table's whole "
+             "width (find_dice/env.py 89-100); a place stays inside the window.  "
+             "tampura is refused without --grid-scope cells.")
     # Hani 11 Dec 2026: the full grid's group look, an arm of its own ("it
     # runs alongside full grid single voxel look").
     parser.add_argument(

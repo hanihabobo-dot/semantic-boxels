@@ -91,6 +91,12 @@ TABLE_TOP_Z = 0.0
 # tallest, e_cups_ud, is 7.19 cm).
 GRID_TOP_M = 0.081
 
+# TAMPURA's visibility region in x and y (find_dice/env.py:89-100, SceneBelief.
+# visibility_aabb), the second value of --grid-xy (env_adapter.visibility_ranges):
+# x from 0.37 m to their table's far edge minus 0.05 m, y the table's whole width.
+VISIBILITY_X_LOW = 0.37
+VISIBILITY_X_FAR_MARGIN = 0.05
+
 # D7 (ii): the home configuration q_home = their DEFAULT_ARM_POS
 # (tampura_environments/panda_utils/robot.py:36), read from their module at
 # run time, never copied.

@@ -128,6 +128,23 @@ def configure_hidden_rule(rule) -> None:
     HIDDEN_SHARE = None if r == 'any' else HIDDEN_SHARES[r]
 
 
+# Hani 13 Dec 2026 (--grid-xy): the x and y region the grid of cells only is cut
+# from, before the cut at the arm's flat reach (BoxelTestEnv.grid_window).  'w',
+# the default: the table window (on Find Die its window W).  'tampura': TAMPURA's
+# visibility region on Find Die (tampura_bridge/env_adapter.py visibility_ranges);
+# refused on our own table.
+GRID_XY = 'w'
+
+
+def configure_xy(value) -> None:
+    """--grid-xy: 'w' (default) or 'tampura' (the Find Die bridge only)."""
+    global GRID_XY
+    v = str(value if value is not None else 'w').strip().lower()
+    if v not in ('w', 'tampura'):
+        raise ValueError(f"--grid-xy must be w or tampura, got {value!r}")
+    GRID_XY = v
+
+
 def configure(scope) -> None:
     """--grid-scope: 'free' (default), 'all' or 'cells'."""
     global SCOPE

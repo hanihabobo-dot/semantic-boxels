@@ -6,8 +6,9 @@ their World from its identity map (their world.objects and
 world.categories, the map their obs_from_camera_image applies, env.py:70-73)
 and builds the plan twin in a fresh DIRECT client with their own
 construction functions (the URDF, create_default_env, create_ycb).  It
-declares the D4 eye, the window W (free space, placement) and the height of
-the full grid and voxbox (GRID_TOP_M) from task_spec, gives the shadow
+declares the D4 eye, the window W (free space, placement), the height of
+the full grid and voxbox (GRID_TOP_M) and, with --grid-xy tampura, their
+x and y region (grid_window) from task_spec, gives the shadow
 caster their shortened table (BF#64) and points it at the plan twin
 (B3(c)), overrides the oracle to raise and
 update_object_positions as a counted no-op (G16), and reset() to raise.
@@ -24,6 +25,7 @@ from collections import Counter
 import numpy as np
 from pybullet_utils import bullet_client
 
+from world import uniform_grid
 from world.boxel_env import BoxelTestEnv
 from world.boxel_types import ObjectInfo
 from tampura_bridge import bridge_page, gate_hooks, task_spec
@@ -52,6 +54,22 @@ def shadow_table_ranges():
     cx, cy = pose[0][0], pose[0][1]
     return ((cx - width / 2.0, cx + width / 2.0),
             (cy - length / 2.0, cy + length / 2.0))
+
+
+def visibility_ranges():
+    """TAMPURA's visibility region in x and y as ((x_min, x_max), (y_min,
+    y_max)): find_dice/env.py:89-100 (SceneBelief.visibility_aabb) over their
+    table, panda_env_utils' TABLE_AABB at TABLE_POSE (the floor their
+    setup_world builds), read from their module: x from
+    task_spec.VISIBILITY_X_LOW to the table's far edge minus
+    task_spec.VISIBILITY_X_FAR_MARGIN, y the table's whole width.  On their
+    table x 0.37 to 0.815, y -0.61 to 0.61 (Hani 13 Dec 2026, --grid-xy)."""
+    from tampura_environments.panda_utils.panda_env_utils import (
+        TABLE_AABB, TABLE_POSE)
+    cx, cy = TABLE_POSE[0][0], TABLE_POSE[0][1]
+    return ((task_spec.VISIBILITY_X_LOW,
+             cx + TABLE_AABB.upper[0] - task_spec.VISIBILITY_X_FAR_MARGIN),
+            (cy + TABLE_AABB.lower[1], cy + TABLE_AABB.upper[1]))
 
 
 class PoselessObjectInfo(ObjectInfo):
@@ -195,6 +213,20 @@ class TampuraWorldEnv(BoxelTestEnv):
 
     def task_body_ids(self):
         return frozenset(self.objects[n].object_id for n in self.categories)
+
+    def grid_window(self):
+        """The x and y ranges the full grid and voxbox are cut from on Find
+        Die (--grid-xy, Hani 13 Dec 2026): w, the window W (D8); tampura,
+        their visibility region (visibility_ranges).  Either is then cut at
+        the arm's flat reach (BoxelTestEnv._grid_xy_ranges); a place stays
+        inside W (annotate_free_space_surface)."""
+        if uniform_grid.GRID_XY != 'tampura':
+            return tuple(self._SAFE_TABLE_X_RANGE), tuple(self._SAFE_TABLE_Y_RANGE)
+        x_range, y_range = visibility_ranges()
+        print(f"  [grid] --grid-xy tampura: their visibility region x {x_range[0]:.3f} "
+              f"to {x_range[1]:.3f}, y {y_range[0]:.3f} to {y_range[1]:.3f} m "
+              f"(find_dice/env.py 89-100), before the cut at the arm's flat reach")
+        return x_range, y_range
 
     # ----- G16 ------------------------------------------------------------
 

@@ -3508,6 +3508,11 @@ def main(gui=True, run_logger=None, scene_config=None,
     uniform_grid.configure_hidden_rule(getattr(args, 'grid_hidden_rule', 'any'))
     if uniform_grid.HIDDEN_SHARE is not None and uniform_grid.SCOPE != 'cells':
         raise SystemExit(f"--grid-hidden-rule {args.grid_hidden_rule} needs --grid-scope cells")
+    # Hani 13 Dec: --grid-xy, the x and y region of the grid of cells only
+    # (world/uniform_grid.py at GRID_XY); set every run.
+    uniform_grid.configure_xy(getattr(args, 'grid_xy', 'w'))
+    if uniform_grid.GRID_XY != 'w' and uniform_grid.SCOPE != 'cells':
+        raise SystemExit(f"--grid-xy {args.grid_xy} needs --grid-scope cells")
     # Hani 11 Dec: --grid-look group, the full grid's group look, an arm
     # beside the one-cell look (sensing/look_views.py); set every run.
     look_views.configure_grid_look(getattr(args, 'grid_look', 'cell'))
@@ -3797,6 +3802,8 @@ if __name__ == "__main__":
         run_config["grid_cell_cm"] = float(args.grid_cell_cm)
     if getattr(args, 'grid_hidden_rule', 'any') != 'any':                  # Hani 11 Dec; absent when any
         run_config["grid_hidden_rule"] = args.grid_hidden_rule
+    if getattr(args, 'grid_xy', 'w') != 'w':                               # Hani 13 Dec; absent when w
+        run_config["grid_xy"] = args.grid_xy
     if getattr(args, 'grid_look', 'cell') != 'cell':                      # Hani 11 Dec; absent for cell
         run_config["grid_look"] = args.grid_look
     if getattr(args, 'grid_merge', 'off') == 'on':                         # Hani 12 Dec, voxbox; absent when off
