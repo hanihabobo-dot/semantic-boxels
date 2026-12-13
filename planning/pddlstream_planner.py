@@ -796,11 +796,11 @@ class PDDLStreamPlanner:
             # cells or, with --grid-merge on, the boxels (world/voxbox.py).
             # Which of them an action can use is the planner's to find (Hani
             # 12 Dec: "we shouldnt get to decide. the planner does").
-            # --eye fixed (pose_belief.EYE_ONLY): a view pseudo-boxel, one per
-            # configuration a look is taken at, is no place, so it is not
-            # counted as one.  Every other run counts as before.
-            _told = sum(1 for f in init if f[0] == 'Boxel' and not (
-                pose_belief.EYE_ONLY and str(f[1]) in self.streams.view_boxel_ids))
+            # A view pseudo-boxel, one per configuration a look is taken at
+            # (--eye fixed, and the hand camera's views above the height limit,
+            # Hani 13 Dec 2026), is no place, so it is not counted as one.
+            _told = sum(1 for f in init if f[0] == 'Boxel'
+                        and str(f[1]) not in self.streams.view_boxel_ids)
             self.last_cells_told = {'told': _told}
             _word = 'boxels' if voxbox.ON else 'cells'
             print(f"  [grid {_word}] the planner is told {_told} places")

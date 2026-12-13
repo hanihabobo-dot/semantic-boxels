@@ -214,6 +214,8 @@ def check_preconditions(*, env, registry, robot_id, held_body_id, params,
         return None
     if arm_eye.fixed_only():            # --eye fixed: the camera is the table's, in no boxel
         return None
+    if uniform_grid.cells_only(env) and v.startswith(observe_views.VIEW_PREFIX):
+        return None     # the height limit's stand-in viewpoint boxel (look_views): the configuration is the view
     vb = registry.get_boxel(v)
     if vb is None:
         return f"viewpoint boxel {v} is not in the registry (config_for_boxel)"

@@ -3,7 +3,9 @@ look_views.py: where the camera goes for a look, and what a look reveals
 (path 9 of the dev tracks, BF#68; PLAN.md 3.3 and 3.4 of tracks/look).
 
 A look stands the wrist camera inside a viewpoint boxel, a FREE_SPACE boxel of
-the registry, at a pose this module chooses.  The choice is P5 of the plan, in
+the registry, at a pose this module chooses (the grid of cells only: also a
+camera spot above the grid's height limit, and the facts name the
+configuration's stand-in boxel instead, SPOT_PREFIX).  The choice is P5 of the plan, in
 two stages, with no randomness:
 
   stage 1 (analytic, no rendering): positions on a lattice inside the boxel,
@@ -51,15 +53,16 @@ executor are those of every run.
 import hashlib
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from world import interior_regions
 from world import uniform_grid       # --grid-scope cells (Hani 9 Dec): the grid of cells only
+from world import voxbox             # --grid-merge on (Hani 12 Dec): the camera spots merged
 from acting import robot_utils
-from world.boxel_data import BoxelType
+from world.boxel_data import BoxelData, BoxelType
 from sensing import arm_eye          # --eye fixed (Hani 12 Dec): the fixed camera's views
 from sensing.observe_views import (LOOK_IMAGE_MARGIN_PX, _quat, _render, lattice,
                            look_at_pose, view_boxel, wrist_render)
@@ -111,6 +114,15 @@ GRID_LOOK = 'cell'
 # Hani 11 Dec 2026, "make it 20": no group wider than this in x or y.
 LOOK_GROUP_MAX_SIDE_M = 0.20
 GROUP_PREFIX = 'grp_'
+# Hani 13 Dec 2026, the height limit of the grid of cells only (world/uniform_grid.py
+# GRID_HEIGHT; "cant we just remove this requirement?"): the grid ends under the
+# camera band, so the camera spots are taken from the space above it, up to the
+# grid's old top, split as the run splits free space (_camera_space).  Camera spots
+# only: no fact, cell or region, no ray test, no place, not in the registry.  A view
+# found there names its configuration's stand-in viewpoint boxel, as the fixed
+# camera's views do (observe_views.view_boxel).
+SPOT_PREFIX = 'spot_'
+SPOT_SPACE_TOP_M = 0.5                       # the grid's old top over the table
 
 
 def configure_grid_look(value) -> None:
@@ -696,9 +708,40 @@ class LookViews:
                                 name=config_name(goal.id, v.id, q)),
                     v.id, goal.id, reveals, cam_real)
 
+    def _camera_space(self, table_z: float) -> List[BoxelData]:
+        """The camera spots above the height limit (SPOT_PREFIX): the space
+        from the grid's top up to SPOT_SPACE_TOP_M over the table, in cells
+        of the grid's size over its x and y window (the full grid), merged by
+        voxbox's own rule into boxes when --grid-merge is on (voxbox.grow:
+        every spot is free, so the space is one box)."""
+        g = self.env.uniform_grid_generator
+        bottom = float(g.ws_max[2]) - table_z
+        if bottom >= SPOT_SPACE_TOP_M:
+            return []
+        space = uniform_grid.UniformGridGenerator(
+            table_z, cell_size=g.cell_size,
+            table_x_range=(float(g.ws_min[0]), float(g.ws_max[0])),
+            table_y_range=(float(g.ws_min[1]), float(g.ws_max[1])),
+            bottom=bottom, top=SPOT_SPACE_TOP_M)
+        cells = space.indices()
+        boxes = (voxbox.grow({i: ('free',) for i in cells}, cells) if voxbox.ON
+                 else [(i, i, ('free',)) for i in cells])
+        out = []
+        for first, last, _t in boxes:
+            name = SPOT_PREFIX + '_'.join(str(i) for i in first)
+            if last != first:
+                name += '_to_' + '_'.join(str(i) for i in last)
+            out.append(BoxelData(id=name, boxel_type=BoxelType.FREE_SPACE,
+                                 min_corner=space.cell_box(first)[0],
+                                 max_corner=space.cell_box(last)[1]))
+        return out
+
     def _free_boxels(self, registry, table_z: float):
         out = []
-        for b in registry.get_boxels_by_type(BoxelType.FREE_SPACE):
+        boxes = list(registry.get_boxels_by_type(BoxelType.FREE_SPACE))
+        if uniform_grid.cells_only(self.env):
+            boxes += self._camera_space(table_z)       # the height limit (Hani 13 Dec 2026)
+        for b in boxes:
             if float(b.max_corner[2]) < table_z + LOOK_BAND_CLEARANCE_M:
                 continue
             if float(b.min_corner[2]) > table_z + LOOK_BAND_TOP_M:
@@ -819,10 +862,17 @@ class LookViews:
                     self.last_stats['no_view'].append(goal.id)
         finally:
             self.views._set_arm(saved)
+        # The grid of cells only (the height limit, Hani 13 Dec 2026): a view's
+        # viewpoint boxel is its configuration's stand-in (observe_views.view_boxel),
+        # as with --eye fixed; the spot it was found in is in no fact.
+        stand_in = uniform_grid.cells_only(self.env)
+        if stand_in:
+            certs = [replace(c, boxel=view_boxel(c.config)) for c in certs]
         self.last_certs = certs
         self.last_stats['certified'] = len(certs)
-        facts = self._facts_of(certs, goals, current_config, registry,
-                               extent_classes or {}, place_cells or [])
+        facts = (([('Boxel', c.boxel) for c in certs] if stand_in else [])
+                 + self._facts_of(certs, goals, current_config, registry,
+                                  extent_classes or {}, place_cells or []))
         self.last_stats['build_s'] = time.perf_counter() - t_start
         return facts, self.last_stats
 

@@ -163,6 +163,10 @@ def full_grid(world, monkeypatch):
     saved = uniform_grid.SCOPE
     uniform_grid.configure('cells')
     world.env.use_uniform_grid = True
+    # The run's grid, 50 cm high: no space above it for camera spots (the height
+    # limit, Hani 13 Dec 2026: test_camera_spots), so the views here are found
+    # from the free cells these tests register.
+    world.env.uniform_grid_generator = uniform_grid.UniformGridGenerator(0.0, cell_size=S)
     monkeypatch.setattr(look_views, 'GRID_LOOK', 'group')
     yield world
     uniform_grid.configure(saved)
