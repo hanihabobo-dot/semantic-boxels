@@ -254,6 +254,9 @@ def wrist_observation(env, robot_id: int):
     dets = detect_objects_from_render(
         seg, buf, view, proj, names, cam[:2, 3], env.table_surface_height,
         no_footprint_completion=frozenset(names.values()))
+    keep = getattr(env, 'keep_points', None)    # --grid-scope cells: voxel info
+    if keep is not None:
+        keep(dets)
     return dets, (depth_m, seg, view, proj)
 
 

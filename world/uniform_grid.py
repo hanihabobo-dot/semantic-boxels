@@ -20,7 +20,8 @@ single-cube placements, coarse enough that the cell count stays bounded.
 import numpy as np
 from typing import Dict, List, Optional, Tuple
 
-from sensing.perception import SENSE_MARGINAL_BLOCKED_FRACTION
+from sensing.perception import (SENSE_MARGINAL_BLOCKED_FRACTION,
+                                first_surface_interceptors, sense_ray_slices)
 from world.boxel_data import BoxelData, BoxelType
 
 # Hani 8 Dec 2026 (after the meeting): with --grid-scope all the grid covers
@@ -429,15 +430,20 @@ def label_cells(env, registry, viz=None) -> None:
     occupied: it gets a record of its own (BoxelType.OCCUPIED, the whole
     cell, named cell_name), so the planner knows it.  Every occupied and
     every unknown cell names the seen blocks that stand in it (occupied_by):
-    the blocks whose box meets the cell under generate()'s own test, the one
-    that decides a cell is not free.  The free records are not touched (they
-    are cut when the other runs cut them, world/reboxelize.py).  Without the
-    grid of cells only, nothing."""
+    the blocks with depth points in the cell (point_cells; Hani 12 Dec:
+    occupied is "the voxels that hold the block's depth points", and a box
+    around them "shouldnt even exist").  The free records are not touched
+    (they are cut when the other runs cut them, world/reboxelize.py).
+    Without the grid of cells only, nothing."""
     if not cells_only(env):
         return
     grid = env.uniform_grid_generator
     registry.cell_grid = grid          # the lattice, for the planner's place facts
     blocks = registry.get_boxels_by_type(BoxelType.OBJECT)
+    holders: Dict[Tuple[int, int, int], List[str]] = {}
+    for b in blocks:
+        for c in point_cells(env, b):
+            holders.setdefault(c, []).append(str(b.id))
     free = {grid.index_at(b.center)
             for b in registry.get_boxels_by_type(BoxelType.FREE_SPACE)}
     unknown = {}
@@ -452,8 +458,7 @@ def label_cells(env, registry, viz=None) -> None:
         if idx in free and idx not in unknown:
             continue
         lo, hi = grid.cell_box(idx)
-        by = [str(b.id) for b in blocks
-              if np.all(hi >= b.min_corner) and np.all(lo <= b.max_corner)]
+        by = holders.get(idx, [])
         if idx in unknown:
             changed = unknown[idx].occupied_by != by
             unknown[idx].occupied_by = by
@@ -479,6 +484,94 @@ def label_cells(env, registry, viz=None) -> None:
             registry.remove_boxel(name)
             if viz is not None:
                 viz.remove_boxel_viz(name)
+
+
+def point_cells(env, bd) -> List[Tuple[int, int, int]]:
+    """Voxel info (sensing/perception.py VOXEL_INFO): the cells of the
+    lattice that hold some of the depth points of ``bd``'s object, where the
+    belief has the object now (env.points_of), in lattice order."""
+    pts = env.points_of(bd)
+    if pts is None or not len(pts):
+        return []
+    grid = env.uniform_grid_generator
+    idx = np.floor((np.asarray(pts, dtype=float) - grid.ws_min)
+                   / grid.cell_size).astype(int)
+    ok = np.all((idx >= 0) & (idx < np.asarray(grid._shape)), axis=1)
+    return sorted({tuple(int(v) for v in r) for r in idx[ok]})
+
+
+def point_cell_boxes(env, objects) -> List[BoxelData]:
+    """Voxel info: one box per cell that holds depth points of one of
+    ``objects`` (point_cells), the whole cell CELL_INSET smaller, so the free
+    cells (generate) leave out exactly those cells."""
+    grid = env.uniform_grid_generator
+    out = []
+    for idx in sorted({c for b in objects for c in point_cells(env, b)}):
+        lo, hi = grid.cell_box(idx)
+        out.append(BoxelData(boxel_type=BoxelType.OCCUPIED,
+                             min_corner=lo + CELL_INSET, max_corner=hi - CELL_INSET))
+    return out
+
+
+def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
+    """Voxel info: the unknown cells of the lattice by the camera's rays on one
+    image (Hani 12 Dec: "if the voxel is partial hidden, i.e. some ray got
+    blocked before it reached it that that boxel is hidden. that is the only
+    defintion of hiden. which object blocked that ray is the object that is
+    the occluder. if we dont know that object we dont know the occluder").
+
+    Every cell is sampled as a look samples a region (sense_ray_slices).  A
+    point is hidden when it lies outside the image or the depth image has a
+    surface in front of it (first_surface_interceptors): where a ray stops
+    comes from the depth image and which object stopped it from our own
+    segmentation, so nothing is traced in the simulated scene (Daniel, 13
+    Dec; Hani: "he is correct").  A cell is unknown when any of its points is
+    hidden (--grid-hidden-rule any, the default) or, with 5pct
+    (HIDDEN_SHARE), when more than that share of one slice's points is.  Its
+    occluder is the named object that stopped most of its rays, none when no
+    named object stopped one.  One SHADOW record per unknown cell, as
+    unknown_cells makes them, in lattice order."""
+    grid = env.uniform_grid_generator
+    cells = grid.indices()
+    if not cells:
+        return []
+    cs = float(grid.cell_size)
+    slices, _ = sense_ray_slices(np.zeros(3), np.full(3, cs))
+    names = {info.object_id: n for n, info in env.objects.items()
+             if n not in ('plane', 'table', 'robot')}
+    ids = list(names)
+    los = np.array([grid.cell_box(i)[0] for i in cells], dtype=float)
+    n = len(cells)
+    any_hidden = np.zeros(n, dtype=bool)
+    worst = np.zeros(n)
+    votes = np.zeros((n, len(ids)), dtype=int)
+    for sl in slices:
+        off = np.asarray(sl.points, dtype=float)       # a cell at the origin
+        k = len(off)
+        pts = (los[:, None, :] + off[None, :, :]).reshape(-1, 3)
+        icp, hids, in_view = first_surface_interceptors(pts, depth_m, seg, view, proj)
+        icp = np.asarray(icp, dtype=bool).reshape(n, k)
+        hidden = ~np.asarray(in_view, dtype=bool).reshape(n, k) | icp
+        any_hidden |= hidden.any(axis=1)
+        worst = np.maximum(worst, hidden.sum(axis=1) / float(k))
+        hids = np.asarray(hids).reshape(n, k)
+        for j, bid in enumerate(ids):
+            votes[:, j] += np.count_nonzero(icp & (hids == bid), axis=1)
+    unknown = (worst > HIDDEN_SHARE) if HIDDEN_SHARE is not None else any_hidden
+    table_z = float(grid.ws_min[2])
+    out: List[BoxelData] = []
+    for ci in np.nonzero(unknown)[0]:
+        idx = cells[ci]
+        lo, hi = grid.cell_box(idx)
+        occ = (names[ids[int(np.argmax(votes[ci]))]]
+               if ids and votes[ci].max() > 0 else None)
+        out.append(BoxelData(
+            id=grid.cell_name(idx), boxel_type=BoxelType.SHADOW,
+            min_corner=lo + CELL_INSET, max_corner=hi - CELL_INSET,
+            created_by_boxel_id=occ, created_by_object=occ,
+            on_surface='table' if idx[2] == 0 else None,
+            surface_z=table_z))
+    return out
 
 
 def cells_with(registry, obj_id) -> List[BoxelData]:

@@ -26,7 +26,17 @@ def _grid():
 
 def _env(scope='all'):
     ug.configure(scope)
-    return SimpleNamespace(use_uniform_grid=True, uniform_grid_generator=_grid())
+    return SimpleNamespace(use_uniform_grid=True, uniform_grid_generator=_grid(),
+                           points_of=_box_points)
+
+def _box_points(bd):
+    """Stage 2 (Hani 13 Dec 2026, voxel info): a block's depth points, a lattice
+    about 1 cm apart through its box, inside it by a hair (so a cell the box
+    only touches holds none)."""
+    lo = np.asarray(bd.min_corner, dtype=float) + 1e-6
+    hi = np.asarray(bd.max_corner, dtype=float) - 1e-6
+    axes = [np.linspace(a, b, min(40, int(np.ceil((b - a) / 0.01)) + 1)) for a, b in zip(lo, hi)]
+    return np.stack(np.meshgrid(*axes, indexing='ij'), -1).reshape(-1, 3)
 
 
 def _box(kind, lo, hi, **kw):

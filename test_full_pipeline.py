@@ -136,6 +136,7 @@ from acting import slip_fixes
 from world import interior_regions   # BF#65 option 1 (D6, M2): the region under a cover
 from world import uniform_grid       # --grid-scope all (Hani 8 Dec): the grid over the whole workspace
 from world import voxbox             # --grid-merge on (Hani 12 Dec): the planner gets the cells merged
+from sensing import perception as _perception   # --grid-scope cells (Hani 13 Dec): VOXEL_INFO
 from console import truth_tripwire   # --truth-tripwire: which code reads the simulator's true state
 
 # BF#59 carry_trapezoid (proposals/carry_motion.md 2.2, with loss_dynamics'
@@ -1358,6 +1359,20 @@ def initial_home_readback(st):
                   f"(max |dq| {np.max(np.abs(_q0 - st.setup.planner.home_config.joint_positions)):.2e} rad)")
 
 
+def _refresh_plan_ids(st, env) -> None:
+    """--grid-scope cells (Hani 13 Dec 2026): sync_to_plan_client gives each
+    registered block the box of its depth points as its plan twin, a new
+    body, so the planner's ids follow it.  In place: the planner and its
+    streams hold this dict.  Without --grid-scope cells the ids never change."""
+    ids = st.setup.object_body_ids
+    for name, info in env.objects.items():
+        if name in ids and info.object_id in env._gui_to_plan:
+            ids[name] = env.plan_body_id(info.object_id)
+    for boxel in st.setup.registry.boxels.values():
+        if boxel.object_name and boxel.object_name in ids:
+            ids[boxel.id] = ids[boxel.object_name]
+
+
 def _integrity_after(st, env, label: str) -> bool:
     """Run the world-integrity monitor after an executed action and
         react (#P2 (a)): a goal-critical object that left the belief
@@ -1402,6 +1417,7 @@ def _integrity_after(st, env, label: str) -> bool:
     # runtime plan_motion re-solve runs before the next sync): a body
     # registered a moment ago was parked below the table until now.
     env.sync_to_plan_client(held_body_id=_held_twin, registry=st.setup.registry)
+    _refresh_plan_ids(st, env)
     knocked = {e["object"] for e in events if e["kind"] == "knocked_off_table"}
     critical = knocked & set(st.setup.planner_target_objects)
     if critical:
@@ -1670,6 +1686,7 @@ def plan_or_stop(st, env, execution):
         held_body_id=(env.objects[st.round.held_obj_name].object_id
                       if st.round.held_obj_name is not None else None),
         registry=st.setup.registry)
+    _refresh_plan_ids(st, env)
     plan_t0 = time.perf_counter()
     st.round.plan = st.setup.planner.plan(
         target_objects=st.setup.planner_target_objects,
@@ -3499,6 +3516,9 @@ def main(gui=True, run_logger=None, scene_config=None,
     # Hani 12 Dec: --grid-merge on, voxbox: the cells merged into boxels for
     # the planner (world/voxbox.py); set every run.
     voxbox.configure(getattr(args, 'grid_merge', 'off'))
+    # Hani 12-13 Dec: with --grid-scope cells the labels come from voxel
+    # information only (sensing/perception.py at VOXEL_INFO); set every run.
+    _perception.VOXEL_INFO = uniform_grid.SCOPE == 'cells'
     if voxbox.ON and uniform_grid.SCOPE != 'cells':
         raise SystemExit("--grid-merge on needs --baseline uniform --grid-scope cells")
     if voxbox.ON and look_views.GRID_LOOK == 'group':
@@ -3573,6 +3593,7 @@ def main(gui=True, run_logger=None, scene_config=None,
     # plan client — pose it from the belief first, exactly as the loop
     # does before every plan(), so the artefact is the planner's init.
     env.sync_to_plan_client(registry=st.setup.registry)
+    _refresh_plan_ids(st, env)
     if stop_before_planning:
         # #P4 B3(c): B2's deliverable stops here, before any plan() call
         # (and before the problem export, which runs _build_init).

@@ -193,6 +193,9 @@ def _run(unknown_shadows, plans, seconds, held_body_id=None, belief=None,
         # --grid-merge (Hani 12 Dec, voxbox): the rounds give the planner its
         # places; off here, so the registry itself
         'voxbox': voxbox,
+        # stage 2 (Hani 13 Dec, voxel info): the planner's ids follow the
+        # depth-box twins after the sync; a no-op here (no twins)
+        '_refresh_plan_ids': _ignore,
         'args': types.SimpleNamespace(max_plan_time=60.0, log_level='quiet',
                                       planner='default'),
     }

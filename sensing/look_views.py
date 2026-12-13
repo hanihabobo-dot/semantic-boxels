@@ -181,12 +181,21 @@ def _corners_and_centre(lo, hi) -> np.ndarray:
     return np.array(pts, dtype=float)
 
 
+def _region_tol() -> float:
+    """A region's tolerance: the sense's share; with --grid-scope cells the
+    label rule's (Hani 12-13 Dec 2026: any hidden point by default, more than
+    5 % of a slice with --grid-hidden-rule 5pct), as the look judges it."""
+    if uniform_grid.SCOPE == 'cells':
+        return uniform_grid.HIDDEN_SHARE or 0.0
+    return LOOK_TOL_REGION
+
+
 def region_goal(boxel) -> LookGoal:
     lo = np.asarray(boxel.min_corner, dtype=float)
     hi = np.asarray(boxel.max_corner, dtype=float)
     slices, _ = sense_ray_slices(lo, hi)
     return LookGoal(boxel.id, 'region', lo, hi, [s.points for s in slices],
-                    LOOK_TOL_REGION, 0, _corners_and_centre(lo, hi))
+                    _region_tol(), 0, _corners_and_centre(lo, hi))
 
 
 def group_goal(members: Sequence[LookGoal]) -> LookGoal:
@@ -478,7 +487,8 @@ class LookViews:
                 if goal.kind == 'object' and bid == goal.id:
                     continue
                 body_hit = segment_aabb_hit_mask(cam_pos, pts, lo, hi)
-                if goal.kind == 'region' and _overlaps(lo, hi, goal.lo, goal.hi):
+                if (goal.kind == 'region' and uniform_grid.SCOPE != 'cells'
+                        and _overlaps(lo, hi, goal.lo, goal.hi)):
                     body_hit &= ~points_in_box(pts, lo, hi)
                 hit |= body_hit
             n = len(pts)
@@ -617,6 +627,11 @@ class LookViews:
         cut from a shadow touches its caster, so a view from the caster's
         side is a view through the caster (PLAN.md 11.14)."""
         out: Dict[int, Optional[tuple]] = {}
+        if goal.kind != 'object' and uniform_grid.SCOPE == 'cells':
+            # Hani 12-13 Dec 2026 (--grid-scope cells): no body is a region's
+            # content; a body in a cell hides the points behind its surface
+            # (a movable blocker), as in the look and at the first image.
+            return out
         # BF#65 (track/evalfinal, 2026-11-19): the cover standing over an interior region hides it
         # and is never its content, so the view counts it as a movable blocker (blocks_look_at)
         cover = (interior_regions.standing_cover_of(registry, registry.get_boxel(goal.id))

@@ -391,6 +391,9 @@ class ObjectDetection:
     # Pick fix A: the cloud's extreme xy points (see OUTLINE_XY and
     # OUTLINE_TOP_DEPTH); None unless OUTLINE_XY.
     outline_xy: Optional[np.ndarray] = None
+    # Voxel info (VOXEL_INFO, --grid-scope cells): the world points of the
+    # object's depth pixels; None otherwise.
+    points: Optional[np.ndarray] = None
 
     @property
     def est_center(self) -> np.ndarray:
@@ -518,6 +521,15 @@ def unproject_depth_pixels(rows, cols, depth_values,
     return world[:, :3] / world[:, 3:4]
 
 
+# Hani 12-13 Dec 2026 (--grid-scope cells: the full grid and voxbox): labels
+# from voxel information only.  An object's box is the plain min and max of its
+# depth points, with no square footprint and no rest on the support ("its fine
+# if you keep it like that. why the stretching?", "also unnssary"), and the
+# detection keeps the points (ObjectDetection.points) for the cells they lie in
+# (world/uniform_grid.py point_cells).  Set every run by test_full_pipeline.
+VOXEL_INFO = False
+
+
 def detect_objects_from_render(seg_mask: np.ndarray,
                                depth_buffer: np.ndarray,
                                view_matrix, projection_matrix,
@@ -548,7 +560,8 @@ def detect_objects_from_render(seg_mask: np.ndarray,
     Both priors only ever GROW the box — estimates stay conservative for
     "could something hide behind/inside this" reasoning, and the
     execution layer sizes grippers from its own live sensing, not from
-    these estimates.
+    these estimates.  With VOXEL_INFO neither prior applies: the box is the
+    plain min and max of the points, and the points ride on the detection.
     """
     seg = np.asarray(seg_mask)
     height, width = seg.shape
@@ -567,7 +580,7 @@ def detect_objects_from_render(seg_mask: np.ndarray,
         outline_xy = _cloud_outline(pts, est_max[2]) if OUTLINE_XY else None
         top = pts[pts[:, 2] >= est_max[2] - TOP_FACE_BAND, :2]
         fit = min_area_rect(top) if len(top) >= YAW_MIN_TOP_PIXELS else None
-        if name not in no_footprint_completion:
+        if name not in no_footprint_completion and not VOXEL_INFO:
             away = (est_min[:2] + est_max[:2]) / 2.0 - cam_xy
             ext_x = est_max[0] - est_min[0]
             ext_y = est_max[1] - est_min[1]
@@ -586,7 +599,7 @@ def detect_objects_from_render(seg_mask: np.ndarray,
             est_min=est_min, est_max=est_max,
             pixel_steps=_pixel_steps(rows, cols, depth_buffer, view_matrix,
                                      projection_matrix, width, height),
-            raw_xy_ext=raw_xy_ext)
+            raw_xy_ext=raw_xy_ext, points=pts if VOXEL_INFO else None)
         if outline_xy is not None:
             det.outline_xy = outline_xy
         if fit is not None:
@@ -596,7 +609,8 @@ def detect_objects_from_render(seg_mask: np.ndarray,
             det.rect_center = centre
             det.body_extents = np.array([ext[0], ext[1], 0.0])
         detections[name] = det
-    _rest_on_support(detections, support_z)
+    if not VOXEL_INFO:
+        _rest_on_support(detections, support_z)
     for det in detections.values():
         if det.body_extents is not None:
             det.body_extents[2] = float(det.est_max[2] - det.est_min[2])

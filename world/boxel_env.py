@@ -21,7 +21,9 @@ from console import gui_page           # the page beside our own window (display
 from world.boxel_types import ObjectInfo, CameraObservation
 from world.boxel_data import BoxelData, BoxelType
 from sensing.perception import ObjectDetection, detect_objects_from_render
+from sensing import perception as _perception   # VOXEL_INFO, read at call time
 from world import own_eye
+from world import uniform_grid                  # point_cell_boxes (voxel info)
 from world.shadow_calculator import ShadowCalculator
 from world.free_space import FreeSpaceGenerator
 from world.uniform_grid import UniformGridGenerator
@@ -313,6 +315,13 @@ class BoxelTestEnv(WorldPlacement):
         p.setAdditionalSearchPath(pybullet_data.getDataPath(),
                                   physicsClientId=self.plan_client_id)
         self._gui_to_plan: Dict[int, int] = {}
+        # Voxel info (sensing/perception.py VOXEL_INFO): each object's depth
+        # points from its last detection, with that detection's box centre
+        # (points_of), and the plan client's box twins (_depth_twin): name ->
+        # (body id, extents), executing body id -> its true model's twin.
+        self.depth_points: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+        self._depth_twins: Dict[str, Tuple[int, np.ndarray]] = {}
+        self._true_twin: Dict[int, int] = {}
         # How each URDF was loaded, by the executing body's id: loadURDF's
         # (args, kwargs).  The own segmentation's self filter loads the
         # robot's entry into a client of its own (world/own_eye.py).
@@ -545,6 +554,43 @@ class BoxelTestEnv(WorldPlacement):
     # The reason is above; no measurement on record.
     _PLAN_CLIENT_PARK = [5.0, 5.0, -5.0]
 
+    def _depth_twin(self, name: str, gid: int, bd) -> int:
+        """Voxel info: the plan client's twin of executing body ``gid`` is a
+        box of its object's depth points, ``bd``'s min and max, not its true
+        model (Hani 13 Dec: "yes it should be from depth otherwise its
+        cheating").  A new box when the extents change; an old box and the
+        true model's twin stay parked at _PLAN_CLIENT_PARK (no body is
+        removed, so no id is reused).  _gui_to_plan follows, so every later
+        plan_body_id is the box.  Without ``bd`` the true twin, parked by
+        the caller.  Returns the twin's id."""
+        park = list(self._PLAN_CLIENT_PARK)
+        true_pid = self._true_twin.setdefault(gid, self._gui_to_plan[gid])
+        old = self._depth_twins.get(name)
+        if bd is None:
+            if old is not None:
+                p.resetBasePositionAndOrientation(old[0], park, [0, 0, 0, 1],
+                                                  physicsClientId=self.plan_client_id)
+            self._gui_to_plan[gid] = true_pid
+            return true_pid
+        ext = np.maximum(np.asarray(bd.max_corner, dtype=float)
+                         - np.asarray(bd.min_corner, dtype=float), 2e-3)
+        if old is None or np.any(np.abs(old[1] - ext) > 1e-4):
+            for stale in ([true_pid] + ([old[0]] if old is not None else [])):
+                p.resetBasePositionAndOrientation(stale, park, [0, 0, 0, 1],
+                                                  physicsClientId=self.plan_client_id)
+            half = (ext / 2.0).tolist()
+            col = p.createCollisionShape(p.GEOM_BOX, halfExtents=half,
+                                         physicsClientId=self.plan_client_id)
+            vis = p.createVisualShape(p.GEOM_BOX, halfExtents=half,
+                                      rgbaColor=[0.6, 0.6, 0.6, 1.0],
+                                      physicsClientId=self.plan_client_id)
+            box = p.createMultiBody(baseMass=0.0, baseCollisionShapeIndex=col,
+                                    baseVisualShapeIndex=vis, basePosition=park,
+                                    physicsClientId=self.plan_client_id)
+            self._depth_twins[name] = (box, ext)
+        self._gui_to_plan[gid] = self._depth_twins[name][0]
+        return self._gui_to_plan[gid]
+
     def sync_to_plan_client(self, held_body_id: Optional[int] = None,
                             registry=None) -> None:
         """Mirror the robot's state into the plan client.
@@ -597,6 +643,10 @@ class BoxelTestEnv(WorldPlacement):
                         pid, pos, orn, physicsClientId=self.plan_client_id)
                     continue
                 orn = [0.0, 0.0, 0.0, 1.0]
+                if _perception.VOXEL_INFO:
+                    # Voxel info: the box of the object's depth points
+                    # (_depth_twin), axis aligned as their min and max are.
+                    pid = self._depth_twin(name, gid, registry.get_boxel(name))
                 if gid == held_body_id and ee_pos is not None:
                     pos = [float(v) for v in ee_pos]
                 else:
@@ -608,7 +658,7 @@ class BoxelTestEnv(WorldPlacement):
                     # turned by it in the plan client, so the motion check
                     # meets its corners where the belief puts them.  Without
                     # a fitted yaw it stands at 0, as before.
-                    if self.PLAN_TWIN_YAW:
+                    if self.PLAN_TWIN_YAW and not _perception.VOXEL_INFO:
                         orn = believed_orientation(bd, orn)
                 p.resetBasePositionAndOrientation(
                     pid, pos, orn,
@@ -1074,6 +1124,15 @@ class BoxelTestEnv(WorldPlacement):
                 surface_z=table_z,
             ))
 
+        if _perception.VOXEL_INFO:
+            # Voxel info: no shadow boxes.  Hidden space is the cells the
+            # camera's rays do not reach, read from the depth image and our
+            # own segmentation (world/uniform_grid.py ray_unknown_cells); no
+            # ray is traced in the simulated scene (Daniel, 13 Dec: "Rays that
+            # continue past an object's back corners run through space the
+            # camera can't see"; Hani: "he is correct").
+            return object_boxels
+
         # Compute shadows; mark casters as occluders.
         # audit #49 — tray (is_tray=True) is a support surface, not an
         # occluder.  Skip it as a shadow CASTER so no shadow_of_tray
@@ -1156,6 +1215,13 @@ class BoxelTestEnv(WorldPlacement):
         on each cell flip as objects are revealed/moved.
         """
         if self.use_uniform_grid:
+            if _perception.VOXEL_INFO:
+                # Voxel info: an object keeps out of the free space the cells
+                # its depth points lie in, not the cells its box meets.
+                objects = [b for b in known_boxels if b.boxel_type == BoxelType.OBJECT]
+                known_boxels = ([b for b in known_boxels
+                                 if b.boxel_type != BoxelType.OBJECT]
+                                + uniform_grid.point_cell_boxes(self, objects))
             return self.uniform_grid_generator.generate(
                 known_boxels, visualize
             )
@@ -1411,7 +1477,29 @@ class BoxelTestEnv(WorldPlacement):
             body_id_to_name, self.camera_position[:2],
             self.table_surface_height,
             no_footprint_completion=trays)
+        self.keep_points(detections)
         return detections, rgb_image, depth_buffer, seg_mask
+
+    def keep_points(self, detections) -> None:
+        """Voxel info: every detection refreshes the points of the objects it
+        saw (points_of): this env's own images and the arm camera's
+        (observe_views.wrist_observation)."""
+        if not _perception.VOXEL_INFO:
+            return
+        for name, det in detections.items():
+            if det.points is not None:
+                self.depth_points[name] = (det.points, det.est_center)
+
+    def points_of(self, bd) -> Optional[np.ndarray]:
+        """Voxel info: the depth points of boxel ``bd``'s object where the
+        belief has the object now: the points of its last detection, moved as
+        far as its box moved since (a put-down moves the box).  None when no
+        detection holds points for it."""
+        got = self.depth_points.get(bd.object_name or bd.id)
+        if got is None:
+            return None
+        pts, centre = got
+        return pts + (np.asarray(bd.center, dtype=float) - centre)
 
     def _depth_buffer_to_meters(self, depth_buffer: np.ndarray) -> np.ndarray:
         """Convert depth buffer values to meters."""
@@ -1533,6 +1621,9 @@ class BoxelTestEnv(WorldPlacement):
             print(f"  solver_iters: numSolverIterations {_n} on our world "
                   f"after reset (client {self.client_id})")
         self._gui_to_plan.clear()
+        self.depth_points.clear()
+        self._depth_twins.clear()
+        self._true_twin.clear()
         self._urdf_loads.clear()
         # The own segmentation's eye (its caches, its robot model) belongs
         # to the world just cleared; the next image builds it for this one.

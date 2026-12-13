@@ -232,7 +232,11 @@ def first_observation(st, env):
     # the robot can safely place things.
     print("\n--- Phase 2: Calculating Boxels ---")
     _rule = None
-    if st.setup.eye == 'arm':
+    # Voxel info (Hani 12-13 Dec, --grid-scope cells): the unknown cells come
+    # from this first image's rays alone (below); no shadow, no unseen part,
+    # no seen rule.
+    _voxel = uniform_grid.cells_only(env)
+    if st.setup.eye == 'arm' and not _voxel:
         # The seen rule (arm_eye.SEEN_WHEN_NO_ROOM) acts on this first picture
         # only: on its shadows, cast in the scan below, and on its unseen
         # space, in the unseen space's window.  None when it is off or the
@@ -248,7 +252,7 @@ def first_observation(st, env):
         if _rule is not None:
             env.shadow_calculator.seen_rule = None
     all_known = obs.boxels
-    if st.setup.eye == 'arm':
+    if st.setup.eye == 'arm' and not _voxel:
         # Path 9, --eye arm (PLAN 11.16): the part of the safe window the
         # first image does not show joins the known boxels as hidden regions,
         # as high as arm_eye.unseen_height says and split no finer than the
@@ -278,7 +282,7 @@ def first_observation(st, env):
             print(f"  [eye] over the {arm_eye.HIDDEN_MAX_SIDE_M * 100:.0f} cm limit and kept "
                   f"whole (the minimum boxel size, "
                   f"{arm_eye.min_boxel_side(env) * 100:.1f} cm, allows no halving): {_long}")
-    if arm_eye.fixed_only():
+    if arm_eye.fixed_only() and not _voxel:
         # --eye fixed: the part of the safe window the fixed camera's first
         # image does not show is hidden too, by the arm camera's own rule
         # (arm_eye.unseen_boxels; no seen rule here).
@@ -289,7 +293,25 @@ def first_observation(st, env):
         all_known = all_known + _unseen
         print(f"  [eye] {len(_unseen)} unseen regions: the part of the table "
               f"the fixed camera's first image does not show")
-    if uniform_grid.whole(env):
+    if _voxel:
+        # Every cell judged on this first image by the camera's rays: where a
+        # ray stops comes from the depth image, which object stopped it from
+        # our own segmentation (uniform_grid.ray_unknown_cells).  A block is
+        # an occluder when it hides some cell.
+        _view, _proj = env._view_and_projection_matrices()
+        _cells = uniform_grid.ray_unknown_cells(env, obs.depth_image, obs.seg_mask,
+                                                _view, _proj)
+        _by = {c.created_by_object for c in _cells if c.created_by_object}
+        for b in all_known:
+            if b.boxel_type == BoxelType.OBJECT:
+                b.is_occluder = b.id in _by
+                b.shadow_boxel_ids = [c.id for c in _cells if c.created_by_object == b.id]
+        all_known = all_known + _cells
+        print(f"  [grid {uniform_grid.SCOPE}] {len(_cells)} unknown cells of "
+              f"{env.uniform_grid_generator.cell_size:.3f} m by the first image's rays"
+              + (", any ray hidden" if uniform_grid.HIDDEN_SHARE is None else
+                 f", more than {uniform_grid.HIDDEN_SHARE:.0%} of a slice hidden"))
+    elif uniform_grid.whole(env):
         # Hani 8 Dec: --grid-scope all.  Every hidden region (shadows and the
         # part the first image misses) becomes the whole lattice cells it
         # shares volume with; free space below is the cells left over.

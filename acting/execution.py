@@ -2698,9 +2698,13 @@ def register_new_detections(*, env, registry, belief, viz, detections,
             if _following:
                 # Path 9, --eye arm: cast from the camera that took the image.
                 env.shadow_calculator.camera_position = arm_eye.view_pose(_view)[:3, 3]
-            shadow_parts = env.shadow_calculator.calculate_shadow_boxel(
-                obj_bd, obstacles,
-                physics_client=env.shadow_raycast_client)
+            # Hani 13 Dec 2026 (--grid-scope cells): no rays traced in the
+            # true scene (Daniel's mail).  A body found later adds no unknown
+            # cells: every cell it hides now is unknown already or was seen.
+            shadow_parts = [] if uniform_grid.cells_only(env) else \
+                env.shadow_calculator.calculate_shadow_boxel(
+                    obj_bd, obstacles,
+                    physics_client=env.shadow_raycast_client)
             if shadow_parts:
                 obj_bd.is_occluder = True
             # --grid-scope all: the new fragments as the whole unknown cells
@@ -3700,7 +3704,9 @@ def _register_discovered_bodies(
             # (the hand is empty: sense needs handempty).
             if env.shadow_raycast_client is not None:
                 env.sync_to_plan_client(registry=registry)
-            shadow_parts = \
+            # Hani 13 Dec 2026 (--grid-scope cells): no true-scene rays, as
+            # for a body found the first time (register_new_detections).
+            shadow_parts = [] if uniform_grid.cells_only(env) else \
                 env.shadow_calculator.calculate_shadow_boxel(
                     obj_bd, other_solids,
                     physics_client=env.shadow_raycast_client)
