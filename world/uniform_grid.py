@@ -20,8 +20,10 @@ single-cube placements, coarse enough that the cell count stays bounded.
 import numpy as np
 from typing import Dict, List, Optional, Tuple
 
-from sensing.perception import (SENSE_MARGINAL_BLOCKED_FRACTION,
-                                first_surface_interceptors, sense_ray_slices)
+from sensing.perception import (SENSE_MARGINAL_BLOCKED_FRACTION, TOP_FACE_BAND,
+                                YAW_MIN_TOP_PIXELS, canonical_yaw,
+                                first_surface_interceptors, min_area_rect,
+                                sense_ray_slices)
 from world.boxel_data import BoxelData, BoxelType
 
 # Hani 8 Dec 2026 (after the meeting): with --grid-scope all the grid covers
@@ -558,7 +560,9 @@ def label_cells(env, registry, viz=None) -> None:
 def point_cells(env, bd) -> List[Tuple[int, int, int]]:
     """Voxel info (sensing/perception.py VOXEL_INFO): the cells of the
     lattice that hold some of the depth points of ``bd``'s object, where the
-    belief has the object now (env.points_of), in lattice order."""
+    belief has the object now (env.points_of), and the cells with a sample
+    point inside its known model (model_cells: the object is there, though
+    no ray reached that part of it), in lattice order."""
     pts = env.points_of(bd)
     if pts is None or not len(pts):
         return []
@@ -569,7 +573,115 @@ def point_cells(env, bd) -> List[Tuple[int, int, int]]:
     for a, top in enumerate(grid._cut):        # Hani 13 Dec: past a cut edge is outside the workspace
         if top is not None:
             ok &= np.asarray(pts, dtype=float)[:, a] <= top
-    return sorted({tuple(int(v) for v in r) for r in idx[ok]})
+    return sorted({tuple(int(v) for v in r) for r in idx[ok]} | set(model_cells(env, bd)))
+
+
+# Hani 13 Dec 2026 (14:2x, 14:3x): "when we hit an object. we dont somehow try to asl
+# test points inside it if they are blocked or not", "okay but not inlcuding the
+# block. so based on that model of the pbejct".  A sample point inside a solid
+# object's known model, placed at the pose estimated from the object's depth points
+# (solid_model), is not tested at all; every other point is tested as before, so a
+# point behind the block is hidden even in the block's own cell, and a cell holding
+# a block and its shadow is hidden (by any, or by 5pct / 51pct when the shadow is
+# more than that share).  Two details wait on Hani, each a one-line switch:
+#   INSIDE_LEAVES_SHARE  True: the points inside a model leave the share's
+#                        denominator (5pct, 51pct); False: they count as not hidden.
+#   SHARE_PER_SLICE      True: the share of the worst slice, as before; False: of all
+#                        the cell's points.
+INSIDE_LEAVES_SHARE = True
+SHARE_PER_SLICE = True
+# The model is placed only where the object's top face is seen whole: the rectangle
+# fitted to it (M9) is within this of the model's footprint on both sides.  Else the
+# pose is not trusted and every point is tested, as before.
+MODEL_FIT_TOL = 0.01
+
+
+def solid_model(env, bd):
+    """The known model of the solid object ``bd`` at the pose estimated from its
+    depth points (env.points_of: where the belief has it now), as (centre, yaw,
+    half sizes); None for a hollow object (a tray, or a class that declares a
+    cavity: the Find Die cups keep the cavity rule, with_cavity_cells), an object
+    of no known size or with too few points, or one whose top face is not seen
+    whole (MODEL_FIT_TOL).  The pose is M9's fit (sensing/perception.py): the
+    minimum-area rectangle of the points within TOP_FACE_BAND of the highest one
+    gives the centre in x and y and the yaw; the model's top is the highest point
+    (the objects stand upright).  The model is the object's declared size
+    (ObjectInfo.size; known models, Hani 11 Dec 2026)."""
+    name = getattr(bd, 'object_name', None) or getattr(bd, 'id', None)
+    info = env.objects.get(name) if hasattr(env, 'objects') else None
+    if (info is None or getattr(info, 'size', None) is None
+            or getattr(info, 'is_tray', False) or getattr(info, 'cavity', None) is not None):
+        return None
+    pts = env.points_of(bd)
+    if pts is None or len(pts) < YAW_MIN_TOP_PIXELS:
+        return None
+    pts = np.asarray(pts, dtype=float)
+    z_top = float(pts[:, 2].max())
+    top = pts[pts[:, 2] >= z_top - TOP_FACE_BAND, :2]
+    fit = min_area_rect(top) if len(top) >= YAW_MIN_TOP_PIXELS else None
+    if fit is None:
+        return None
+    centre, ext, ang = fit
+    yaw, ext = canonical_yaw(ang, ext)
+    size = np.asarray(info.size, dtype=float)
+    foot = size[:2].copy()
+    if abs(foot[0] - ext[0]) + abs(foot[1] - ext[1]) > abs(foot[1] - ext[0]) + abs(foot[0] - ext[1]):
+        foot = foot[::-1].copy()                  # the model's side along the fitted yaw
+    if np.any(np.abs(foot - ext) > MODEL_FIT_TOL):
+        return None
+    return (np.array([centre[0], centre[1], z_top - size[2] / 2.0]), float(yaw),
+            np.array([foot[0] / 2.0, foot[1] / 2.0, size[2] / 2.0]))
+
+
+def inside_models(models, pts) -> np.ndarray:
+    """Per point: does it lie strictly inside one of ``models`` (solid_model)?"""
+    pts = np.asarray(pts, dtype=float).reshape(-1, 3)
+    out = np.zeros(len(pts), dtype=bool)
+    for centre, yaw, half in models:
+        d = pts - centre
+        c, s = np.cos(yaw), np.sin(yaw)
+        out |= ((np.abs(c * d[:, 0] + s * d[:, 1]) < half[0])
+                & (np.abs(-s * d[:, 0] + c * d[:, 1]) < half[1])
+                & (np.abs(d[:, 2]) < half[2]))
+    return out
+
+
+def _sample_size(grid, lo, hi) -> Tuple[float, float, float]:
+    """A cell's size as its samples are laid out: the cell size, or a cut side."""
+    cs = float(grid.cell_size)
+    return tuple(cs if abs(float(hi[a] - lo[a]) - cs) < 1e-9 else float(hi[a] - lo[a])
+                 for a in range(3))
+
+
+def _sample_offsets(size) -> list:
+    """The sample points of a cell of ``size`` at the origin, slice by slice:
+    strictly inside, CELL_INSET in from its faces in x and y (Hani 13 Dec 2026:
+    "touching never leads to any cell swithcing type"; the z slices are inside
+    already), so no point lies on the face it shares with its neighbour; a look
+    samples an unknown cell the same way (its record is CELL_INSET smaller)."""
+    size = np.asarray(size, dtype=float)
+    slices, _ = sense_ray_slices(np.array([CELL_INSET, CELL_INSET, 0.0]),
+                                 size - np.array([CELL_INSET, CELL_INSET, 0.0]))
+    return [np.asarray(sl.points, dtype=float) for sl in slices]
+
+
+def model_cells(env, bd) -> List[Tuple[int, int, int]]:
+    """The cells with a sample point (ray_unknown_cells' own) inside the known
+    model of ``bd`` (solid_model), in lattice order; none without a model."""
+    model = solid_model(env, bd)
+    if model is None:
+        return []
+    centre, yaw, half = model
+    c, s = abs(np.cos(yaw)), abs(np.sin(yaw))
+    reach = np.array([c * half[0] + s * half[1], s * half[0] + c * half[1], half[2]])
+    grid = env.uniform_grid_generator
+    out = []
+    for idx in grid.meets(centre - reach, centre + reach)[0]:
+        lo, hi = grid.cell_box(idx)
+        pts = lo + np.vstack(_sample_offsets(_sample_size(grid, lo, hi)))
+        if inside_models([model], pts).any():
+            out.append(idx)
+    return out
 
 
 def point_cell_boxes(env, objects) -> List[BoxelData]:
@@ -585,7 +697,7 @@ def point_cell_boxes(env, objects) -> List[BoxelData]:
     return out
 
 
-def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
+def ray_unknown_cells(env, depth_m, seg, view, proj, objects=()) -> List[BoxelData]:
     """Voxel info: the unknown cells of the lattice by the camera's rays on one
     image (Hani 12 Dec: "if the voxel is partial hidden, i.e. some ray got
     blocked before it reached it that that boxel is hidden. that is the only
@@ -593,14 +705,16 @@ def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
     the occluder. if we dont know that object we dont know the occluder").
 
     Every cell is sampled as a look samples a region (sense_ray_slices),
-    strictly inside the cell.  A point is hidden when it lies outside the
-    image or the depth image has a surface in front of it
-    (first_surface_interceptors): where a ray stops
+    strictly inside the cell (_sample_offsets).  A point inside the known
+    model of one of the seen ``objects`` (solid_model) is not tested.  Every
+    other point is hidden when it lies outside the image or the depth image
+    has a surface in front of it (first_surface_interceptors): where a ray stops
     comes from the depth image and which object stopped it from our own
     segmentation, so nothing is traced in the simulated scene (Daniel, 13
     Dec; Hani: "he is correct").  A cell is unknown when any of its points is
     hidden (--grid-hidden-rule any, the default) or, with 5pct
-    (HIDDEN_SHARE), when more than that share of one slice's points is.  Its
+    (HIDDEN_SHARE), when more than that share of one slice's points is
+    (INSIDE_LEAVES_SHARE, SHARE_PER_SLICE).  Its
     occluder is the named object that stopped most of its rays, none when no
     named object stopped one.  One SHADOW record per unknown cell, as
     unknown_cells makes them, in lattice order."""
@@ -608,45 +722,52 @@ def ray_unknown_cells(env, depth_m, seg, view, proj) -> List[BoxelData]:
     cells = grid.indices()
     if not cells:
         return []
-    cs = float(grid.cell_size)
     names = {info.object_id: n for n, info in env.objects.items()
              if n not in ('plane', 'table', 'robot')}
     ids = list(names)
+    models = [mo for mo in (solid_model(env, b) for b in objects) if mo is not None]
     boxes = [grid.cell_box(i) for i in cells]
     los = np.array([b[0] for b in boxes], dtype=float)
     n = len(cells)
     any_hidden = np.zeros(n, dtype=bool)
     worst = np.zeros(n)
+    n_hidden = np.zeros(n)                 # SHARE_PER_SLICE False: over all the cell's points
+    n_counted = np.zeros(n)
+    behind = np.zeros(n, dtype=bool)       # the console: a point behind a surface, not only out of view
+    n_inside = 0
     votes = np.zeros((n, len(ids)), dtype=int)
     # Hani 13 Dec: the last cell of an axis is cut at the workspace's edge (_build_lattice), so
     # every cell is sampled at its own size: the whole cells as before, each cut size on its own.
     sizes = {}
     for ci, (lo, hi) in enumerate(boxes):
-        size = tuple(cs if abs(float(hi[a] - lo[a]) - cs) < 1e-9 else float(hi[a] - lo[a])
-                     for a in range(3))
-        sizes.setdefault(size, []).append(ci)
+        sizes.setdefault(_sample_size(grid, lo, hi), []).append(ci)
     for size, members in sizes.items():
         m = np.asarray(members, dtype=int)
-        # Hani 13 Dec 2026 ("touching never leads to any cell swithcing type"): a
-        # cell is sampled strictly inside, CELL_INSET in from its faces in x and y
-        # (the z slices are inside already), so no point lies on the face it
-        # shares with its neighbour; a look samples an unknown cell the same way.
-        size = np.asarray(size, dtype=float)
-        slices, _ = sense_ray_slices(np.array([CELL_INSET, CELL_INSET, 0.0]),
-                                     size - np.array([CELL_INSET, CELL_INSET, 0.0]))
-        for sl in slices:
-            off = np.asarray(sl.points, dtype=float)       # a cell at the origin
+        for off in _sample_offsets(size):                  # a cell at the origin
             k = len(off)
             pts = (los[m][:, None, :] + off[None, :, :]).reshape(-1, 3)
             icp, hids, in_view = first_surface_interceptors(pts, depth_m, seg, view, proj)
-            icp = np.asarray(icp, dtype=bool).reshape(len(m), k)
-            hidden = ~np.asarray(in_view, dtype=bool).reshape(len(m), k) | icp
+            tested = (~inside_models(models, pts) if models
+                      else np.ones(len(pts), dtype=bool)).reshape(len(m), k)
+            icp = np.asarray(icp, dtype=bool).reshape(len(m), k) & tested
+            hidden = (~np.asarray(in_view, dtype=bool).reshape(len(m), k) | icp) & tested
             any_hidden[m] |= hidden.any(axis=1)
-            worst[m] = np.maximum(worst[m], hidden.sum(axis=1) / float(k))
+            behind[m] |= icp.any(axis=1)
+            n_inside += int(np.count_nonzero(~tested))
+            counted = tested.sum(axis=1) if INSIDE_LEAVES_SHARE else np.full(len(m), k)
+            worst[m] = np.maximum(worst[m], hidden.sum(axis=1) / np.maximum(counted, 1))
+            n_hidden[m] += hidden.sum(axis=1)
+            n_counted[m] += counted
             hids = np.asarray(hids).reshape(len(m), k)
             for j, bid in enumerate(ids):
                 votes[m, j] += np.count_nonzero(icp & (hids == bid), axis=1)
+    if not SHARE_PER_SLICE:
+        worst = n_hidden / np.maximum(n_counted, 1)
     unknown = (worst > HIDDEN_SHARE) if HIDDEN_SHARE is not None else any_hidden
+    print(f"  [grid {SCOPE}] {int(unknown.sum())} unknown cells: {int((unknown & behind).sum())} "
+          f"with a point behind a surface, {int((unknown & ~behind).sum())} only by points "
+          f"outside the image; {n_inside} sample points inside the models of "
+          f"{len(models)} seen blocks, not tested")
     table_z = float(grid.ws_min[2])
     out: List[BoxelData] = []
     for ci in np.nonzero(unknown)[0]:

@@ -299,10 +299,12 @@ def first_observation(st, env):
         # Every cell judged on this first image by the camera's rays: where a
         # ray stops comes from the depth image, which object stopped it from
         # our own segmentation (uniform_grid.ray_unknown_cells).  A block is
-        # an occluder when it hides some cell.
+        # an occluder when it hides some cell.  Hani 13 Dec 2026: the points inside
+        # a seen solid block's known model are not tested (uniform_grid.solid_model).
         _view, _proj = env._view_and_projection_matrices()
-        _cells = uniform_grid.ray_unknown_cells(env, obs.depth_image, obs.seg_mask,
-                                                _view, _proj)
+        _cells = uniform_grid.ray_unknown_cells(
+            env, obs.depth_image, obs.seg_mask, _view, _proj,
+            objects=[b for b in all_known if b.boxel_type == BoxelType.OBJECT])
         # Hani 13 Dec 2026: "if we know that a cup is holow from its 3d model, then we
         # skip the ray test for that region": every cell that shares volume with a seen
         # hollow body's cavity is unknown, its occluder that body (none on our own table).
